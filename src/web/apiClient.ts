@@ -2,6 +2,7 @@ import type { ActionLogRecord } from '../shared/actionLogTypes.ts';
 import type { BotMemory, BotRule, BotSummary, ChatEvent, ChatMessage, PendingUpload, ScreenHolderName, ScreenViewName, ThreadSummary } from '../shared/chatTypes.ts';
 import type { MessageSearchHit } from '../shared/searchTypes.ts';
 import type { BitwardenStatus, BitwardenTestResult } from '../shared/bitwarden.ts';
+import type { GithubTokenStatus } from '../shared/githubToken.ts';
 import type { AppSignInStart, ConnectedAppSummary } from '../shared/connectedApps.ts';
 import type { BotRoutine } from '../shared/routineTypes.ts';
 import type { BotTrigger } from '../shared/triggerTypes.ts';
@@ -712,6 +713,36 @@ function testBitwardenAccount(botId: string): Promise<BitwardenTestResult> {
     return postJson<BitwardenTestResult>(path, { botId });
 }
 
+function githubTokenPath(botId: string): string {
+    return `${API_ROOT}/apps/github/token?bot=${encodeURIComponent(botId)}`;
+}
+
+function getGithubTokenStatus(botId: string): Promise<GithubTokenStatus> {
+    const path = githubTokenPath(botId);
+
+    return requestJson<GithubTokenStatus>(path, {});
+}
+
+async function changeGithubToken(botId: string, method: 'POST' | 'DELETE'): Promise<void> {
+    const path = githubTokenPath(botId);
+    const response = await fetch(path, { method });
+
+    if (!response.ok) {
+        const serverMessage = await readServerMessage(response);
+
+        throw new RequestFailedError(path, response.status, serverMessage);
+    }
+}
+
+// Puts the secure form for a token in the chat of the bot.
+function requestGithubToken(botId: string): Promise<void> {
+    return changeGithubToken(botId, 'POST');
+}
+
+function forgetGithubToken(botId: string): Promise<void> {
+    return changeGithubToken(botId, 'DELETE');
+}
+
 function startAppConnection(botId: string, name: string, url: string): Promise<ChatMessage> {
     const path = `${API_ROOT}/apps/connect`;
 
@@ -785,6 +816,9 @@ export {
     saveBitwardenAccount,
     forgetBitwardenAccount,
     testBitwardenAccount,
+    getGithubTokenStatus,
+    requestGithubToken,
+    forgetGithubToken,
     startAppConnection,
     startAppSignIn,
     removeConnectedApp,

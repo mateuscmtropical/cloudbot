@@ -1,5 +1,6 @@
 import { AI_MEMORY_ENV } from '../../shared/aiMemory.ts';
 import { GOOGLE_CLIENT_ID_ENV, GOOGLE_CLIENT_SECRET_ENV } from '../../shared/googleClientEnv.ts';
+import { GITHUB_CLIENT_ID_ENV, GITHUB_CLIENT_SECRET_ENV } from '../../shared/githubClientEnv.ts';
 import { checkPersonName } from '../../shared/peopleTypes.ts';
 import type { InstanceStatus } from '../../shared/peopleTypes.ts';
 import type { InstanceManager, PersonRecord, PeopleStore, StartResult } from '../contract.ts';
@@ -65,10 +66,13 @@ function toContainerOptions(record: PersonRecord, settings: HubSettings): Docker
         source: `${VOLUME_PREFIX}${record.name}-${volume.suffix}`,
         target: volume.target,
     }));
-    // The Google client goes to the server process of the instance only. The bot user cannot read that environment.
+    // The Google and GitHub clients go to the server process of the instance only. The bot user cannot read that environment.
     const googleEnvironment = settings.googleClient === undefined
         ? []
         : [`${GOOGLE_CLIENT_ID_ENV}=${settings.googleClient.clientId}`, `${GOOGLE_CLIENT_SECRET_ENV}=${settings.googleClient.clientSecret}`];
+    const githubEnvironment = settings.githubClient === undefined
+        ? []
+        : [`${GITHUB_CLIENT_ID_ENV}=${settings.githubClient.clientId}`, `${GITHUB_CLIENT_SECRET_ENV}=${settings.githubClient.clientSecret}`];
     const environment = [
         `CLOUDBOT_HUB_SECRET=${record.instanceSecret}`,
         'CLOUDBOT_HUB_URL=http://hub:3001',
@@ -78,6 +82,7 @@ function toContainerOptions(record: PersonRecord, settings: HubSettings): Docker
         // The memory switch is set when the container is made, so a change reaches an instance on `cloudbot update --all`.
         `${AI_MEMORY_ENV}=${settings.aiMemory ? 'on' : 'off'}`,
         ...googleEnvironment,
+        ...githubEnvironment,
     ];
 
     return {

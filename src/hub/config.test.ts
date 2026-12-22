@@ -92,6 +92,16 @@ describe('readHubSettings', () => {
             .not.toHaveProperty('googleClient');
     });
 
+    it('reads the GitHub client only when it is set', () => {
+        const withClient = readHubSettings({ CLOUDBOT_DOMAIN: 'example.com', HUB_CONTAINER_ID: 'hub-id', CLOUDBOT_GITHUB_CLIENT_ID: 'id', CLOUDBOT_GITHUB_CLIENT_SECRET: 'secret-1' });
+        const withEmpty = readHubSettings({ CLOUDBOT_DOMAIN: 'example.com', HUB_CONTAINER_ID: 'hub-id', CLOUDBOT_GITHUB_CLIENT_ID: '', CLOUDBOT_GITHUB_CLIENT_SECRET: '' });
+
+        expect(withClient.githubClient)
+            .toEqual({ clientId: 'id', clientSecret: 'secret-1' });
+        expect(withEmpty)
+            .not.toHaveProperty('githubClient');
+    });
+
     it('stops with a clear error when only one Google line is set', () => {
         expect(() => readHubSettings({ CLOUDBOT_DOMAIN: 'example.com', HUB_CONTAINER_ID: 'hub-id', CLOUDBOT_GOOGLE_CLIENT_ID: 'id' }))
             .toThrow('go together');

@@ -9,7 +9,8 @@ import { readPushSubject } from './push/readPushSubject.ts';
 import { readVoicePrograms } from './voice/transcribeAudio.ts';
 import type { VoicePrograms } from './voice/transcribeAudio.ts';
 import { readGoogleClientEnv } from '../shared/googleClientEnv.ts';
-import type { GoogleClientEnv } from '../shared/googleClientEnv.ts';
+import type { GoogleClientEnv, OAuthClientEnv } from '../shared/googleClientEnv.ts';
+import { readGithubClientEnv } from '../shared/githubClientEnv.ts';
 import { readAiMemoryEnabled } from '../shared/aiMemory.ts';
 
 // Everything the server takes from its environment. main.ts reads it once at start and passes the parts down.
@@ -33,6 +34,7 @@ interface ServerConfig {
     publicBaseUrl: string;
     hubConfig: HubConfig | undefined;
     googleClient: GoogleClientEnv | undefined;
+    githubClient: OAuthClientEnv | undefined;
     pushSubject: string;
     localAcpPaths: Partial<Record<AcpProviderId, string>>;
     voicePrograms: VoicePrograms;
@@ -63,6 +65,7 @@ function readServerConfig(env: NodeJS.ProcessEnv): ServerConfig {
         publicBaseUrl: readPublicBaseUrl(env),
         hubConfig: readHubConfig(env),
         googleClient: readGoogleClientEnv(env),
+        githubClient: readGithubClientEnv(env),
         pushSubject: readPushSubject(env),
         localAcpPaths: readLocalAcpPaths(env),
         voicePrograms: readVoicePrograms(env),

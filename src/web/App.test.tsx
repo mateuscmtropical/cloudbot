@@ -52,6 +52,7 @@ vi.mock('./apiClient.ts', () => ({
     renameBot: vi.fn(),
     removeUpload: vi.fn(),
     listConnectedApps: vi.fn(() => Promise.resolve([])),
+    getGithubTokenStatus: vi.fn(() => Promise.resolve({ isSaved: false })),
     removeConnectedApp: vi.fn(() => Promise.resolve()),
     startAppConnection: vi.fn(),
 }));

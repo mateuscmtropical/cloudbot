@@ -117,7 +117,7 @@ import type { ScreenHolder } from '../desktop/ScreenHolder.ts';
 import { WHATSAPP_TOOL_FULL_NAMES, createWhatsAppTools } from '../whatsapp/createWhatsAppTools.ts';
 import type { WhatsAppConnector } from '../whatsapp/createWhatsAppTools.ts';
 import { TYPE_SECRET_TOOL_FULL_NAME, createTypeSecretTool } from '../secrets/createTypeSecretTool.ts';
-import { isBitwardenSecretName, isServerOnlySecretName } from '../secrets/serverOnlySecretNames.ts';
+import { isBitwardenSecretName } from '../secrets/serverOnlySecretNames.ts';
 import { FILL_LOGIN_TOOL_FULL_NAME, createFillLoginTool } from '../bitwarden/createFillLoginTool.ts';
 import type { BitwardenVault } from '../bitwarden/BitwardenVault.ts';
 import type { SavedUpload } from '../attachments/saveUpload.ts';
@@ -552,7 +552,7 @@ interface BuiltExport {
 
 // A share card longer than this would not show the owner the whole file, so the share is refused.
 const MAX_SHARE_CARD_CHARS = 12000;
-const NO_GITHUB_FOR_SHARE_MESSAGE = 'Sharing needs GitHub connected for this bot. Ask the owner to save a GitHub token as GITHUB_TOKEN in the secure form, with the site https://github.com, then ask again.';
+const NO_GITHUB_FOR_SHARE_MESSAGE = 'Sharing needs GitHub connected for this bot. Ask the owner to press Connect on the GitHub card in Connect apps, or to save a token as GITHUB_TOKEN in the secure form, with the site https://github.com, then ask again.';
 const CARD_EXPIRED_MESSAGE = 'The card expired, ask again.';
 const CARD_CHANGED_MESSAGE = 'The template changed after the owner was shown it. Ask again.';
 const CARD_WAITING_MESSAGE = 'An earlier card for this shows other content and is still open. Wait for the owner to answer it, or ask again in ten minutes.';
@@ -4913,7 +4913,7 @@ class ChatService {
         const sharedId = this.sharedIdOf(botId);
         const typeTools = this.browser === undefined
             ? []
-            : [createTypeSecretTool(this.browser, name => (isServerOnlySecretName(name) ? undefined : botSecrets.read(sharedId, name)), this.screen)];
+            : [createTypeSecretTool(this.browser, name => botSecrets.read(sharedId, name), this.screen)];
 
         return [requestTool, ...typeTools, ...this.createFillLoginTools(botId)];
     }

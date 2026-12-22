@@ -32,7 +32,7 @@ const TOO_MANY_REQUESTS_STATUS = 429;
 const UNAUTHORIZED_STATUS = 401;
 // One card at a time per bot, so a loop of writes cannot flood the owner.
 const PENDING_APPROVAL_MESSAGE = 'Another GitHub change is waiting for the owner.';
-const NO_TOKEN_MESSAGE = 'No GitHub token is saved for this bot, so the request was not sent. Ask the owner to save one as GITHUB_TOKEN in the secure form, with the site https://github.com.';
+const NO_TOKEN_MESSAGE = 'No GitHub token is saved for this bot, so the request was not sent. Ask the owner to press Connect on the GitHub card in Connect apps, or to save a token as GITHUB_TOKEN in the secure form, with the site https://github.com.';
 const PAYLOAD_TOO_LARGE_STATUS = 413;
 // A push can be large, so the body cap is higher than the one for connected apps.
 const MAX_REQUEST_BYTES = 64 * 1024 * 1024;

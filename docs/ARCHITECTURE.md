@@ -748,8 +748,17 @@ Limits. The sudoers line allows any program that starts with `/usr/bin/env -i`. 
 ## GitHub
 
 The bot's `git` and `gh` reach GitHub only through `GithubProxy`. The bot's shell never holds the
-token. The owner saves it as the bot secret `GITHUB_TOKEN` in the secure form, with the site
+token. It is the bot secret `GITHUB_TOKEN`, with the site
 `https://github.com`. A token saved for another site is never sent.
+
+The owner connects GitHub with the card in Connect apps. The card is no connected app. It signs in through
+`AppOAuth` like a Google card, with the fixed endpoints in `githubEndpoints.ts` and the OAuth app the admin set in
+`CLOUDBOT_GITHUB_CLIENT_ID` and `CLOUDBOT_GITHUB_CLIENT_SECRET`, see [GITHUB.md](GITHUB.md). The two lines take the
+same way to an instance as the Google client, and a hub uses the same apex callback. The token of the sign-in is saved
+as `GITHUB_TOKEN`, so the proxy uses it with no other change. Without an OAuth app `AppOAuth.start` answers
+`unsupported`, and the card posts the secure form for a token in the chat. The bot can post that form too.
+`GET`, `POST` and `DELETE /api/apps/github/token` say whether a token is saved, post the form and forget the token.
+They sit behind the session check, and no answer holds the token.
 
 Each bot gets its own HTTPS listener on 127.0.0.1 with a random port. The port is the bot's address,
 and the turn adds it to the agent environment. `gh` gets `GH_HOST` with that address, and
