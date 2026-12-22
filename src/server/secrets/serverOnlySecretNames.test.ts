@@ -10,6 +10,8 @@ describe('isServerOnlySecretName', () => {
             .toBe(true);
         expect(isServerOnlySecretName('BITWARDEN_ACCOUNT'))
             .toBe(true);
+        expect(isServerOnlySecretName('GITHUB_TOKEN'))
+            .toBe(true);
         expect(isServerOnlySecretName('BITWARDEN_ANYTHING'))
             .toBe(true);
     });

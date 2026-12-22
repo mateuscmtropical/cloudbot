@@ -1,7 +1,8 @@
 import { BlockList, isIP } from 'node:net';
 
 import { readGoogleClientEnv } from '../shared/googleClientEnv.ts';
-import type { GoogleClientEnv } from '../shared/googleClientEnv.ts';
+import type { GoogleClientEnv, OAuthClientEnv } from '../shared/googleClientEnv.ts';
+import { readGithubClientEnv } from '../shared/githubClientEnv.ts';
 import { readAiMemoryEnabled } from '../shared/aiMemory.ts';
 import { checkPersonName } from '../shared/peopleTypes.ts';
 
@@ -20,6 +21,7 @@ interface HubSettings {
     loginAllowedIps?: BlockList;
     // The Google Cloud client the admin set in the install .env. The hub gives it to each instance it starts.
     googleClient?: GoogleClientEnv;
+    githubClient?: OAuthClientEnv;
     // How long an instance may be idle before it stops, in ms. Unset means the IdleWatcher default.
     idleMs?: number;
     // The long-term memory switch of the instances. The hub passes it to each instance it starts.
@@ -128,6 +130,7 @@ function readHubSettings(env: NodeJS.ProcessEnv): HubSettings {
     const containerId = readRequiredText(env, 'HUB_CONTAINER_ID', env.HOSTNAME);
     const loginAllowedIps = readLoginAllowedIps(env);
     const googleClient = readGoogleClientEnv(env);
+    const githubClient = readGithubClientEnv(env);
     const idleMs = readIdleMs(env);
     const settings: HubSettings = {
         domain,
@@ -144,6 +147,7 @@ function readHubSettings(env: NodeJS.ProcessEnv): HubSettings {
         aiMemory: readAiMemoryEnabled(env),
         ...(loginAllowedIps === undefined ? {} : { loginAllowedIps }),
         ...(googleClient === undefined ? {} : { googleClient }),
+        ...(githubClient === undefined ? {} : { githubClient }),
         ...(idleMs === undefined ? {} : { idleMs }),
     };
 

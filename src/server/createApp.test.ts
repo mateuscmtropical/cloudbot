@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { Hono } from 'hono';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SetupAccess } from './access/SetupAccess.ts';
 import type { ConnectedApps } from './apps/ConnectedApps.ts';
@@ -199,6 +199,37 @@ describe('createApp', () => {
 
         expect(response.status)
             .toBe(200);
+    });
+
+    it('keeps the GitHub token routes behind the session and apart from the connected app routes', async () => {
+        const chatService = buildChatService(opened);
+        const bot = await new BotStore(opened.db)
+            .create({ name: 'Ana', title: 'Assistant', description: '' });
+        const remove = vi.fn();
+        const githubSecrets = { read: () => ({ site: 'https://github.com', value: 'fake-github-token' }), remove };
+        const app = createApp({ version: '1.2.3', access, chatService, connectedApps: {} as ConnectedApps, githubSecrets });
+        const sessionToken = await signIn(app, access);
+        const cookie = `__Host-cloudbot_session=${sessionToken}`;
+        const path = `/api/apps/github/token?bot=${bot.id}`;
+        const readWithoutCookie = await app.request(path);
+        const deleteWithoutCookie = await app.request(path, { method: 'DELETE', headers: { origin: OWN_ORIGIN } });
+
+        expect(readWithoutCookie.status)
+            .toBe(401);
+        expect(deleteWithoutCookie.status)
+            .toBe(401);
+        expect(remove)
+            .not.toHaveBeenCalled();
+
+        const status = await requestWithSession(app, path, sessionToken);
+        const deleted = await app.request(path, { method: 'DELETE', headers: { cookie, origin: OWN_ORIGIN } });
+
+        expect(await status.json())
+            .toEqual({ isSaved: true });
+        expect(deleted.status)
+            .toBe(204);
+        expect(remove)
+            .toHaveBeenCalledWith(bot.id, 'GITHUB_TOKEN');
     });
 
     it('keeps the Bitwarden account of a bot behind the session and never sends a secret back', async () => {

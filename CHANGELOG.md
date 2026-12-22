@@ -53,6 +53,7 @@ All notable changes to this project are listed here. The format follows
 - The provider menu shows the provider, model and effort of routines, review, browsing and documents, and lets the owner choose them for each one. The bot can read and change them too. Browsing and documents on another provider run as a helper of the main turn. Review runs on Claude, ChatGPT or Gemini.
 - The default model of Claude shows by its real name, once a turn has reported it.
 - A bot compacts its session when it goes idle after a turn with more than 40,000 tokens of context. Four minutes after the turn, it saves notes to MEMORY.md and then compacts, and it stays awake meanwhile. The owner sees nothing.
+- A GitHub card in Connect apps. Connect opens the GitHub page, you approve, and the bot can use `git` and `gh`. The admin creates a free GitHub OAuth app once and sets `CLOUDBOT_GITHUB_CLIENT_ID` and `CLOUDBOT_GITHUB_CLIENT_SECRET`, see `docs/GITHUB.md`. Without it the card asks for an access token in the chat. Remove forgets the access of that bot.
 - Google Colab has a card in Connect apps. The bot can start Colab machines and run Python on them, with the Colab plan of the person who connected it. It uses the same Google client as the other Google cards and needs the Colab API turned on in the Cloud project, see `docs/GOOGLE.md`.
 
 ### Changed

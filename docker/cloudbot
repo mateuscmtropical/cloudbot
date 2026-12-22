@@ -65,7 +65,7 @@ command_logs() {
 # The lines of an environment that instances take from the hub, sorted, so two environments can be compared. Empty lines are left out.
 # The memory switch is among them, so a change of it removes the instances as well.
 instance_setting_lines() {
-    grep -E '^(CLOUDBOT_GOOGLE_CLIENT_(ID|SECRET)|CLOUDBOT_AI_MEMORY)=.+' | sort || true
+    grep -E '^(CLOUDBOT_(GOOGLE|GITHUB)_CLIENT_(ID|SECRET)|CLOUDBOT_AI_MEMORY)=.+' | sort || true
 }
 
 # Removes every instance container that does not use the current image or the instance settings that the hub

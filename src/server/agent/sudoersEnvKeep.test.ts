@@ -73,10 +73,10 @@ describe('sudoers env_keep for the agent user', () => {
             .toContain('GH_ENTERPRISE_TOKEN');
     });
 
-    it('does not pass the Google client of the server to the agent user', () => {
+    it('does not pass the Google or GitHub client of the server to the agent user', () => {
         const kept = keptNames();
 
-        expect(kept.filter(name => name.startsWith('CLOUDBOT_GOOGLE')))
+        expect(kept.filter(name => name.startsWith('CLOUDBOT_GOOGLE') || name.startsWith('CLOUDBOT_GITHUB')))
             .toEqual([]);
     });
 

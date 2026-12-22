@@ -206,6 +206,17 @@ describe('DockerInstanceManager', () => {
             .toContain('CLOUDBOT_AI_MEMORY=off');
     });
 
+    it('gives the GitHub client to the instance', async () => {
+        const { docker, manager } = makeManager([], { ...SETTINGS, githubClient: { clientId: 'id-1', clientSecret: 'secret-1' } });
+
+        await manager.create(makeRecord('maria'));
+
+        const environment = docker.createdContainers.get('cloudbot-i-maria')?.environment ?? [];
+
+        expect(environment.filter(line => line.startsWith('CLOUDBOT_GITHUB')))
+            .toEqual(['CLOUDBOT_GITHUB_CLIENT_ID=id-1', 'CLOUDBOT_GITHUB_CLIENT_SECRET=secret-1']);
+    });
+
     it('gives the Google client to the instance only when the admin set one', async () => {
         const withClient = makeManager([], { ...SETTINGS, googleClient: { clientId: 'id.apps.googleusercontent.com', clientSecret: 'secret-1' } });
         const withoutClient = makeManager();

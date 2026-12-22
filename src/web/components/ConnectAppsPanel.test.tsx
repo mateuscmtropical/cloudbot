@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '../../shared/chatTypes.ts';
 import type { ConnectedAppSummary } from '../../shared/connectedApps.ts';
 import { GOOGLE_APPS, GOOGLE_GUIDE_URL } from '../../shared/googleApps.ts';
-import { getBitwardenStatus, listConnectedApps, removeConnectedApp, startAppConnection, startAppSignIn } from '../apiClient.ts';
+import { forgetGithubToken, getBitwardenStatus, getGithubTokenStatus, listConnectedApps, removeConnectedApp, requestGithubToken, startAppConnection, startAppSignIn } from '../apiClient.ts';
 import { APP_CATALOG, APP_CATEGORIES } from '../appCatalog.ts';
 import { APP_SIGN_IN_CHANNEL } from '../appReturn.ts';
 import { APP_LOGOS } from '../appLogos.ts';
@@ -17,6 +17,9 @@ vi.mock('../apiClient.ts', () => ({
     startAppConnection: vi.fn(),
     startAppSignIn: vi.fn(),
     getBitwardenStatus: vi.fn(),
+    getGithubTokenStatus: vi.fn(),
+    requestGithubToken: vi.fn(),
+    forgetGithubToken: vi.fn(),
     saveBitwardenAccount: vi.fn(),
     forgetBitwardenAccount: vi.fn(),
     testBitwardenAccount: vi.fn(),
@@ -54,6 +57,8 @@ describe('ConnectAppsPanel', () => {
     beforeEach(() => {
         vi.mocked(startAppSignIn)
             .mockResolvedValue({ status: 'unsupported' });
+        vi.mocked(getGithubTokenStatus)
+            .mockResolvedValue({ isSaved: false });
         openWindow.mockImplementation(() => createSignInWindow() as unknown as Window);
         vi.stubGlobal('open', openWindow);
     });
@@ -661,6 +666,148 @@ describe('ConnectAppsPanel', () => {
         expect(screen.queryByRole('button', { name: /Remove gmailmcp/ }))
             .toBeNull();
     });
+    it('asks for a GitHub token in the chat when the server has no GitHub client', async () => {
+        vi.mocked(listConnectedApps)
+            .mockResolvedValue([]);
+        vi.mocked(requestGithubToken)
+            .mockResolvedValue(undefined);
+        const onClose = vi.fn();
+
+        render(<ConnectAppsPanel selectedBotId="bot-1" onClose={onClose} />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub' }));
+
+        await waitFor(() => {
+            expect(onClose)
+                .toHaveBeenCalledTimes(1);
+        });
+        expect(requestGithubToken)
+            .toHaveBeenCalledWith('bot-1');
+        expect(startAppConnection)
+            .not.toHaveBeenCalled();
+    });
+
+    it('stays open and says so when the GitHub form could not be posted', async () => {
+        vi.mocked(listConnectedApps)
+            .mockResolvedValue([]);
+        vi.mocked(requestGithubToken)
+            .mockRejectedValue(new Error('offline'));
+        const onClose = vi.fn();
+
+        render(<ConnectAppsPanel selectedBotId="bot-1" onClose={onClose} />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub' }));
+
+        expect(await screen.findByText('The connection could not be started. Try again.'))
+            .toBeTruthy();
+        expect(onClose)
+            .not.toHaveBeenCalled();
+    });
+
+    it('opens the GitHub page on Connect and shows the card as connected when the owner comes back', async () => {
+        const signInWindow = createSignInWindow();
+        const authorizationUrl = 'https://github.com/login/oauth/authorize?state=s1';
+
+        vi.mocked(listConnectedApps)
+            .mockResolvedValue([]);
+        openWindow
+            .mockReturnValue(signInWindow as unknown as Window);
+        vi.mocked(startAppSignIn)
+            .mockResolvedValue({ status: 'redirect', authorizationUrl });
+        vi.mocked(requestGithubToken)
+            .mockClear();
+
+        render(<ConnectAppsPanel selectedBotId="bot-1" onClose={() => {}} />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub' }));
+
+        expect(await screen.findByText('Finish signing in to GitHub in the other window.'))
+            .toBeTruthy();
+        expect(signInWindow.location.href)
+            .toBe(authorizationUrl);
+        expect(startAppSignIn)
+            .toHaveBeenCalledWith('bot-1', 'github-account', 'https://github.com');
+
+        vi.mocked(getGithubTokenStatus)
+            .mockResolvedValue({ isSaved: true });
+
+        const channel = new BroadcastChannel(APP_SIGN_IN_CHANNEL);
+
+        channel.postMessage({ apps: 'connected', app: 'github-account', bot: 'bot-1' });
+
+        expect(await screen.findByRole('button', { name: 'Remove GitHub' }))
+            .toBeTruthy();
+        expect(screen.getByText('GitHub is connected.'))
+            .toBeTruthy();
+        expect(requestGithubToken)
+            .not.toHaveBeenCalled();
+        channel.close();
+    });
+
+    it('counts a saved GitHub token as installed and forgets it on Remove', async () => {
+        vi.mocked(listConnectedApps)
+            .mockResolvedValue([LINEAR]);
+        vi.mocked(getGithubTokenStatus)
+            .mockResolvedValue({ isSaved: true });
+        vi.mocked(forgetGithubToken)
+            .mockResolvedValue(undefined);
+        vi.mocked(removeConnectedApp)
+            .mockClear();
+
+        render(<ConnectAppsPanel selectedBotId="bot-1" onClose={() => {}} />);
+
+        const removeButton = await screen.findByRole('button', { name: 'Remove GitHub' });
+
+        expect(await screen.findByText('2 installed'))
+            .toBeTruthy();
+
+        fireEvent.click(removeButton);
+
+        expect(await screen.findByRole('button', { name: 'Connect GitHub' }))
+            .toBeTruthy();
+        expect(screen.getByText('1 installed'))
+            .toBeTruthy();
+        expect(forgetGithubToken)
+            .toHaveBeenCalledWith('bot-1');
+        expect(removeConnectedApp)
+            .not.toHaveBeenCalled();
+    });
+
+    it('keeps a custom app with the name of the GitHub card apart from the card', async () => {
+        vi.mocked(listConnectedApps)
+            .mockResolvedValue([{ ...LINEAR, id: 'app-9', name: 'github-account', url: 'https://apps.example.com/mcp' }]);
+        vi.mocked(getGithubTokenStatus)
+            .mockResolvedValue({ isSaved: false });
+        vi.mocked(forgetGithubToken)
+            .mockClear();
+        vi.mocked(removeConnectedApp)
+            .mockResolvedValue(undefined);
+
+        render(<ConnectAppsPanel selectedBotId="bot-1" onClose={() => {}} />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Remove GitHub' }));
+
+        expect(await screen.findByRole('button', { name: 'Connect GitHub' }))
+            .toBeTruthy();
+        expect(removeConnectedApp)
+            .toHaveBeenCalledWith('app-9');
+        expect(forgetGithubToken)
+            .not.toHaveBeenCalled();
+    });
+
+    it('does not show the GitHub token of one bot on another bot', async () => {
+        vi.mocked(listConnectedApps)
+            .mockResolvedValue([]);
+        vi.mocked(getGithubTokenStatus)
+            .mockImplementation(botId => Promise.resolve({ isSaved: botId === 'bot-1' }));
+
+        const { rerender } = render(<ConnectAppsPanel selectedBotId="bot-1" onClose={() => {}} />);
+
+        expect(await screen.findByRole('button', { name: 'Remove GitHub' }))
+            .toBeTruthy();
+
+        rerender(<ConnectAppsPanel selectedBotId="bot-2" onClose={() => {}} />);
+
+        expect(screen.getByRole('button', { name: 'Connect GitHub' }))
+            .toBeTruthy();
+    });
+
     it('shows a Bitwarden card that opens the setup form instead of a connection', async () => {
         vi.mocked(listConnectedApps)
             .mockResolvedValue([]);
