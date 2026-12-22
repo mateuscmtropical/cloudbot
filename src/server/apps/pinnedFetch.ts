@@ -39,8 +39,9 @@ function toResponse(response: IncomingMessage): Response {
 
 // Sends one request to the checked addresses only, with the real host name for SNI and Host. The socket lookup is the
 // pinned one from page watches, so a second DNS answer cannot move the connection. Redirects are not followed.
-// Only the connect has a timeout. A stream may stay open for a long time, since MCP can send server-sent events.
-function pinnedFetch(url: URL, init: RequestInit, addresses: string[]): Promise<Response> {
+// Only the connect and the wait for the headers have a timeout. A stream may stay open for a long time, since MCP can
+// send server-sent events.
+function pinnedFetch(url: URL, init: RequestInit, addresses: string[], headerTimeoutMs = HEADER_TIMEOUT_MS): Promise<Response> {
     return new Promise((resolve, reject) => {
         const send = url.protocol === 'https:' ? requestHttps : requestHttp;
         const requestHeaders = new Headers(init.headers);
@@ -74,9 +75,14 @@ function pinnedFetch(url: URL, init: RequestInit, addresses: string[]): Promise<
 
         const headerTimer = setTimeout(() => {
             request.destroy(new Error('The server took too long to answer.'));
-        }, HEADER_TIMEOUT_MS);
+        }, headerTimeoutMs);
 
         request.on('socket', (socket) => {
+            // A kept-alive socket is connected already and never emits connect again.
+            if (!socket.connecting) {
+                clearTimeout(connectTimer);
+            }
+
             socket.once('connect', () => {
                 clearTimeout(connectTimer);
             });

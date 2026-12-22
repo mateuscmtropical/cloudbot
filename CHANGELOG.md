@@ -54,6 +54,7 @@ All notable changes to this project are listed here. The format follows
 - The default model of Claude shows by its real name, once a turn has reported it.
 - A bot compacts its session when it goes idle after a turn with more than 40,000 tokens of context. Four minutes after the turn, it saves notes to MEMORY.md and then compacts, and it stays awake meanwhile. The owner sees nothing.
 - A GitHub card in Connect apps. Connect opens the GitHub page, you approve, and the bot can use `git` and `gh`. The admin creates a free GitHub OAuth app once and sets `CLOUDBOT_GITHUB_CLIENT_ID` and `CLOUDBOT_GITHUB_CLIENT_SECRET`, see `docs/GITHUB.md`. Without it the card asks for an access token in the chat. Remove forgets the access of that bot.
+- Google Colab has a card in Connect apps. The bot can start Colab machines and run Python on them, with the Colab plan of the person who connected it. It uses the same Google client as the other Google cards and needs the Colab API turned on in the Cloud project, see `docs/GOOGLE.md`.
 
 ### Changed
 
@@ -86,6 +87,7 @@ All notable changes to this project are listed here. The format follows
 - A tool call that arrives with no review decision no longer tells the bot that the owner refused it.
 - Webhooks and the WhatsApp callback work behind the hub. The hub refused them because they have no browser headers and no session. Only `POST /hooks/<token>` and `GET` and `POST /whatsapp` pass, and a call to a stopped instance gets a 503 without waking it.
 - `browser_read` takes a `textStart` offset, so the bot reads a long page past its first 20000 characters. The cut note gives the offset of the next part. Before, a second read gave the same first part, since scrolling does not change the page text.
+- A slow tool call of a connected app is no longer cut off. CloudBot gave up after 30 seconds, or after 15 seconds when it reused an open connection. It now waits up to 11 minutes for the answer.
 
 ### Added
 

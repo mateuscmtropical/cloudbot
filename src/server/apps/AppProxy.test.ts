@@ -167,6 +167,57 @@ describe('AppProxy', () => {
         });
     });
 
+    it('waits for a slow tool call, also on a connection that an earlier request opened', async () => {
+        let release: (() => void) | undefined;
+        const slow = createServer((request, response) => {
+            request.resume();
+
+            if (request.headers['x-slow'] === undefined) {
+                response.end('quick');
+
+                return;
+            }
+
+            release = () => {
+                response.end('done');
+            };
+        });
+
+        await new Promise<void>((resolve) => {
+            slow.listen(0, '127.0.0.1', () => {
+                resolve();
+            });
+        });
+
+        const slowPort = (slow.address() as AddressInfo).port;
+        const slowUrl = new URL(`http://127.0.0.1:${String(slowPort)}/mcp`);
+        const address = proxy.register('app-9', { upstream: slowUrl, readToken: () => undefined });
+        const quick = await fetch(address, { method: 'POST', body: '{}' });
+
+        await quick.text();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+        try {
+            const pendingAnswer = fetch(address, { method: 'POST', headers: { 'x-slow': '1' }, body: '{}' });
+
+            await vi.waitUntil(() => release !== undefined);
+            // Google Colab may run a call for ten minutes before it answers.
+            await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+            release?.();
+
+            const answer = await pendingAnswer;
+
+            expect(answer.status)
+                .toBe(200);
+            expect(await answer.text())
+                .toBe('done');
+        } finally {
+            vi.useRealTimers();
+            slow.closeAllConnections();
+            slow.close();
+        }
+    });
+
     it('replaces the address of a server that is registered again, and forgets a removed one', async () => {
         const first = proxy.register('app-5', { upstream: upstream.url, readToken: () => undefined });
         const second = proxy.register('app-5', { upstream: upstream.url, readToken: () => undefined });
