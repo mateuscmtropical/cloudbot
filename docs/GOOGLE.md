@@ -1,7 +1,7 @@
 # Google apps
 
-Gmail, Google Calendar, Google Drive, Google Docs and Google Sheets connect through
-Google's own servers. Google lets no app register itself, so the admin of the
+Gmail, Google Calendar, Google Drive, Google Docs, Google Sheets and Google Colab connect
+through Google's own servers. Google lets no app register itself, so the admin of the
 server creates one Google Cloud client once. Everyone on the server then connects
 with it. Each person still signs in with their own Google account, and a bot only
 gets the access of the card that was connected.
@@ -10,10 +10,11 @@ gets the access of the card that was connected.
 
 1. Join the [Google Workspace Developer Preview Program](https://developers.google.com/workspace/preview)
    with the Google account that owns the Cloud project. The Google servers for
-   these apps are still in preview.
+   the Workspace apps are still in preview.
 2. In the [Google Cloud console](https://console.cloud.google.com/), pick or
    create a project. Under APIs and services, turn on the MCP API and the API of
    each app you want, such as the Gmail API and the Google Calendar API.
+   Google Colab needs the Colab API, `colaboratory.googleapis.com`.
 3. Set up the OAuth consent screen. While the app is in Testing, add the Google
    accounts of the people who will connect as test users.
 4. Under Credentials, create an OAuth client ID of type Web application. Tick
@@ -47,6 +48,18 @@ stays in the server process. The bot and the model never see it.
 
 A server that runs without the installer reads the same two variables from its
 own environment.
+
+## Google Colab
+
+- The bot can start Colab machines and run Python on them. This uses the Colab
+  plan of the person who connected the card, and paid machines spend that
+  person's own compute units. A machine can go on spending them after the bot is
+  done, so ask the bot to delete it.
+- Colab lists its tools without checking the sign-in. The card can show Connected
+  while the Colab API is still off in the Cloud project. Ask the bot to list the
+  Colab machines to check that it works.
+- See Google's [Colab MCP reference](https://developers.google.com/colab/api/reference/mcp)
+  for the tools.
 
 ## Limits
 

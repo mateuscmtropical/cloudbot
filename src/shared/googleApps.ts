@@ -1,5 +1,5 @@
-// The Google Workspace apps that connect through Google's own remote MCP servers. They are fixed: the sign-in
-// endpoints are known in advance, since the servers do not publish working discovery, and the admin brings
+// The Google apps that connect through Google's own remote MCP servers. They are fixed: the sign-in
+// endpoints are known in advance, since the Workspace servers do not publish working discovery, and the admin brings
 // a Google Cloud OAuth client once, for the whole server. Each app has its own card and asks only for its own scopes.
 // Shared by the server, which signs in, and the app catalog.
 
@@ -54,6 +54,13 @@ const GOOGLE_APPS: GoogleApp[] = [
         description: 'Read and edit your spreadsheets.',
         url: 'https://sheetsmcp.googleapis.com/mcp/v1',
         scopes: googleScopes(['drive.readonly', 'drive.file', 'spreadsheets.readonly', 'spreadsheets']),
+    },
+    {
+        serverName: 'google-colab',
+        displayName: 'Google Colab',
+        description: 'Run Python on Colab machines.',
+        url: 'https://colaboratory.googleapis.com/mcp',
+        scopes: googleScopes(['colaboratory']),
     },
 ];
 

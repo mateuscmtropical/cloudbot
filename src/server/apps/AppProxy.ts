@@ -73,6 +73,9 @@ const METHOD_NOT_FOUND_CODE = -32601;
 const RESOURCES_BLOCKED_MESSAGE = 'Resources of connected servers are turned off for this bot.';
 const CALL_NOT_ALLOWED_MESSAGE = 'This call was not approved, so it was not sent.';
 const MAX_REDIRECT_STATUS = 399;
+// A server that answers with plain JSON sends its headers only when the tool call ends. Google Colab ends a call after
+// 10 minutes, so the proxy waits a little longer than that.
+const TOOL_ANSWER_TIMEOUT_MS = 11 * 60 * 1000;
 
 // The agent sends no credentials of its own. The proxy adds the token from the vault, and drops any header that could carry one.
 const DROPPED_REQUEST_HEADERS = new Set([
@@ -482,7 +485,7 @@ class AppProxy {
             body: requestBody.length > 0 ? requestBody : null,
             redirect: 'manual',
         };
-        const upstreamResponse = await pinnedFetch(route.upstream, upstreamRequest, addresses);
+        const upstreamResponse = await pinnedFetch(route.upstream, upstreamRequest, addresses, TOOL_ANSWER_TIMEOUT_MS);
 
         // A redirect is not passed on. The agent would send its next request to an address that was never checked.
         if (upstreamResponse.status >= MIN_REDIRECT_STATUS && upstreamResponse.status <= MAX_REDIRECT_STATUS) {
