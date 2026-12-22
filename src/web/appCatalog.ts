@@ -1,4 +1,5 @@
 import { DEFAULT_BITWARDEN_SERVER_URL } from '../shared/bitwarden.ts';
+import { GITHUB_SERVER_NAME, GITHUB_SITE } from '../shared/githubToken.ts';
 import { GOOGLE_APPS } from '../shared/googleApps.ts';
 
 type AppCategory = 'Productivity' | 'Communication' | 'Code' | 'Data' | 'Design' | 'Finance' | 'Other';
@@ -31,6 +32,15 @@ const BITWARDEN_CATALOG_APP: CatalogApp = {
     description: 'Fill website logins from your vault. The bot never sees them.',
     url: DEFAULT_BITWARDEN_SERVER_URL,
     category: 'Other',
+};
+
+// Not a connected app either, see githubToken.ts.
+const GITHUB_CATALOG_APP: CatalogApp = {
+    serverName: GITHUB_SERVER_NAME,
+    displayName: 'GitHub',
+    description: 'Work on repositories, issues, and pull requests.',
+    url: GITHUB_SITE,
+    category: 'Code',
 };
 
 const APP_CATALOG: CatalogApp[] = [
@@ -505,6 +515,7 @@ const APP_CATALOG: CatalogApp[] = [
     },
     ...GOOGLE_CATALOG_APPS,
     BITWARDEN_CATALOG_APP,
+    GITHUB_CATALOG_APP,
 ];
 
 export { APP_CATALOG, APP_CATEGORIES, BITWARDEN_SERVER_NAME };

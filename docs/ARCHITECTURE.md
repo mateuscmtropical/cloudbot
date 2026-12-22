@@ -692,9 +692,9 @@ for the origin of the server. `AppProxy` reads the access token for each request
 first when it ends within a minute, one refresh at a time. The token never reaches the page or the bot. A refresh
 that the server refuses fails the request, and the owner connects the app again.
 
-#### Google Workspace apps
+#### Google apps
 
-Gmail, Calendar, Drive, Docs and Sheets use Google's own remote servers, listed in `src/shared/googleApps.ts`.
+Gmail, Calendar, Drive, Docs, Sheets and Colab use Google's own remote servers, listed in `src/shared/googleApps.ts`.
 The catalog has one card for each, and each card asks only for the scopes of its own app.
 Google offers no client registration, so the admin makes one OAuth client of type Web application in a Google Cloud
 project and sets `CLOUDBOT_GOOGLE_CLIENT_ID` and `CLOUDBOT_GOOGLE_CLIENT_SECRET` in the install `.env`, see
@@ -702,7 +702,7 @@ project and sets `CLOUDBOT_GOOGLE_CLIENT_ID` and `CLOUDBOT_GOOGLE_CLIENT_SECRET`
 removes an instance whose Google client differs from the hub's, so the next request starts it with the new one.
 The pair lives in the environment of the server process only. Sudo starts the agent with a clean environment, and
 `sudoersEnvKeep.test.ts` checks that no `CLOUDBOT_GOOGLE` name is kept. `AppOAuth.start` treats an app as Google only
-when both its name and its address match a preset. It skips discovery, because the metadata link of these servers does
+when both its name and its address match a preset. It skips discovery, because the metadata link of the Workspace servers does
 not work, and uses the fixed Google endpoints. Without the client it answers `google_not_configured`, and the panel
 points to the guide.
 
@@ -717,6 +717,10 @@ The authorization address asks for the preset scopes with `access_type=offline` 
 sends a refresh token only then. CloudBot sends no `resource` parameter to Google, in the address or in the token request.
 The token request carries the client secret in the form body. The refresh path is the same as for other servers.
 While the Google Cloud app is in Testing, Google ends the refresh token after 7 days and the owner signs in again.
+
+The Colab server answers `initialize` and `tools/list` with any token and checks it only on a tool call, so the probe
+cannot see a token that Colab refuses. A Colab call can run for 10 minutes before the answer starts, so `AppProxy`
+waits 11 minutes for the headers of any connected server. The other users of `pinnedFetch` wait 30 seconds.
 
 ## API integrations
 
@@ -748,8 +752,17 @@ Limits. The sudoers line allows any program that starts with `/usr/bin/env -i`. 
 ## GitHub
 
 The bot's `git` and `gh` reach GitHub only through `GithubProxy`. The bot's shell never holds the
-token. The owner saves it as the bot secret `GITHUB_TOKEN` in the secure form, with the site
+token. It is the bot secret `GITHUB_TOKEN`, with the site
 `https://github.com`. A token saved for another site is never sent.
+
+The owner connects GitHub with the card in Connect apps. The card is no connected app. It signs in through
+`AppOAuth` like a Google card, with the fixed endpoints in `githubEndpoints.ts` and the OAuth app the admin set in
+`CLOUDBOT_GITHUB_CLIENT_ID` and `CLOUDBOT_GITHUB_CLIENT_SECRET`, see [GITHUB.md](GITHUB.md). The two lines take the
+same way to an instance as the Google client, and a hub uses the same apex callback. The token of the sign-in is saved
+as `GITHUB_TOKEN`, so the proxy uses it with no other change. Without an OAuth app `AppOAuth.start` answers
+`unsupported`, and the card posts the secure form for a token in the chat. The bot can post that form too.
+`GET`, `POST` and `DELETE /api/apps/github/token` say whether a token is saved, post the form and forget the token.
+They sit behind the session check, and no answer holds the token.
 
 Each bot gets its own HTTPS listener on 127.0.0.1 with a random port. The port is the bot's address,
 and the turn adds it to the agent environment. `gh` gets `GH_HOST` with that address, and

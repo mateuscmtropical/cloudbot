@@ -55,7 +55,7 @@ hub session cookie is bound to the host, without a `Domain` attribute.
 Google takes one redirect address per client, so Google sign-ins come back to
 `https://<domain>/api/apps/oauth/callback`. The state starts with the person
 name and a dot. The apex sends an active person's browser on to the same path on
-their own address, with the query unchanged. See [GOOGLE.md](GOOGLE.md).
+their own address, with the query unchanged. See [GOOGLE.md](GOOGLE.md) and [GITHUB.md](GITHUB.md).
 
 ## The request path
 

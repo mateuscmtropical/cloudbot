@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactElement, SyntheticEvent } from 'react';
 
 import type { ConnectedAppStatus, ConnectedAppSummary } from '../../shared/connectedApps.ts';
+import { GITHUB_SERVER_NAME, GITHUB_SITE } from '../../shared/githubToken.ts';
 import { GOOGLE_GUIDE_URL } from '../../shared/googleApps.ts';
-import { listConnectedApps, removeConnectedApp, startAppConnection, startAppSignIn } from '../apiClient.ts';
+import { forgetGithubToken, getGithubTokenStatus, listConnectedApps, removeConnectedApp, requestGithubToken, startAppConnection, startAppSignIn } from '../apiClient.ts';
 import { APP_CATALOG, APP_CATEGORIES, BITWARDEN_SERVER_NAME } from '../appCatalog.ts';
 import type { AppCategory, CatalogApp } from '../appCatalog.ts';
 import { APP_SIGN_IN_CHANNEL, describeAppReturn, readAppReturnMessage } from '../appReturn.ts';
@@ -49,6 +50,10 @@ const SIGN_IN_WAIT_LIMIT_MS = 10 * 60 * 1000;
 // The catalog file keeps its own order. The panel shows the apps alphabetically.
 const SORTED_CATALOG = [...APP_CATALOG]
     .sort((first, second) => first.displayName.localeCompare(second.displayName, 'en', { sensitivity: 'base' }));
+
+// A saved GitHub token is no connected app, but its card looks and counts like one. A custom app may have the same name,
+// so the id is one no connected app has.
+const GITHUB_CONNECTION: ConnectedAppSummary = { id: 'github-token-card', name: GITHUB_SERVER_NAME, url: GITHUB_SITE, status: 'connected', toolCount: 0 };
 
 function getStatusLabel(status: ConnectedAppStatus): string {
     if (status === 'needs_token') {
@@ -154,7 +159,11 @@ function AppIcon({ app }: AppIconProps): ReactElement {
 }
 
 function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelProps): ReactElement {
-    const [apps, setApps] = useState<ConnectedAppSummary[]>([]);
+    const [connectedApps, setApps] = useState<ConnectedAppSummary[]>([]);
+    // The bot whose GitHub token is saved. Each bot has its own token, so the answer for one bot says nothing about another.
+    const [githubBotId, setGithubBotId] = useState<string | undefined>(undefined);
+    const hasGithubToken = selectedBotId !== undefined && githubBotId === selectedBotId;
+    const apps = hasGithubToken ? [...connectedApps, GITHUB_CONNECTION] : connectedApps;
     const [loadState, setLoadState] = useState<LoadState>('loading');
     const [problem, setProblem] = useState<string | undefined>(undefined);
     const [customAddress, setCustomAddress] = useState('');
@@ -243,6 +252,30 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
         };
     }, []);
 
+    // Asks again when a sign-in window opens or is done, since that sign-in may have saved a token.
+    useEffect(() => {
+        let isCurrent = true;
+
+        if (selectedBotId !== undefined) {
+            getGithubTokenStatus(selectedBotId)
+                .then((status) => {
+                    if (isCurrent) {
+                        setGithubBotId(status.isSaved ? selectedBotId : undefined);
+                    }
+                })
+                // The card then offers Connect, which replaces the access.
+                .catch(() => undefined);
+        }
+
+        return () => {
+            isCurrent = false;
+        };
+    }, [selectedBotId, signInLabel]);
+
+    function removeCard(appId: string): Promise<void> {
+        return appId === GITHUB_CONNECTION.id && selectedBotId !== undefined ? forgetGithubToken(selectedBotId) : removeConnectedApp(appId);
+    }
+
     // The app's own sign-in page opens when it has one. Otherwise the bot asks in the chat, as before.
     function handleConnect(appName: string, appUrl: string): void {
         if (selectedBotId === undefined || startingAppName !== undefined) {
@@ -293,7 +326,12 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
                     return undefined;
                 }
 
-                return startAppConnection(selectedBotId, appName, appUrl)
+                // Without a sign-in page the bot asks in the chat. For GitHub the server posts the form for a token there.
+                const connection: Promise<unknown> = appName === GITHUB_SERVER_NAME && appUrl === GITHUB_SITE
+                    ? requestGithubToken(selectedBotId)
+                    : startAppConnection(selectedBotId, appName, appUrl);
+
+                return connection
                     .then(() => {
                         onClose();
                     })
@@ -334,7 +372,7 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
         setProblem(undefined);
         setRemovingIds(currentIds => [...currentIds, ...freshIds]);
 
-        const removals = freshIds.map(appId => removeConnectedApp(appId)
+        const removals = freshIds.map(appId => removeCard(appId)
             .then(() => appId));
 
         Promise.allSettled(removals)
@@ -342,6 +380,10 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
                 const removedIds = results.flatMap(result => (result.status === 'fulfilled' ? [result.value] : []));
 
                 setApps(currentApps => currentApps.filter(app => !removedIds.includes(app.id)));
+
+                if (removedIds.includes(GITHUB_CONNECTION.id)) {
+                    setGithubBotId(undefined);
+                }
 
                 if (removedIds.length < freshIds.length) {
                     setProblem('The app could not be removed.');

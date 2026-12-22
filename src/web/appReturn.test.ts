@@ -24,6 +24,8 @@ describe('describeAppReturn', () => {
     it('says what happened in plain words', () => {
         expect(describeAppReturn({ appName: 'notion', outcome: 'connected' }))
             .toBe('Notion is connected.');
+        expect(describeAppReturn({ appName: 'github-account', outcome: 'connected' }))
+            .toBe('GitHub is connected.');
         expect(describeAppReturn({ appName: 'linear', outcome: 'failed' }))
             .toBe('Linear was not connected. Try again.');
         expect(describeAppReturn({ appName: undefined, outcome: 'failed' }))

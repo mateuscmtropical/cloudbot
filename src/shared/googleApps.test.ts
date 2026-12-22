@@ -8,7 +8,7 @@ describe('GOOGLE_APPS', () => {
             expect(app.serverName)
                 .toMatch(/^google-[a-z]+$/);
             expect(app.url)
-                .toMatch(/^https:\/\/[a-z]+mcp\.googleapis\.com\/mcp\/v1$/);
+                .toMatch(/^https:\/\/([a-z]+mcp\.googleapis\.com\/mcp\/v1|colaboratory\.googleapis\.com\/mcp)$/);
             expect(app.scopes.length)
                 .toBeGreaterThan(0);
             app.scopes.forEach((scope) => {
@@ -61,9 +61,10 @@ describe('the scopes of each Google card', () => {
         'google-drive': ['drive.readonly', 'drive.file'],
         'google-docs': ['drive.readonly', 'drive.file', 'documents.readonly', 'documents'],
         'google-sheets': ['drive.readonly', 'drive.file', 'spreadsheets.readonly', 'spreadsheets'],
+        'google-colab': ['colaboratory'],
     };
 
-    it('lists the five apps in the order of the cards', () => {
+    it('lists the six apps in the order of the cards', () => {
         expect(GOOGLE_APPS.map(app => app.serverName))
             .toEqual(Object.keys(expectedScopes));
     });

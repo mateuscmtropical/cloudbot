@@ -51,6 +51,8 @@ import { APP_OAUTH_CALLBACK_PATH } from '../shared/connectedApps.ts';
 import { createAppOAuthCallbackRoutes } from './apps/createAppOAuthCallbackRoutes.ts';
 import type { AppOAuth } from './apps/AppOAuth.ts';
 import { createBitwardenRoutes } from './bitwarden/createBitwardenRoutes.ts';
+import { createGithubTokenRoutes } from './github/createGithubTokenRoutes.ts';
+import type { GithubTokenRoutesOptions } from './github/createGithubTokenRoutes.ts';
 import type { BitwardenVault } from './bitwarden/BitwardenVault.ts';
 import type { ConnectedApps } from './apps/ConnectedApps.ts';
 import { createLimitRoutes } from './limits/createLimitRoutes.ts';
@@ -134,6 +136,8 @@ interface AppOptions {
     appOAuth?: AppOAuth;
     // The owner's Bitwarden account of each bot. With the chat service, the routes that save and test it are served.
     bitwardenVault?: BitwardenVault;
+    // The secrets of each bot. With the chat service, the routes of the GitHub card are served.
+    githubSecrets?: GithubTokenRoutesOptions['secrets'];
     // The address new webhook URLs start with. Without it the server's own address is used.
     publicBaseUrl?: string;
     // CLOUDBOT_PUBLIC_URL. Requests that change state may also come from the host of this address.
@@ -397,6 +401,12 @@ function createApp(options: AppOptions): Hono {
         const bitwardenRoutes = createBitwardenRoutes({ vault: options.bitwardenVault, hasBot: botId => chatService.hasBot(botId) });
 
         app.route('/', bitwardenRoutes);
+    }
+
+    if (options.githubSecrets !== undefined && options.chatService !== undefined) {
+        const githubTokenRoutes = createGithubTokenRoutes({ secrets: options.githubSecrets, chatService: options.chatService });
+
+        app.route('/', githubTokenRoutes);
     }
 
     if (options.chatService !== undefined && options.routineStore !== undefined) {

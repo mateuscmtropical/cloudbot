@@ -1,7 +1,11 @@
+import { GITHUB_SERVER_NAME } from '../shared/githubToken.ts';
+
 // An app's sign-in page sends the owner back to the address /?apps=connected&app=notion. The panel then opens by itself.
 // The sign-in opens in a new window. That window tells the first one on this channel, then closes itself.
 
 const APP_SIGN_IN_CHANNEL = 'cloudbot-app-sign-in';
+// The catalog is not read here, since it loads only with the Connect apps panel.
+const APP_LABELS: Record<string, string> = { [GITHUB_SERVER_NAME]: 'GitHub' };
 
 interface AppReturn {
     appName: string | undefined;
@@ -22,7 +26,7 @@ function readAppReturn(search: string): AppReturn | undefined {
 function describeAppReturn(appReturn: AppReturn): string {
     const appLabel = appReturn.appName === undefined
         ? 'The app'
-        : `${appReturn.appName.charAt(0)
+        : APP_LABELS[appReturn.appName] ?? `${appReturn.appName.charAt(0)
             .toUpperCase()}${appReturn.appName.slice(1)}`;
 
     return appReturn.outcome === 'connected' ? `${appLabel} is connected.` : `${appLabel} was not connected. Try again.`;

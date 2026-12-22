@@ -12,6 +12,8 @@ import { findGoogleApp } from '../../shared/googleApps.ts';
 import type { GoogleApp } from '../../shared/googleApps.ts';
 import { googleEndpoints } from './googleEndpoints.ts';
 import type { GoogleHubRoute } from './googleEndpoints.ts';
+import { GITHUB_SERVER_NAME, GITHUB_SITE } from '../../shared/githubToken.ts';
+import { GITHUB_ENDPOINTS } from './githubEndpoints.ts';
 import type { FetchFunction } from './probeAppServer.ts';
 
 // Connects a server with its own sign-in page, the way a browser app does. The owner is sent to the server's page,
@@ -38,9 +40,18 @@ interface AppOAuthDeps {
     fetchFunction: FetchFunction;
     // The Google Cloud client of the server, set once by the admin. Without it a Google app answers google_not_configured.
     googleClient?: RegisteredClient | undefined;
-    // Set on a hub instance. Google then sends the owner back to the apex of the hub, which routes by the state.
+    // The GitHub OAuth app of the server and where its token goes, the secret git and gh use. Without it the GitHub card
+    // answers unsupported, and the owner pastes a token instead.
+    github?: GithubSignInDeps | undefined;
+    // Set on a hub instance. Google and GitHub then send the owner back to the apex of the hub, which routes by the state.
     googleHub?: GoogleHubRoute | undefined;
     now?: (() => number) | undefined;
+}
+
+interface GithubSignInDeps {
+    client: RegisteredClient;
+    // Answers false when the token could not be kept, such as for a bot that was deleted meanwhile.
+    saveToken: (botId: string, token: string) => Promise<boolean>;
 }
 
 // What a sign-in needs before it starts.
@@ -51,9 +62,9 @@ interface SignInPlan {
     redirectUri: string;
     client: RegisteredClient;
     endpoints: OAuthEndpoints;
-    // Google gets fixed endpoints, an offline refresh token, and no resource parameter.
-    isGoogle: boolean;
-    // What the state starts with. A Google sign-in on a hub starts it with the person name and a dot.
+    // Google and GitHub get fixed endpoints and no resource parameter, and Google also an offline refresh token.
+    provider: 'google' | 'github' | 'other';
+    // What the state starts with. A Google or GitHub sign-in on a hub starts it with the person name and a dot.
     statePrefix: string;
 }
 
@@ -106,6 +117,10 @@ class AppOAuth {
             return { status: 'unsupported' };
         }
 
+        if (appName === GITHUB_SERVER_NAME && address.origin === GITHUB_SITE) {
+            return this.startGithub(botId, redirectUri);
+        }
+
         const googleApp = findGoogleApp(appName, address.href);
 
         if (googleApp !== undefined) {
@@ -124,11 +139,30 @@ class AppOAuth {
             return { status: 'failed', problem: FAILED_START };
         }
 
-        return this.beginSignIn({ botId, appName, serverUrl: address.href, redirectUri, client, endpoints, isGoogle: false, statePrefix: '' });
+        return this.beginSignIn({ botId, appName, serverUrl: address.href, redirectUri, client, endpoints, provider: 'other', statePrefix: '' });
     }
 
-    // Google has fixed endpoints and no registration, so the client of the server is used. On a hub, Google has one
-    // redirect address, the apex callback, and the person name at the start of the state tells the hub where to go on.
+    private startGithub(botId: string, ownRedirectUri: string): AppSignInStart {
+        const client = this.deps.github?.client;
+
+        if (client === undefined) {
+            return { status: 'unsupported' };
+        }
+
+        return this.beginSignIn({ botId, appName: GITHUB_SERVER_NAME, serverUrl: GITHUB_SITE, client, endpoints: GITHUB_ENDPOINTS, provider: 'github', ...this.sharedRedirect(ownRedirectUri) });
+    }
+
+    // Google and GitHub take one redirect address for the whole server. On a hub that is the apex callback, and the
+    // person name at the start of the state tells the hub where to go on.
+    private sharedRedirect(ownRedirectUri: string): Pick<SignInPlan, 'redirectUri' | 'statePrefix'> {
+        const hub = this.deps.googleHub;
+
+        return hub === undefined
+            ? { redirectUri: ownRedirectUri, statePrefix: '' }
+            : { redirectUri: `${hub.apexOrigin}${APP_OAUTH_CALLBACK_PATH}`, statePrefix: `${hub.personName}.` };
+    }
+
+    // Google has fixed endpoints and no registration, so the client of the server is used.
     private startGoogle(botId: string, app: GoogleApp, ownRedirectUri: string): AppSignInStart {
         const client = this.deps.googleClient;
 
@@ -136,12 +170,9 @@ class AppOAuth {
             return { status: 'google_not_configured' };
         }
 
-        const hub = this.deps.googleHub;
-        const redirectUri = hub === undefined ? ownRedirectUri : `${hub.apexOrigin}${APP_OAUTH_CALLBACK_PATH}`;
-        const statePrefix = hub === undefined ? '' : `${hub.personName}.`;
         const endpoints = googleEndpoints(app.scopes);
 
-        return this.beginSignIn({ botId, appName: app.serverName, serverUrl: app.url, redirectUri, client, endpoints, isGoogle: true, statePrefix });
+        return this.beginSignIn({ botId, appName: app.serverName, serverUrl: app.url, client, endpoints, provider: 'google', ...this.sharedRedirect(ownRedirectUri) });
     }
 
     private beginSignIn(plan: SignInPlan): AppSignInStart {
@@ -163,10 +194,10 @@ class AppOAuth {
         authorizationUrl.searchParams.set('code_challenge_method', 'S256');
 
         // Google does not document the resource parameter, and it hands out a refresh token only on request.
-        if (plan.isGoogle) {
+        if (plan.provider === 'google') {
             authorizationUrl.searchParams.set('access_type', 'offline');
             authorizationUrl.searchParams.set('prompt', 'consent');
-        } else {
+        } else if (plan.provider === 'other') {
             authorizationUrl.searchParams.set('resource', plan.serverUrl);
         }
 
@@ -206,7 +237,7 @@ class AppOAuth {
             code_verifier: signIn.codeVerifier,
         };
 
-        if (!signIn.isGoogle) {
+        if (signIn.provider === 'other') {
             form['resource'] = signIn.serverUrl;
         }
 
@@ -221,9 +252,18 @@ class AppOAuth {
             return failed;
         }
 
-        const isConnected = await this.storeAndConnect(signIn, grant);
+        const isConnected = signIn.provider === 'github' ? await this.saveGithubToken(signIn.botId, grant) : await this.storeAndConnect(signIn, grant);
 
         return isConnected ? { ...failed, outcome: 'connected' } : failed;
+    }
+
+    // GitHub is no remote server to connect. Its token is the one git and gh use through the GitHub proxy.
+    private async saveGithubToken(botId: string, grant: TokenGrant): Promise<boolean> {
+        try {
+            return await this.deps.github?.saveToken(botId, grant.accessToken) ?? false;
+        } catch {
+            return false;
+        }
     }
 
     // Keeps the grant and connects the server. A server that does not connect loses its secret again.
