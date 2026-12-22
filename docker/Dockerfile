@@ -112,7 +112,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # temporary home, and the copy and the removal happen in the same step, so no layer keeps a second copy.
 # The build fails if any file named claude is left under the bot home.
 # The date only forces a new download of the latest CLI. Change it to update Claude. The CLIs installed by a script below update with any change to that step.
-RUN : cli-refresh-2026-11-18 \
+RUN : cli-refresh-2026-12-22 \
     && install -d -o bot -g bot -m 0700 /tmp/claude-install \
     && runuser -u bot -- env HOME=/tmp/claude-install bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash' \
     && cp -L /tmp/claude-install/.local/bin/claude /usr/local/bin/claude \
@@ -124,14 +124,14 @@ RUN : cli-refresh-2026-11-18 \
 
 # The Codex CLI for bots that run on a ChatGPT subscription. The version must match CODEX_PROTOCOL_VERSION in
 # src/server/agent/codexProtocol.ts. npm installs it as root, so the bot user cannot replace it.
-RUN npm install --global @openai/codex@0.170.0 \
+RUN npm install --global @openai/codex@0.179.0 \
     && npm cache clean --force \
     && /usr/local/bin/codex --version
 
 # The Bitwarden CLI for browser_fill_login. Only the server process runs it, with its state in a folder under
 # /var/lib/cloudbot that the bot cannot open. The version is more than two weeks old and is pinned exactly.
 # npm installs it as root, so the bot user cannot replace it.
-RUN npm install --global @bitwarden/cli@2026.10.1 \
+RUN npm install --global @bitwarden/cli@2026.11.1 \
     && npm cache clean --force \
     && /usr/local/bin/bw --version
 
@@ -166,7 +166,7 @@ RUN case "$(dpkg --print-architecture)" in \
         arm64) opencode_package=@opencode/cli-linux-arm64 ;; \
         *) echo "No OpenCode build for this architecture." >&2; exit 1 ;; \
     esac \
-    && npm install --global @google/gemini-cli@0.68.0 @github/copilot@1.0.114 @qwen-code/qwen-code@0.28.0 "$opencode_package@2.3.2" \
+    && npm install --global @google/gemini-cli@0.74.1 @github/copilot@1.0.129 @qwen-code/qwen-code@0.31.0 "$opencode_package@2.6.7" \
     && ln -sf "/usr/local/lib/node_modules/$opencode_package/bin/opencode" /usr/local/bin/opencode \
     && install -d -m 0755 /opt/cloudbot-agents \
     && export HOME=/opt/cloudbot-agents \
@@ -176,7 +176,7 @@ RUN case "$(dpkg --print-architecture)" in \
     && curl -LsSf https://astral.sh/uv/install.sh | sh \
     && curl -fsSL https://antigravity.google/cli/install.sh | bash \
     && UV_TOOL_DIR=/opt/cloudbot-agents/uv-tools UV_TOOL_BIN_DIR=/opt/cloudbot-agents/uv-bin UV_PYTHON_INSTALL_DIR=/opt/cloudbot-agents/python \
-        /opt/cloudbot-agents/.local/bin/uv tool install --python 3.12 mistral-vibe==3.1.3 \
+        /opt/cloudbot-agents/.local/bin/uv tool install --python 3.12 mistral-vibe==3.2.8 \
     && ln -sf /opt/cloudbot-agents/.local/bin/cursor-agent /usr/local/bin/cursor-agent \
     && ln -sf /opt/cloudbot-agents/.grok/bin/grok /usr/local/bin/grok \
     && ln -sf /opt/cloudbot-agents/.kimi-code/bin/kimi /usr/local/bin/kimi \
