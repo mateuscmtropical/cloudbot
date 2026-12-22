@@ -2,7 +2,7 @@ import type { ProviderModelOptionSummary, WorkKindSummary } from '../../shared/p
 import { EFFORT_LEVELS, MODEL_ALIASES, isClaudeModel, isEffortLevel } from '../models/modelChoices.ts';
 import type { ModelStore } from '../store/ModelStore.ts';
 import type { SettingsStore } from '../store/SettingsStore.ts';
-import type { ProviderModelCatalogs, ProviderModelOption } from './ProviderModelCatalogs.ts';
+import type { ProviderModelCatalog, ProviderModelCatalogs, ProviderModelOption } from './ProviderModelCatalogs.ts';
 import { PROVIDER_LABELS, isProviderId } from './providerIds.ts';
 import type { ProviderId } from './providerIds.ts';
 
@@ -61,7 +61,7 @@ const WORK_LABELS: Record<WorkKind, string> = {
 };
 // Only these have a one shot review model. The others stay out of the list instead of failing each review.
 const REVIEW_PROVIDERS: ProviderId[] = ['claude', 'chatgpt', 'gemini'];
-// Claude reports no model list, so the menu offers the aliases its CLI takes, by name.
+// What the menu offers until the claude CLI has listed its models: the aliases it takes, by name.
 const CLAUDE_MODELS: ProviderModelOption[] = MODEL_ALIASES.map(id => ({
     id,
     label: `${id.charAt(0)
@@ -89,11 +89,12 @@ function readStoredChoice(text: string | undefined): StoredWorkChoice | undefine
     }
 }
 
-function claudeModelOptions(selected: string | null): ProviderModelOption[] {
-    const isOffered = selected === null || CLAUDE_MODELS.some(option => option.id === selected);
+function claudeModelOptions(selected: string | null, catalog: ProviderModelCatalog | undefined): ProviderModelOption[] {
+    const offered = catalog?.models ?? CLAUDE_MODELS;
+    const isOffered = selected === null || offered.some(option => option.id === selected);
 
     // A full model id chosen another way stays in the list, so the menu shows it.
-    return isOffered ? CLAUDE_MODELS : [...CLAUDE_MODELS, { id: selected, label: selected, efforts: [...EFFORT_LEVELS] }];
+    return isOffered ? offered : [...offered, { id: selected, label: selected, efforts: [...EFFORT_LEVELS] }];
 }
 
 // The provider, model and effort of each kind of work. The chat keeps its own provider and model settings.
@@ -244,7 +245,7 @@ class WorkSettings {
 
     private async describeKind(botId: string, kind: WorkKind, chat: ChatChoice, connected: ProviderId[]): Promise<WorkKindSummary> {
         const choice = await this.readWith(botId, kind, connected);
-        const options = choice.provider === 'claude' ? claudeModelOptions(choice.model) : this.options.modelCatalogs?.get(choice.provider)?.models ?? [];
+        const options = choice.provider === 'claude' ? claudeModelOptions(choice.model, this.options.modelCatalogs?.get('claude')) : this.options.modelCatalogs?.get(choice.provider)?.models ?? [];
         // With no model of its own, work on the chat's provider runs on the chat's model. A review runs on its own.
         const usesChat = kind !== 'review' && choice.provider === chat.provider;
         const defaultName = await this.defaultModelName(choice.provider);
@@ -286,9 +287,11 @@ class WorkSettings {
         return Object.fromEntries(entries);
     }
 
-    // Claude reports no model list, so it offers its aliases. Another provider offers the models it reported.
+    // Each provider offers the models it reported. Claude offers its aliases until then.
     private modelOptionsOf(provider: ProviderId): ProviderModelOption[] {
-        return provider === 'claude' ? claudeModelOptions(null) : (this.options.modelCatalogs?.get(provider)?.models ?? []);
+        const catalog = this.options.modelCatalogs?.get(provider);
+
+        return provider === 'claude' ? claudeModelOptions(null, catalog) : catalog?.models ?? [];
     }
 
     private claudeProblem(model: string | null, effort: string | null): string | undefined {

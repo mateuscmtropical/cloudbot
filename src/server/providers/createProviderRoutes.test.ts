@@ -283,6 +283,20 @@ describe('provider routes', () => {
             .toEqual([400, 400]);
     });
 
+    it('offers the models the Claude CLI listed, each with its own efforts', async () => {
+        const catalogs = new ProviderModelCatalogs();
+
+        catalogs.set('claude', { models: [{ id: 'opus', label: 'Opus 5.5', efforts: ['low', 'high'] }], defaultModel: null, defaultEffort: null });
+        const { request } = createTestApp(['claude'], 'opus', 'claude', catalogs);
+        const response = await request('/api/bots/bot-1/provider');
+        const summary = await response.json() as BotProviderSummary;
+
+        expect(summary.modelOptions.map(option => option.label))
+            .toEqual(['Opus 5.5']);
+        expect(summary.effortOptions)
+            .toEqual(['low', 'high']);
+    });
+
     it('reads the connected providers again right after a sign-in changed', async () => {
         const connected: ProviderId[] = [];
         let version = 1;

@@ -3,7 +3,7 @@ import { CHECKIN_DEFAULT_MODEL } from '../routines/checkin.ts';
 // The aliases the claude CLI takes in its --model option.
 const MODEL_ALIASES: readonly string[] = ['fable', 'opus', 'sonnet', 'haiku'];
 // Full model ids start with "claude-", or with "gemini-" for a Gemini subscription on agy, such as
-// gemini-3.8-flash-low. The pattern keeps any other text away from the CLI.
+// gemini-4-hydrogen-low. The pattern keeps any other text away from the CLI.
 const MODEL_ID_PATTERN = /^(claude|gemini)-[a-z0-9.-]+$/;
 const MAX_MODEL_LENGTH = 100;
 // chat, routines, checkins, webhooks and review pick the model of a turn. search, browsing and documents are
@@ -203,5 +203,5 @@ function chooseTurnEffort(efforts: EffortChoices, source: 'chat' | 'routine' | '
     return webhooksEffort ?? routinesEffort ?? efforts.chat ?? undefined;
 }
 
-export { EFFORT_LEVELS, MODEL_ALIASES, MODEL_KINDS, MODEL_ID_PATTERN, chooseTurnEffort, chooseTurnModel, isClaudeModel, isEffortLevel, isModelInputError, parseEffortInput, parseModelInput, toEffortChoice, toEffortFields };
+export { EFFORT_LEVELS, MODEL_ALIASES, MODEL_KINDS, MODEL_ID_PATTERN, chooseTurnEffort, chooseTurnModel, isClaudeModel, isEffortLevel, isModelInputError, isValidModel, parseEffortInput, parseModelInput, toEffortChoice, toEffortFields };
 export type { EffortChoices, EffortFields, EffortLevel, ModelChoices, ModelInputError, ModelKind };

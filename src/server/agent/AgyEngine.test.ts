@@ -10,8 +10,9 @@ import { z } from 'zod/v4';
 
 import type { AgentEvent } from './AgentEvent.ts';
 import type { ToolCall, ToolCallDecision } from './AgentRunner.ts';
-import { AgyEngine, toAgyModel } from './AgyEngine.ts';
+import { AgyEngine } from './AgyEngine.ts';
 import type { LoopbackToolServer, LoopbackTurnGrant } from './createLoopbackToolServer.ts';
+import type { ProviderModelCatalog } from '../providers/ProviderModelCatalogs.ts';
 
 class FakeAgy extends EventEmitter {
     readonly stdin = new PassThrough();
@@ -28,7 +29,9 @@ interface Fixture {
     signals: string[];
 }
 
-function makeEngine(): Fixture {
+const LISTED_MODELS = { models: [{ id: 'gemini-4-neon', label: 'Gemini Neon', efforts: ['low', 'high'], defaultEffort: 'high' }], defaultModel: null, defaultEffort: null };
+
+function makeEngine(catalog?: ProviderModelCatalog): Fixture {
     const agy = new FakeAgy();
     const environments: Record<string, string>[] = [];
     const grants: LoopbackTurnGrant[] = [];
@@ -45,7 +48,7 @@ function makeEngine(): Fixture {
         close: () => Promise.resolve(),
     };
     const engine = new AgyEngine({
-        label: 'Gemini', command: '/usr/local/bin/cloudbot-provider', args: ['gemini', 'agy'], loopback, protectedFolders: ['.gemini', '.agents'],
+        label: 'Gemini', command: '/usr/local/bin/cloudbot-provider', args: ['gemini', 'agy'], loopback, protectedFolders: ['.gemini', '.agents'], models: { read: () => Promise.resolve(catalog) },
         launch: {
             spawnFunction: (_command, _args, options) => {
                 environments.push(options.env as Record<string, string>);
@@ -61,24 +64,18 @@ function makeEngine(): Fixture {
     return { engine, agy, environments, grants, signals };
 }
 
-describe('toAgyModel', () => {
-    it('passes only Gemini slugs and adds the level from the effort', () => {
-        expect(toAgyModel('opus', 'low'))
-            .toBeUndefined();
-        expect(toAgyModel('gemini-3.8-flash', 'low'))
-            .toBe('gemini-3.8-flash-low');
-        expect(toAgyModel('gemini-3.8-flash', 'max'))
-            .toBe('gemini-3.8-flash-high');
-        expect(toAgyModel('gemini-3.8-flash-medium', 'low'))
-            .toBe('gemini-3.8-flash-medium');
-        expect(toAgyModel('gemini-4-hydrogen', 'xhigh'))
-            .toBe('gemini-4-hydrogen-xhigh');
-        expect(toAgyModel('gemini-4-argon', 'xhigh'))
-            .toBe('gemini-4-argon-high');
-        expect(toAgyModel('gemini-4-hydrogen-xhigh', 'low'))
-            .toBe('gemini-4-hydrogen-xhigh');
-        expect(toAgyModel('gemini-3.8-flash', undefined))
-            .toBe('gemini-3.8-flash');
+describe('AgyEngine models', () => {
+    it('ends the turn with a notice when agy no longer lists the chosen model, and sends nothing', async () => {
+        const { engine, environments } = makeEngine(LISTED_MODELS);
+        const turn = engine.runTurn({ botId: 'bot', workspaceDir: tmpdir(), prompt: 'Hi', model: 'gemini-3.8-flash', effort: 'low', abortSignal: new AbortController().signal });
+        const first = await turn.next();
+
+        expect(first.value)
+            .toMatchObject({ type: 'turn_error', message: 'Gemini no longer offers the model this bot selected. Choose another model in the header.' });
+        expect((await turn.next()).done)
+            .toBe(true);
+        expect(environments)
+            .toEqual([]);
     });
 });
 
@@ -139,7 +136,7 @@ describe.skipIf(process.platform === 'win32')('AgyEngine', () => {
             .toMatch(/- models_set \{chat: string, schedule\?: \{kind: "interval"\|"daily", everyMinutes\?: number\}\}\n\nHi$/);
         expect(environments[0])
             .toMatchObject({ CLOUDBOT_AGY_CONVERSATION: sessionId, CLOUDBOT_AGY_EFFORT: 'low', CLOUDBOT_AGY_REVIEW_URL: 'http://127.0.0.1:4100/mcp' });
-        // A Claude model name is not an agy model, so it is not passed.
+        // agy could not list its models, so no name is passed.
         expect(environments[0])
             .not.toHaveProperty('CLOUDBOT_AGY_MODEL');
         expect(events)
@@ -155,6 +152,23 @@ describe.skipIf(process.platform === 'win32')('AgyEngine', () => {
             ]);
         expect(signals)
             .toContain('KILL');
+    });
+
+    it('sends the listed slug of the chosen model and effort', async () => {
+        const { engine, agy, environments } = makeEngine(LISTED_MODELS);
+
+        agy.stdout.end();
+
+        const turn = engine.runTurn({ botId: 'bot', workspaceDir, prompt: 'Hi', model: 'gemini-4-neon', effort: 'xhigh', abortSignal: new AbortController().signal });
+
+        await turn.next();
+        await turn.return(undefined);
+
+        expect(environments[0])
+            .toMatchObject({ CLOUDBOT_AGY_MODEL: 'gemini-4-neon-high' });
+        // The slug holds the level, so no second effort goes along.
+        expect(environments[0])
+            .not.toHaveProperty('CLOUDBOT_AGY_EFFORT');
     });
 
     it('reviews agy tools as CloudBot calls and refuses its own services and protected folders', async () => {

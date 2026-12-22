@@ -7,8 +7,8 @@ set -eu
 provider="${1:-}"
 action="${2:-}"
 
-if [ "$#" -ne 2 ] || { [ "$action" != "acp" ] && [ "$action" != "acp-key-zen" ] && [ "$action" != "acp-key-go" ] && [ "$action" != "login" ] && [ "$action" != "status" ] && [ "$action" != "usage" ] && [ "$action" != "agy" ] && [ "$action" != "agy-review" ]; }; then
-    echo "cloudbot-provider takes a provider and acp, an API-key action, agy, agy-review, login, status or usage." >&2
+if [ "$#" -ne 2 ] || { [ "$action" != "acp" ] && [ "$action" != "acp-key-zen" ] && [ "$action" != "acp-key-go" ] && [ "$action" != "login" ] && [ "$action" != "status" ] && [ "$action" != "usage" ] && [ "$action" != "agy" ] && [ "$action" != "agy-review" ] && [ "$action" != "models" ]; }; then
+    echo "cloudbot-provider takes a provider and acp, an API-key action, agy, agy-review, login, models, status or usage." >&2
     exit 2
 fi
 
@@ -171,6 +171,8 @@ case "$provider:$action" in
     copilot:usage|kimi:usage) exec /usr/local/bin/node /usr/local/lib/cloudbot/provider-usage.js "$provider" ;;
     # agy answers its read-only /usage command in print mode without a model turn, as JSON.
     gemini:usage) exec /usr/local/bin/agy -p /usage --output-format json --print-timeout 30s ;;
+    # The models the signed-in account can use, one per line. It starts no turn.
+    gemini:models) exec /usr/local/bin/agy models ;;
     *)
         echo "cloudbot-provider does not know $provider $action." >&2
         exit 2

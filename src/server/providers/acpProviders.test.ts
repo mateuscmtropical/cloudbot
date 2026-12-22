@@ -4,6 +4,7 @@ import type { AgentEvent } from '../agent/AgentEvent.ts';
 import type { AgentRunner, TurnRequest } from '../agent/AgentRunner.ts';
 import type { ProviderMethod } from '../setup/SetupConversation.ts';
 import { ACP_PROVIDERS, LOCAL_ACP_ARGS, PLACEHOLDER_KEY, methodRunner, offerAgyModels } from './acpProviders.ts';
+import { CliModelList } from './CliModelList.ts';
 import { ProviderModelCatalogs } from './ProviderModelCatalogs.ts';
 
 describe('Grok ACP provider', () => {
@@ -38,32 +39,59 @@ describe('Grok ACP provider', () => {
 });
 
 describe('Gemini subscription models', () => {
-    it('offers the agy model when the subscription reported none', () => {
+    const listed = { models: [{ id: 'gemini-4-neon', label: 'Gemini Neon', efforts: ['low', 'high'] }], defaultModel: null, defaultEffort: null };
+    const reported = { models: [{ id: 'pro', label: 'Pro', efforts: [] }], defaultModel: 'pro', defaultEffort: null };
+
+    it('offers the models agy lists, in place of an older list', async () => {
         const catalogs = new ProviderModelCatalogs();
+        const older = { ...listed, models: [{ id: 'gemini-old', label: 'Old', efforts: [] }] };
 
-        offerAgyModels(catalogs, 'gemini', 'signIn');
+        catalogs.set('gemini', older);
+        await offerAgyModels(catalogs, 'gemini', 'signIn', true, new CliModelList(() => Promise.resolve(listed)));
 
-        expect(catalogs.get('gemini')?.models)
-            .toEqual([
-                { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', efforts: ['low', 'medium', 'high'] },
-                { id: 'gemini-4-argon', label: 'Gemini 4 Argon', efforts: ['low', 'medium', 'high'] },
-                { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'] },
-            ]);
+        expect(catalogs.get('gemini'))
+            .toEqual(listed);
     });
 
-    it('leaves a Gemini key and a reported list alone', () => {
-        const keyCatalogs = new ProviderModelCatalogs();
-        const reportedCatalogs = new ProviderModelCatalogs();
-        const reported = { models: [{ id: 'pro', label: 'Pro', efforts: [] }], defaultModel: 'pro', defaultEffort: null };
+    it('leaves the list of a Gemini key alone', async () => {
+        const catalogs = new ProviderModelCatalogs();
 
-        reportedCatalogs.set('gemini', reported);
-        offerAgyModels(keyCatalogs, 'gemini', 'apiKey');
-        offerAgyModels(reportedCatalogs, 'gemini', undefined);
+        catalogs.set('gemini', reported);
+        await offerAgyModels(catalogs, 'gemini', 'apiKey', true, new CliModelList(() => Promise.resolve(listed)));
+        await offerAgyModels(catalogs, 'gemini', 'apiKey', false, undefined);
 
-        expect(keyCatalogs.get('gemini'))
-            .toBeUndefined();
-        expect(reportedCatalogs.get('gemini'))
+        expect(catalogs.get('gemini'))
             .toEqual(reported);
+    });
+
+    it('keeps the last list in the picker when agy cannot list its models, and drops it when agy is signed out', async () => {
+        const catalogs = new ProviderModelCatalogs();
+        const failing = new CliModelList(() => Promise.reject(new Error('offline')));
+
+        catalogs.set('gemini', listed);
+        await offerAgyModels(catalogs, 'gemini', 'signIn', true, failing);
+
+        expect(catalogs.get('gemini'))
+            .toEqual(listed);
+
+        await offerAgyModels(catalogs, 'gemini', 'signIn', false, failing);
+
+        expect(catalogs.get('gemini'))
+            .toBeUndefined();
+    });
+
+    it('drops a list that was read before the connection method changed', async () => {
+        const catalogs = new ProviderModelCatalogs();
+        const models = new CliModelList(() => {
+            catalogs.clear('gemini');
+
+            return Promise.resolve(listed);
+        });
+
+        await offerAgyModels(catalogs, 'gemini', 'signIn', true, models);
+
+        expect(catalogs.get('gemini'))
+            .toBeUndefined();
     });
 });
 

@@ -11,6 +11,8 @@ import type { AgentRunner, ToolCall, ToolCallDecision, TurnRequest } from './Age
 import type { LoopbackTool, LoopbackToolServer, OwnToolCall } from './createLoopbackToolServer.ts';
 import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 import { prepareAgentWorkspace } from './prepareAgentWorkspace.ts';
+import { toAgyModel } from './readAgyModelCatalog.ts';
+import type { CliModelList } from '../providers/CliModelList.ts';
 
 interface AgyEngineOptions {
     // The name the chat shows, such as Gemini.
@@ -22,6 +24,8 @@ interface AgyEngineOptions {
     loopback: LoopbackToolServer;
     // Folders agy loads its sign-in, hooks and config from. A call that names one is refused without a review.
     protectedFolders: string[];
+    // The models agy lists now. Without a list no model name is sent, and agy runs its own default.
+    models?: Pick<CliModelList, 'read'> | undefined;
 }
 
 // The part of a JSON schema the tool list reads.
@@ -90,9 +94,6 @@ const REVIEW_FAILED_REASON = 'CloudBot could not review this call, so it was ref
 // agy prints this to stderr when it has no saved sign-in.
 const NOT_SIGNED_IN = /authentication required|not signed in|log in/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-// A saved Gemini model choice is a slug, which agy accepts directly.
-const MODEL_SLUG = /^gemini-[a-z0-9.-]{1,58}$/;
-const MODEL_LEVEL = /-(low|medium|high|xhigh)$/;
 const AGY_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
 function readRecord(value: unknown): Record<string, unknown> {
@@ -154,22 +155,6 @@ function outputText(value: unknown): string {
     }
 
     return value === undefined ? '' : JSON.stringify(value);
-}
-
-// agy model slugs end with their level, such as gemini-3.8-flash-low. A slug without one takes it from the effort.
-function toAgyModel(model: string | undefined, effort: string | undefined): string | undefined {
-    if (model === undefined || !MODEL_SLUG.test(model)) {
-        return undefined;
-    }
-
-    if (MODEL_LEVEL.test(model) || effort === undefined) {
-        return model;
-    }
-
-    // Only Gemini 4 Hydrogen has an xhigh level. Any other model runs high for it, and max has no level at all.
-    const level = effort === 'xhigh' && model.includes('hydrogen') ? 'xhigh' : effort === 'low' || effort === 'medium' ? effort : 'high';
-
-    return `${model}-${level}`;
 }
 
 // A short type text from a JSON schema, such as {kind: "interval"|"daily", everyMinutes?: number}.
@@ -236,6 +221,21 @@ class AgyEngine implements AgentRunner {
             return;
         }
 
+        const requestedModel = request.model ?? undefined;
+        const catalog = requestedModel === undefined ? undefined : await this.options.models?.read();
+        const model = requestedModel === undefined || catalog === undefined ? undefined : toAgyModel(catalog, requestedModel, request.effort ?? undefined);
+
+        // A stop during the read has no process to end yet, so the turn just does not start.
+        if (isAborted(request.abortSignal)) {
+            return;
+        }
+
+        if (catalog !== undefined && model === undefined) {
+            yield { type: 'turn_error', message: `${this.options.label} no longer offers the model this bot selected. Choose another model in the header.`, isUsageLimit: false };
+
+            return;
+        }
+
         try {
             await prepareAgentWorkspace(request.workspaceDir);
         } catch {
@@ -254,8 +254,8 @@ class AgyEngine implements AgentRunner {
             readOwnToolCall,
         });
         const sessionId = request.sessionId !== undefined && UUID.test(request.sessionId) ? request.sessionId : undefined;
-        const model = toAgyModel(request.model ?? undefined, request.effort ?? undefined);
-        const effort = request.effort !== undefined && request.effort !== null && AGY_EFFORTS.has(request.effort) ? request.effort : undefined;
+        // A model slug holds its level, so the effort goes alone only when agy picks the model.
+        const effort = model === undefined && request.effort !== undefined && request.effort !== null && AGY_EFFORTS.has(request.effort) ? request.effort : undefined;
         const environment: Record<string, string> = {
             PATH: childPath(),
             ...request.extraEnvironment,
@@ -424,5 +424,5 @@ class AgyEngine implements AgentRunner {
     }
 }
 
-export { AgyEngine, toAgyCall, toAgyModel };
+export { AgyEngine, toAgyCall };
 export type { AgyEngineOptions };

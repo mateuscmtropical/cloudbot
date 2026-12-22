@@ -53,14 +53,29 @@ describe('createAgyReviewModel', () => {
             .toContain('review this');
     });
 
-    it('passes only a Gemini model, and a small one when the owner chose a Claude model', async () => {
+    it.each([
+        ['the chosen model when agy lists it', 'gemini-4-neon', 'high', 'gemini-4-neon-high'],
+        ['a listed model at its low level for a Claude choice', 'haiku', 'high', 'gemini-4-neon-low'],
+        ['a listed model at its low level for a model that is gone', 'gemini-3.8-flash', 'low', 'gemini-4-neon-low'],
+    ])('sends %s', async (_case, model, effort, slug) => {
         const agy = fakeAgy([resultLine('{}')]);
-        const askModel = createAgyReviewModel({ launch: agy.launch, command: 'wrapper', args: [] });
+        const catalog = { models: [{ id: 'gemini-4-neon', label: 'Gemini Neon', efforts: ['low', 'high'] }], defaultModel: null, defaultEffort: null };
+        const askModel = createAgyReviewModel({ launch: agy.launch, command: 'wrapper', args: [], models: { read: () => Promise.resolve(catalog) } });
 
-        await askModel('prompt', undefined, 'haiku', 'low');
+        await askModel('prompt', undefined, model, effort);
 
         expect(agy.spawnFunction.mock.calls[0]?.[2])
-            .toMatchObject({ env: { CLOUDBOT_AGY_MODEL: 'gemini-3.8-flash-low' } });
+            .toMatchObject({ env: { CLOUDBOT_AGY_MODEL: slug } });
+    });
+
+    it('sends no model name when agy cannot list its models', async () => {
+        const agy = fakeAgy([resultLine('{}')]);
+        const askModel = createAgyReviewModel({ launch: agy.launch, command: 'wrapper', args: [], models: { read: () => Promise.resolve(undefined) } });
+
+        await askModel('prompt', undefined, 'gemini-4-neon', 'low');
+
+        expect(agy.spawnFunction.mock.calls[0]?.[2])
+            .not.toHaveProperty('env.CLOUDBOT_AGY_MODEL');
     });
 
     it('fails when agy ends without an answer', async () => {
