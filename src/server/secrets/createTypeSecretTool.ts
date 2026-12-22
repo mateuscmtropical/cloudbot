@@ -9,6 +9,7 @@ import { SCREEN_HELD_BY_PERSON_MESSAGE } from '../desktop/ScreenHolder.ts';
 import type { ScreenHolder } from '../desktop/ScreenHolder.ts';
 import type { BotSecret } from './BotSecrets.ts';
 import type { SecretToolResult } from './createSecretTools.ts';
+import { isServerOnlySecretName } from './serverOnlySecretNames.ts';
 
 // Reads one of this bot's saved secrets. The bot id is fixed by the caller.
 type SecretReader = (name: string) => BotSecret | undefined;
@@ -16,6 +17,8 @@ type SecretReader = (name: string) => BotSecret | undefined;
 const TYPE_SECRET_TOOL_NAME = 'browser_type_secret';
 const TYPE_SECRET_TOOL_FULL_NAME = `mcp__${PROFILE_SERVER_NAME}__${TYPE_SECRET_TOOL_NAME}`;
 const TYPE_SECRET_DESCRIPTION = 'Type a secret the owner saved through request_secret into the focused field of your browser. You never see the value. It works only when the page is on the site saved with the secret. Click the field first.';
+// Asking the owner again would not help, so the text does not send the bot to request_secret.
+const SERVER_ONLY_MESSAGE = 'That secret belongs to CloudBot and is never typed into a page.';
 
 const TYPE_SECRET_SHAPE = {
     name: z.string()
@@ -37,6 +40,10 @@ function createTypeSecretTool(browser: BrowserControl, readSecret: SecretReader,
         async (args): Promise<SecretToolResult> => {
             if (screen?.isPersonHolding === true) {
                 return textResult(SCREEN_HELD_BY_PERSON_MESSAGE, true);
+            }
+
+            if (isServerOnlySecretName(args.name)) {
+                return textResult(SERVER_ONLY_MESSAGE, true);
             }
 
             const secret = readSecret(args.name);

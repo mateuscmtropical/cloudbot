@@ -122,7 +122,8 @@ the server user.
 | Secret | Where it lives | How the bot uses it | What the bot never gets |
 |---|---|---|---|
 | API key of an AI provider | The vault | Through a key proxy per provider | The key. It gets the proxy address and a dummy key. |
-| GitHub token | The vault, per bot | Through `GithubProxy` for `git` and `gh` | The token. A token saved for another site is never sent. |
+| GitHub token | The vault, per bot | Through `GithubProxy` for `git` and `gh` | The token. A token saved for another site is never sent. `browser_type_secret` and integration scripts refuse it. |
+| GitHub OAuth app of the server | The environment of the server process | Used by `AppOAuth` for the GitHub sign-in | The client secret |
 | Token of a connected app | The vault, per bot. A sign-in on the app's own page keeps the access and refresh tokens here too | Through `AppProxy`, which renews an old access token | The token and the server address |
 | Google Cloud client of the owner | The vault, per bot, as `OAUTH_GOOGLE_CLIENT` | Used by `AppOAuth` for the Google sign-in | The client secret. `browser_type_secret` refuses `OAUTH_` names, and the panel never shows it again |
 | Integration secret | The vault, per bot | Through a script that runs as `cloudbot-integrations` | The value. It is removed from the output. |

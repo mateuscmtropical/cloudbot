@@ -20,7 +20,7 @@ function createHandler(typeSecret: (site: string, value: string) => Promise<void
         },
         takeDismissedDialogs: () => [],
     } as unknown as BrowserControl;
-    const typeTool = createTypeSecretTool(browser, name => (name === 'GITHUB_PASSWORD' ? SECRET : undefined));
+    const typeTool = createTypeSecretTool(browser, name => (name === 'GITHUB_PASSWORD' || name === 'GITHUB_TOKEN' ? SECRET : undefined));
 
     return { handler: typeTool.handler as unknown as ToolHandler, typed };
 }
@@ -43,6 +43,16 @@ describe('createTypeSecretTool', () => {
 
         expect(result.content[0]?.text)
             .toContain('Ask the owner for it with request_secret');
+        expect(typed)
+            .toEqual([]);
+    });
+
+    it('refuses the GitHub token, though it is saved, and does not send the bot to ask for it again', async () => {
+        const { handler, typed } = createHandler(() => Promise.resolve());
+        const result = await handler({ name: 'GITHUB_TOKEN' }, {});
+
+        expect(result)
+            .toEqual({ content: [{ type: 'text', text: 'That secret belongs to CloudBot and is never typed into a page.' }], isError: true });
         expect(typed)
             .toEqual([]);
     });

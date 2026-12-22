@@ -1,12 +1,11 @@
 import type { IncomingHttpHeaders } from 'node:http';
 
+import { GITHUB_SITE } from '../../shared/githubToken.ts';
 import type { BotSecrets } from '../secrets/BotSecrets.ts';
+import { GITHUB_TOKEN_NAME } from '../secrets/serverOnlySecretNames.ts';
 import { hasHiddenCode } from '../text/isHiddenCode.ts';
 import { findSensitiveRefusal } from '../sensitive/sensitiveNumbers.ts';
 
-// The owner saves the token under this name in the secure form, with the GitHub site.
-const GITHUB_TOKEN_NAME = 'GITHUB_TOKEN';
-const GITHUB_SITE = 'https://github.com';
 const GITHUB_GIT_ORIGIN = 'https://github.com';
 const GITHUB_API_ORIGIN = 'https://api.github.com';
 // gh calls the REST API under /api/v3 and GraphQL under /api/graphql on the host it is given.

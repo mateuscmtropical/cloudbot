@@ -113,7 +113,7 @@ import { ConnectedApps } from './apps/ConnectedApps.ts';
 import { createGuardedFetch } from './apps/guardedFetch.ts';
 import { GithubProxy } from './github/GithubProxy.ts';
 import { createLoopbackCertificate, removeLoopbackCertificate } from './github/loopbackCertificate.ts';
-import { readGithubToken } from './github/githubRouting.ts';
+import { GITHUB_SITE, GITHUB_TOKEN_NAME, readGithubToken } from './github/githubRouting.ts';
 import { TemplateGallery, readGalleryRepo } from './bots/templateGallery.ts';
 import { createDefaultGalleryTransport } from './bots/galleryTransport.ts';
 import { checkAppUrl, defaultAppAddressDeps } from './apps/appAddress.ts';
@@ -320,7 +320,24 @@ const googleClient = config.googleClient;
 const googleHub = hubConfig === undefined ? undefined : readGoogleHubRoute(config.publicUrl, hubConfig.personName);
 // The Bitwarden CLI runs only in this process. Its state lives in a folder inside the data folder, which the bot cannot open.
 const bitwardenVault = new BitwardenVault({ accounts: new BitwardenAccountStore(botSecrets), baseDir: join(dataDir, 'bitwarden') });
-const appOAuth = new AppOAuth({ connectedApps, tokens: appOAuthTokens, fetchFunction: appOAuthFetch, googleClient: googleClient === undefined ? undefined : { clientId: googleClient.clientId, clientSecret: googleClient.clientSecret }, googleHub });
+// The GitHub card signs in with the OAuth app of the server. A bot deleted while its owner was on GitHub gets no token.
+const githubSignIn = config.githubClient === undefined
+    ? undefined
+    : {
+            client: config.githubClient,
+            saveToken: async (botId: string, token: string): Promise<boolean> => {
+                const bot = await botStore.getById(botId);
+
+                if (bot === undefined) {
+                    return false;
+                }
+
+                botSecrets.save(botId, GITHUB_TOKEN_NAME, GITHUB_SITE, token);
+
+                return true;
+            },
+        };
+const appOAuth = new AppOAuth({ connectedApps, tokens: appOAuthTokens, fetchFunction: appOAuthFetch, googleClient: googleClient === undefined ? undefined : { clientId: googleClient.clientId, clientSecret: googleClient.clientSecret }, github: githubSignIn, googleHub });
 
 // The gate is the browser's only way out. It starts before the browser, so Chromium never runs without it.
 function createBrowserGate(gatePort: number | undefined): BrowserGate {
@@ -791,7 +808,7 @@ await rm(voiceWorkDir, { recursive: true, force: true });
 
 const voicePrograms = config.voicePrograms;
 const transcribeVoice = createVoiceTranscriber({ workDir: voiceWorkDir, programs: voicePrograms });
-const app = createApp({ actionLog, appUpdater: peopleAdmin, transcribeVoice, push: { store: pushSubscriptionStore, publicKey: pushNotifier.publicKey }, version, publicUrl: config.publicUrl, publicBaseUrl: config.publicBaseUrl, hubConfig, agentUser, maxUploadBytes: config.maxUploadBytes, access, passkeys, hubSecret: hubConfig?.secret, hubRole: hubConfig?.role, personName: hubConfig?.personName, peopleAdmin, groupsAdmin: peopleAdmin, chatService, channelStore, botStore, ruleStore, routineStore, modelStore, providerModelCatalogs, workSettings, providers: providerTools, setupBotId: firstBot.id, limitStore, webhookStore, webhookRefusals, webhookDeliveries, watchStore, triggerStore, connectedApps, appOAuth, bitwardenVault, whatsappStore, whatsappSecrets: botSecrets, isReady: () => setup.isDone(), screen, screenView: desktop === undefined ? 'screencast' : 'vnc' });
+const app = createApp({ actionLog, appUpdater: peopleAdmin, transcribeVoice, push: { store: pushSubscriptionStore, publicKey: pushNotifier.publicKey }, version, publicUrl: config.publicUrl, publicBaseUrl: config.publicBaseUrl, hubConfig, agentUser, maxUploadBytes: config.maxUploadBytes, access, passkeys, hubSecret: hubConfig?.secret, hubRole: hubConfig?.role, personName: hubConfig?.personName, peopleAdmin, groupsAdmin: peopleAdmin, chatService, channelStore, botStore, ruleStore, routineStore, modelStore, providerModelCatalogs, workSettings, providers: providerTools, setupBotId: firstBot.id, limitStore, webhookStore, webhookRefusals, webhookDeliveries, watchStore, triggerStore, connectedApps, appOAuth, bitwardenVault, githubSecrets: botSecrets, whatsappStore, whatsappSecrets: botSecrets, isReady: () => setup.isDone(), screen, screenView: desktop === undefined ? 'screencast' : 'vnc' });
 
 // With no session yet there is no owner, so a new setup link is printed on every start.
 // Only the hash of the code is stored, so a link lost in an earlier run is replaced, not reprinted.

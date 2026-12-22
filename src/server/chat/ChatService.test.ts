@@ -1560,9 +1560,9 @@ describe('ChatService', () => {
         const oauthResult = await typeTool?.handler({ name: 'OAUTH_GOOGLE_CLIENT' }, {});
 
         expect(JSON.stringify(bitwardenResult))
-            .toContain('No saved secret is named BITWARDEN_ACCOUNT');
+            .toContain('never typed into a page');
         expect(JSON.stringify(oauthResult))
-            .toContain('No saved secret is named OAUTH_GOOGLE_CLIENT');
+            .toContain('never typed into a page');
         await expect(service.requestSecret(bot.id, 'BITWARDEN_ACCOUNT', 'Sign in', 'https://vault.bitwarden.com'))
             .rejects.toThrow('belong to CloudBot');
     });
