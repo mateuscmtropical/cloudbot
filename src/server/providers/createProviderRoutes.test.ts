@@ -80,7 +80,7 @@ describe('provider routes', () => {
         expect(await empty.json())
             .toEqual([]);
 
-        const summaries = [{ provider: 'claude', label: 'Claude', windows: [] }];
+        const summaries = [{ provider: 'claude', label: 'Claude', hasSource: true, windows: [] }];
 
         dependencies.usage = () => Promise.resolve(summaries);
         const served = await request('/api/providers/usage');
@@ -97,6 +97,39 @@ describe('provider routes', () => {
 
         expect(failed.status)
             .toBe(500);
+    });
+
+    it('serves the plan usage of the provider the bot runs on, and of no other', async () => {
+        const { request, dependencies } = createTestApp(['claude', 'chatgpt'], null, 'chatgpt');
+        const summary = { provider: 'chatgpt', label: 'ChatGPT', hasSource: true, windows: [{ label: 'Weekly limit', usedPercent: 40, resetsAt: null, resetsText: null }] };
+        const usageOf = vi.fn(() => Promise.resolve(summary));
+
+        dependencies.usageOf = usageOf;
+        const served = await request('/api/bots/bot-1/usage');
+
+        expect(await served.json())
+            .toEqual(summary);
+        expect(usageOf.mock.calls)
+            .toEqual([['chatgpt']]);
+    });
+
+    it('names the provider of the bot when the server cannot read any usage', async () => {
+        const { request } = createTestApp(['claude']);
+        const served = await request('/api/bots/bot-1/usage');
+
+        expect(await served.json())
+            .toEqual({ provider: 'claude', label: 'Claude', hasSource: false, windows: [] });
+    });
+
+    it('answers 404 for the usage of an unknown bot and 500 when it cannot be read', async () => {
+        const { request, dependencies } = createTestApp(['claude']);
+
+        dependencies.usageOf = () => Promise.reject(new Error('boom'));
+        const unknown = await request('/api/bots/nobody/usage');
+        const failed = await request('/api/bots/bot-1/usage');
+
+        expect([unknown.status, failed.status])
+            .toEqual([404, 500]);
     });
 
     it('saves the permission mode of a bot and answers with it', async () => {

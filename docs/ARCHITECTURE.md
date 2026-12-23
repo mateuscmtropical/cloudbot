@@ -2065,7 +2065,15 @@ expired token shows as not available until the next Kimi turn. These are
 internal endpoints of the CLIs, checked in the installed Copilot CLI and in
 Kimi Code 2.5.2, and they may change. Local mode has no wrapper, so these two
 stay not available there. Any other provider, or one that fails, shows as not
-available. The usage is never guessed. A Gemini subscription runs on the
+available. The usage is never guessed. `hasSource` tells a provider without a
+usage call from one that could not be read now.
+
+The line under the message box (`UsageStrip`) reads `GET /api/bots/:id/usage`,
+which answers for the provider the bot runs on at that moment and runs no other
+CLI. The page asks when the chat opens, when a turn starts or ends, each minute
+during a turn, a minute after it and then every five minutes. It asks for
+nothing while it is hidden. The one minute that `ProviderUsage` keeps an answer
+is also the limit on how often a CLI runs, however many pages are open. A Gemini subscription runs on the
 Antigravity CLI, and `cloudbot-provider gemini usage` runs
 `agy -p /usage --output-format json`. That is a read-only command of print
 mode, with no model turn and no tokens. `parseAgyUsage` reads the

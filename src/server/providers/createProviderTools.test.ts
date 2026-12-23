@@ -77,8 +77,8 @@ describe('provider tools', () => {
     it('reports the plan usage of the connected providers and says when one has none', async () => {
         const { dependencies } = makeTools(['claude', 'chatgpt']);
         const usage = vi.fn(() => Promise.resolve([
-            { provider: 'claude', label: 'Claude', windows: [{ label: 'Session', usedPercent: 25, resetsAt: null, resetsText: 'Nov 7, 11pm' }] },
-            { provider: 'chatgpt', label: 'ChatGPT', windows: [] },
+            { provider: 'claude', label: 'Claude', hasSource: true, windows: [{ label: 'Session', usedPercent: 25, resetsAt: null, resetsText: 'Nov 7, 11pm' }] },
+            { provider: 'chatgpt', label: 'ChatGPT', hasSource: false, windows: [] },
         ]));
         const tools = createProviderTools({ ...dependencies, usage }, 'bot-1') as unknown as CallableTool[];
 

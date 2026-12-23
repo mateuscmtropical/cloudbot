@@ -46,6 +46,7 @@ vi.mock('./apiClient.ts', () => ({
     listUploads: vi.fn(() => Promise.resolve([])),
     // The provider picker in the header reads the provider. These tests have none.
     getBotProvider: vi.fn(() => Promise.reject(new Error('Provider route is not available.'))),
+    getBotUsage: vi.fn(() => Promise.reject(new Error('Provider route is not available.'))),
     listProviders: vi.fn(() => Promise.resolve([])),
     startProviderConnect: vi.fn(),
     switchBotProvider: vi.fn(),

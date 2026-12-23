@@ -629,6 +629,11 @@ const providerTools: ProviderToolDependencies = {
 
         return providerUsage.read(connected);
     },
+    usageOf: async (provider) => {
+        const [summary] = await providerUsage.read([provider]);
+
+        return summary;
+    },
 };
 const actionLogPath = join(dataDir, 'actions.log');
 const actionLog = new ActionLog(actionLogPath);

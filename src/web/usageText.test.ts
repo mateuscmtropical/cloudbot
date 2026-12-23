@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ProviderUsageWindow } from '../shared/providerTypes.ts';
-import { describeReset, groupWindows, usageLevel } from './usageText.ts';
+import { describeReset, groupWindows, pickStripLimits, usageLevel } from './usageText.ts';
 
 const now = new Date(2027, 0, 4, 9, 0);
 
@@ -39,6 +39,30 @@ describe('usageLevel', () => {
     it('warns from 75 percent and again from 90', () => {
         expect([0, 74.9, 75, 89.9, 90, 100].map(usageLevel))
             .toEqual(['normal', 'normal', 'high', 'high', 'critical', 'critical']);
+    });
+});
+
+describe('pickStripLimits', () => {
+    const limit = (label: string, usedPercent: number): ProviderUsageWindow => ({ label, usedPercent, resetsAt: null, resetsText: null });
+
+    it('gives short names', () => {
+        const names = ['Session', 'Week (all models)', 'Week (Fable)', 'Weekly limit', '5 hour limit', 'Premium requests', '30 day limit'];
+
+        expect(names.map(name => pickStripLimits([limit(name, 1)])[0]?.label))
+            .toEqual(['Session', 'Week', 'Fable', 'Week', '5h', 'Premium', '30 day']);
+    });
+
+    it('shows a limit that two sets of models have once, with the higher number', () => {
+        expect(pickStripLimits([limit('Pro: 5 hour limit', 10), limit('Pro: Weekly limit', 30), limit('Flash: 5 hour limit', 60), limit('Flash: Weekly limit', 30)]))
+            .toEqual([{ label: 'Week', usedPercent: 30 }, { label: '5h', usedPercent: 60 }]);
+    });
+
+    it('keeps the first two limits and the most used of the others', () => {
+        expect(pickStripLimits([limit('Session', 5), limit('Week (all models)', 6), limit('Week (Opus)', 7), limit('Week (Fable)', 95), limit('Extra usage', 8)])
+            .map(({ label }) => label))
+            .toEqual(['Session', 'Week', 'Fable']);
+        expect(pickStripLimits([]))
+            .toEqual([]);
     });
 });
 
