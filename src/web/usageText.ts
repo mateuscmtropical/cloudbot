@@ -9,6 +9,13 @@ interface UsageGroup {
     limits: { label: string; window: ProviderUsageWindow }[];
 }
 
+// One limit as the line under the message box shows it.
+interface StripLimit {
+    label: string;
+    usedPercent: number;
+}
+
+const STRIP_FIXED_LIMITS = 2;
 const HIGH_PERCENT = 75;
 const CRITICAL_PERCENT = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -36,6 +43,31 @@ function pickResetFormat(resetDate: Date, now: Date): Intl.DateTimeFormatOptions
     const distanceMs = resetDate.getTime() - now.getTime();
 
     return distanceMs > 0 && distanceMs < DAYS_NAMED_BY_WEEKDAY * DAY_MS ? WEEKDAY_FORMAT : DATE_FORMAT;
+}
+
+// The names a narrow line has room for. "Week (Fable)" is the week of one model, so its name is enough next to "Week".
+function shortenLabel(label: string): string {
+    const model = /^Week \((?!all models)(.+)\)$/.exec(label)?.[1];
+
+    return model ?? label.replace(/^(?:Week \(all models\)|Weekly limit)$/, 'Week')
+        .replace(/ limit$/, '')
+        .replace(/^(\d+) hour$/, '$1h')
+        .replace(/^Premium requests$/, 'Premium');
+}
+
+// The limits for one line in the chat. Sets of models with the same limits show once, with the one used most, and beyond
+// three limits only the most used of the rest stays. The menu has them all.
+function pickStripLimits(windows: ProviderUsageWindow[]): StripLimit[] {
+    const limits = groupWindows(windows)
+        .flatMap(group => group.limits)
+        .map(({ label, window }) => ({ label: shortenLabel(label), usedPercent: window.usedPercent }));
+    const mostUsed = limits.filter((limit, index) => !limits.some((other, otherIndex) => other.label === limit.label
+        && (other.usedPercent > limit.usedPercent || (other.usedPercent === limit.usedPercent && otherIndex < index))));
+    const rest = mostUsed.slice(STRIP_FIXED_LIMITS);
+    const highestOfRest = Math.max(...rest.map(limit => limit.usedPercent));
+    const lastShown = rest.find(limit => limit.usedPercent === highestOfRest);
+
+    return [...mostUsed.slice(0, STRIP_FIXED_LIMITS), ...(lastShown === undefined ? [] : [lastShown])];
 }
 
 function describeReset(window: ProviderUsageWindow, now: Date): string | null {
@@ -67,5 +99,5 @@ function groupWindows(windows: ProviderUsageWindow[]): UsageGroup[] {
     }, []);
 }
 
-export { describeReset, groupWindows, usageLevel };
+export { describeReset, groupWindows, pickStripLimits, usageLevel };
 export type { UsageGroup, UsageLevel };

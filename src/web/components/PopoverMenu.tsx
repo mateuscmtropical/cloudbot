@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { ReactElement, ReactNode } from 'react';
+import type { ReactElement, ReactNode, Ref } from 'react';
 
 import { RoundButton } from './RoundButton.tsx';
 
@@ -51,11 +51,12 @@ function PopoverMenuItem({ label, icon, onSelect, close, tone = 'default' }: Pop
 interface PopoverMenuSectionProps {
     title: string;
     children: ReactNode;
+    ref?: Ref<HTMLElement> | undefined;
 }
 
-function PopoverMenuSection({ title, children }: PopoverMenuSectionProps): ReactElement {
+function PopoverMenuSection({ title, children, ref }: PopoverMenuSectionProps): ReactElement {
     return (
-        <section className="popover-menu-section" aria-label={title}>
+        <section ref={ref} className="popover-menu-section" aria-label={title}>
             <h3 className="popover-menu-section-title">{title}</h3>
             {children}
         </section>

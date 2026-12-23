@@ -580,6 +580,11 @@ function getProviderUsage(): Promise<ProviderUsageSummary[]> {
     return requestJson<ProviderUsageSummary[]>(`${API_ROOT}/providers/usage`, {});
 }
 
+// The plan usage of the provider a bot runs on now.
+function getBotUsage(botId: string): Promise<ProviderUsageSummary> {
+    return requestJson<ProviderUsageSummary>(`${API_ROOT}/bots/${encodeURIComponent(botId)}/usage`, {});
+}
+
 // Starts connecting a provider in the setup chat. The answer names the bot whose chat holds the sign-in.
 function startProviderConnect(provider: string): Promise<ProviderConnectResponse> {
     return postJson<ProviderConnectResponse>(`${API_ROOT}/providers/connect`, { provider });
@@ -880,6 +885,7 @@ export {
     getBotProvider,
     listSlashCommands,
     getModelSettings,
+    getBotUsage,
     getProviderUsage,
     listProviders,
     startProviderConnect,

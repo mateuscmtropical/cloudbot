@@ -28,6 +28,8 @@ interface ProviderToolDependencies {
     connectionVersion?: (() => number) | undefined;
     // The plan usage of each connected provider, read through its own CLI. Without it the usage is not offered.
     usage?: (() => Promise<ProviderUsageSummary[]>) | undefined;
+    // The plan usage of one provider. The chat asks for the provider of its bot alone, so no other CLI has to run.
+    usageOf?: ((provider: ProviderId) => Promise<ProviderUsageSummary | undefined>) | undefined;
 }
 
 const PROVIDER_LIST_TOOL_NAME = 'provider_list';

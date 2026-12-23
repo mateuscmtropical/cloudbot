@@ -172,8 +172,8 @@ function parseAgyUsage(body: unknown): ProviderUsageWindow[] {
     });
 }
 
-// Keeps the last usage of each provider for a short time. A provider with no source, or a source that fails,
-// shows as not available. A failure is not kept, so the next ask tries again.
+// Keeps the last usage of each provider for a short time. A provider with no source and a source that fails both give no
+// windows, and hasSource tells them apart. A failure is not kept, so the next ask tries again.
 class ProviderUsage {
     private readonly kept = new Map<ProviderId, { at: number; windows: Promise<ProviderUsageWindow[]> }>();
 
@@ -183,7 +183,7 @@ class ProviderUsage {
         const summaries = providers.map(async (provider) => {
             const windows = await this.windowsOf(provider);
 
-            return { provider, label: PROVIDER_LABELS[provider], windows };
+            return { provider, label: PROVIDER_LABELS[provider], hasSource: this.sources[provider] !== undefined, windows };
         });
 
         return Promise.all(summaries);
@@ -224,7 +224,7 @@ function describeProviderUsage(summaries: ProviderUsageSummary[]): string {
 
     const lines = summaries.map((summary) => {
         if (summary.windows.length === 0) {
-            return `${summary.label}: not available for this provider.`;
+            return `${summary.label}: ${summary.hasSource ? 'could not be read now' : 'not available for this provider'}.`;
         }
 
         const windows = summary.windows.map((window) => {
