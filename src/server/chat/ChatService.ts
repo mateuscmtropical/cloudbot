@@ -53,6 +53,7 @@ import { TASK_TOOL_FULL_NAMES, createTaskTools, describeBlockedNotice } from '..
 import { INTEGRATION_TOOL_FULL_NAMES, createIntegrationTools } from '../integrations/createIntegrationTools.ts';
 import type { IntegrationService } from '../integrations/IntegrationService.ts';
 import { MODELS_SET_TOOL_FULL_NAME, createModelTools } from '../models/createModelTools.ts';
+import { hasBackgroundWork } from '../agent/hasBackgroundWork.ts';
 import { HELPER_RUN_TOOL_FULL_NAME, createHelperRunTool } from '../agent/createHelperRunTool.ts';
 import type { HelperPlan } from '../agent/createHelperRunTool.ts';
 import { WORK_SETTINGS_LIST_TOOL_FULL_NAME, WORK_SETTINGS_SET_TOOL_FULL_NAME, createWorkSettingsTools } from '../providers/createWorkSettingsTools.ts';
@@ -4091,8 +4092,7 @@ class ChatService {
         const work = this.backgroundWork.get(botId);
         const tasks = work?.tasks ?? [];
         const subagents = [...(work?.subagents ?? []), ...(this.helperRuns.get(botId) ?? [])];
-        const hasBackgroundWork = tasks.length > 0 || subagents.some(subagent => subagent.isInBackground);
-        const isFree = work?.isReplying === false && hasBackgroundWork;
+        const isFree = work?.isReplying === false && hasBackgroundWork(work);
         const isRunning = this.isWorking(botId) && !isFree;
 
         return { type: 'turn', botId, isRunning, ...(tasks.length === 0 ? {} : { backgroundTasks: tasks }), ...(subagents.length === 0 ? {} : { subagents }) };
@@ -4145,10 +4145,6 @@ class ChatService {
         }
 
         this.publishTurnState(botId);
-
-        // A long command in the background may send nothing for a long time, and that is no stall. The turn clock still counts.
-        this.stallWatches.get(botId)
-            ?.setWaitingOnOwner(!work.isReplying);
 
         if (!work.isReplying) {
             if (source !== 'webhook') {
@@ -5535,7 +5531,16 @@ class ChatService {
                 }
 
                 if (agentEvent.type === 'background_work') {
-                    this.takeBackgroundWork(botId, agentEvent, turnState, turnContext.source);
+                    // A long command in the background may send nothing for a long time, and that is no stall. The turn clock still
+                    // counts. Without live work the watch runs, so a process that hangs after its last reply is ended.
+                    this.stallWatches.get(botId)
+                        ?.setBackgroundWork(!agentEvent.isReplying && hasBackgroundWork(agentEvent));
+
+                    // A turn that takes no message is not free to talk while its work goes on, so it stays busy in the chat. Its
+                    // subagents show all the same.
+                    const isReplying = turnContext.inbox === undefined || agentEvent.isReplying;
+
+                    this.takeBackgroundWork(botId, { ...agentEvent, isReplying }, turnState, turnContext.source);
                 }
 
                 await this.handleAgentEvent(botId, agentEvent, toolNamesById, turnState, turnContext.channel);

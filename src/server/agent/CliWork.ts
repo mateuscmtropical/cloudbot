@@ -1,4 +1,5 @@
 import type { RunningSubagent } from '../../shared/chatTypes.ts';
+import { hasBackgroundWork } from './hasBackgroundWork.ts';
 import type { CliBackgroundTask, CliMessage, CliSystemMessage } from './mapCliMessage.ts';
 
 // The CLI names this when it reports what becomes of each message that carries a uuid.
@@ -50,9 +51,8 @@ class CliWork {
             .map(({ id, description, startedAt, isInBackground }) => ({ id, description, startedAt, isInBackground }));
     }
 
-    // True while anything goes on that does not end with the reply.
     get hasBackgroundWork(): boolean {
-        return this.tasks.length > 0 || this.subagents.some(subagent => subagent.isInBackground);
+        return hasBackgroundWork(this);
     }
 
     get openToolUseIds(): string[] {
