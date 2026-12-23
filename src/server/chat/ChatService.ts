@@ -189,6 +189,7 @@ import type {
     FileBody,
     MessageBody,
     PendingUpload,
+    RunningSubagent,
     ScreenLinkBody,
     SecureFormBody,
     TextBody,
@@ -202,6 +203,7 @@ const STARTING_NOTICE = 'CloudBot is starting. I will answer your message as soo
 const NEW_BOT_GREETING = 'Hi, I am new here. What should I be called, and what job should I do for you?';
 const STOP_WAIT_MS = 30_000;
 const STOP_POLL_MS = 50;
+const SUBAGENT_DESCRIPTION_LENGTH = 80;
 const SEARCH_RESULT_LIMIT = 30;
 
 // Why a bot was not deleted. 'deleted' is the only success.
@@ -426,9 +428,11 @@ interface QueuedTurn extends TurnInput {
     position: number;
 }
 
-// The work of a running turn that goes on in the background. While isReplying is false the bot is free for a new message.
+// The subagents of a running turn and the other work that goes on in the background. While isReplying is false the bot is free
+// for a new message.
 interface BackgroundWork {
     tasks: string[];
+    subagents?: RunningSubagent[] | undefined;
     isReplying: boolean;
 }
 
@@ -941,6 +945,8 @@ class ChatService {
     private readonly turnSettings = new Map<string, string>();
     // The background work of each running turn, as its engine last reported it.
     private readonly backgroundWork = new Map<string, BackgroundWork>();
+    // The helpers that helper_run started and that work now. CloudBot runs these itself, so they show on every provider.
+    private readonly helperRuns = new Map<string, RunningSubagent[]>();
     // The hand-offs each running turn has sent, by the sender's bot id. Cleared when the turn finishes.
     private readonly handoffsSentByTurn = new Map<string, number>();
     private readonly handoffsInFlight = new Map<string, number>();
@@ -4083,10 +4089,47 @@ class ChatService {
     // so it does not look busy. The work is named instead.
     readTurnState(botId: string): ChatTurnEvent {
         const work = this.backgroundWork.get(botId);
-        const isFree = work !== undefined && !work.isReplying && work.tasks.length > 0;
+        const tasks = work?.tasks ?? [];
+        const subagents = [...(work?.subagents ?? []), ...(this.helperRuns.get(botId) ?? [])];
+        const hasBackgroundWork = tasks.length > 0 || subagents.some(subagent => subagent.isInBackground);
+        const isFree = work?.isReplying === false && hasBackgroundWork;
         const isRunning = this.isWorking(botId) && !isFree;
 
-        return { type: 'turn', botId, isRunning, ...(work === undefined || work.tasks.length === 0 ? {} : { backgroundTasks: work.tasks }) };
+        return { type: 'turn', botId, isRunning, ...(tasks.length === 0 ? {} : { backgroundTasks: tasks }), ...(subagents.length === 0 ? {} : { subagents }) };
+    }
+
+    // The reply goes on and only the work beside it changed.
+    private publishWorkState(botId: string): void {
+        const turnEvent = this.readTurnState(botId);
+
+        this.publish(botId, { ...turnEvent, isSameReply: true });
+    }
+
+    // Shows a helper among the subagents until the returned function is called.
+    private trackHelperRun(botId: string, helper: string, task: string): () => void {
+        const description = `${helper}: ${task.trim()}`.replaceAll(/\s+/g, ' ')
+            .slice(0, SUBAGENT_DESCRIPTION_LENGTH);
+        const helperRun: RunningSubagent = { id: randomUUID(), description, startedAt: Date.now(), isInBackground: false };
+
+        this.helperRuns.set(botId, [...(this.helperRuns.get(botId) ?? []), helperRun]);
+        this.publishWorkState(botId);
+
+        return () => {
+            const otherRuns = (this.helperRuns.get(botId) ?? []).filter(run => run.id !== helperRun.id);
+
+            // The end of the turn already cleared the list and said so.
+            if (!this.helperRuns.has(botId)) {
+                return;
+            }
+
+            if (otherRuns.length === 0) {
+                this.helperRuns.delete(botId);
+            } else {
+                this.helperRuns.set(botId, otherRuns);
+            }
+
+            this.publishWorkState(botId);
+        };
     }
 
     // The reply ended or started again, or the work beside it changed.
@@ -4096,9 +4139,7 @@ class ChatService {
         this.backgroundWork.set(botId, work);
 
         if (wasReplying === work.isReplying) {
-            const turnEvent = this.readTurnState(botId);
-
-            this.publish(botId, { ...turnEvent, isSameReply: true });
+            this.publishWorkState(botId);
 
             return;
         }
@@ -4143,6 +4184,7 @@ class ChatService {
         this.browserShownBots.delete(botId);
         this.runningTurns.delete(botId);
         this.backgroundWork.delete(botId);
+        this.helperRuns.delete(botId);
         this.turnSettings.delete(botId);
         this.activeTurnMessageIds.delete(botId);
         this.releaseChannelRound(botId);
@@ -4839,6 +4881,7 @@ class ChatService {
             const helperRunTools = helperPlans.length === 0
                 ? []
                 : [createHelperRunTool(helperPlans, this.runner, {
+                        onStart: (helper, task) => this.trackHelperRun(botId, helper, task),
                         onActivity: () => {
                             this.stallWatches.get(botId)
                                 ?.touch();

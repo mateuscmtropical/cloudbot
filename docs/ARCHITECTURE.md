@@ -540,7 +540,22 @@ agent for 15 seconds (`BACKGROUND_AFTER_MS`), or while a message waits, is moved
 to the background with the `background_tasks` control request. Stop during a
 reply sends an `interrupt` with `spare_background_tasks`, so the reply ends and
 the work goes on. `POST /api/bots/:id/stop?scope=all`, the Stop beside the named
-work, ends the whole turn. When the
+work, ends the whole turn.
+
+The chat also shows the subagents that work now, from the `subagents` of the turn
+event. `CliWork` counts the tasks of type `local_agent`: they start with
+`task_started`, end with `task_notification` or a final state in `task_updated`,
+and `background_tasks_changed` lists the ones in the background. So a subagent
+the reply waits for and a subagent of a subagent count too. The list lives in
+memory with the turn, and the first event of each new connection carries it, so
+a reload shows it and a restart of the server clears it. A helper of `helper_run`
+is added by the chat service itself, on any provider. No other CLI reports its
+own subagents to CloudBot: Codex runs with `features.multi_agent=false`, since its
+helper agents have no approval for each call. The engine of the Antigravity CLI
+refuses its subagents. Version 1 of the Agent Client Protocol has no message for a
+subagent, so one that such a CLI starts is not counted.
+
+When the
 runner reports a rejected usage limit, the turn waits until the reset time, or
 5 minutes when the runner gives none. Then it runs again: the same message if
 no session event came, otherwise a short "Continue." turn in the same session.

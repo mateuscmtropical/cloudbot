@@ -88,12 +88,14 @@ describe('ChatService work on its own provider', () => {
         await rm(dataDir, { recursive: true, force: true, maxRetries: 5 });
     });
 
-    async function runOne(runner: FakeAgentRunner, botId: string, source: RunSource, routineId?: string): Promise<void> {
+    async function runOne(runner: FakeAgentRunner, botId: string, source: RunSource, routineId?: string): Promise<ChatService> {
         const service = new ChatService({ botStore, messageStore, runner, dataDir, modelStore, providerTools, workSettings, routineStore });
         const finished = waitForTurnFinish(service, botId);
 
         await service.sendMessage(botId, 'Hi', source, undefined, undefined, routineId);
         await finished;
+
+        return service;
     }
 
     // A routine with its own provider, model and effort, stored the way the routines form saves them.
@@ -278,6 +280,23 @@ describe('ChatService work on its own provider', () => {
             .toBeDefined();
         expect(request?.disallowedTools)
             .toEqual(expect.arrayContaining(['WebSearch', 'WebFetch']));
+    });
+
+    it('shows a helper of helper_run among the subagents while it works', async () => {
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const runner = new FakeAgentRunner(SCRIPT);
+
+        await workSettings.save(bot.id, 'search', { provider: null, model: 'haiku', effort: null });
+
+        const service = await runOne(runner, bot.id, 'chat');
+        const helperTool = runner.receivedRequests[0]?.tools?.find(tool => tool.name === 'helper_run');
+        const run = helperTool?.handler({ helper: 'search', task: 'Find the price\nof the plan.' }, undefined);
+
+        expect(service.readTurnState(bot.id).subagents)
+            .toEqual([expect.objectContaining({ description: 'search: Find the price of the plan.', isInBackground: false })]);
+        await run;
+        expect(service.readTurnState(bot.id).subagents)
+            .toBeUndefined();
     });
 
     it('leaves web search open to the main turn when no search helper is chosen', async () => {

@@ -13,6 +13,8 @@ interface HelperRunResult {
 }
 
 interface HelperTurnObserver {
+    // Called when a helper starts, with its task. What it returns is called when the helper ends, however it ends.
+    onStart: (helper: HelperKind, task: string) => () => void;
     // Every event of the helper shows the main turn is alive, since it waits for the tool.
     onActivity: () => void;
     onCost: (costUsd: number) => void;
@@ -74,7 +76,13 @@ function createHelperRunTool(plans: HelperPlan[], runner: AgentRunner, observer:
                 return { content: [{ type: 'text', text: 'There is no such helper.' }], isError: true };
             }
 
-            return runHelperTurn(runner, { ...plan.request, prompt: task }, observer);
+            const reportEnd = observer.onStart(helper, task);
+
+            try {
+                return await runHelperTurn(runner, { ...plan.request, prompt: task }, observer);
+            } finally {
+                reportEnd();
+            }
         },
     );
 }

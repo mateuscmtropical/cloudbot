@@ -1,3 +1,5 @@
+import type { RunningSubagent } from '../../shared/chatTypes.ts';
+
 interface TextDeltaEvent {
     type: 'text_delta';
     text: string;
@@ -68,11 +70,14 @@ interface ActivityEvent {
     type: 'activity';
 }
 
-// The work that goes on beside the reply, such as a subagent or a command in the background. Sent when it changes. While
-// isReplying is false the agent has nothing to say until some of it ends or a new message comes.
+// The subagents that work now and the other work that goes on beside the reply, such as a command in the background. Sent when
+// it changes. While isReplying is false the agent has nothing to say until some of it ends or a new message comes.
 interface BackgroundWorkEvent {
     type: 'background_work';
+    // The background work that is no subagent.
     tasks: string[];
+    // An engine whose CLI does not report its subagents leaves this out.
+    subagents?: RunningSubagent[] | undefined;
     isReplying: boolean;
 }
 

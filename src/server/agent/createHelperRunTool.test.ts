@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { AgentEvent } from './AgentEvent.ts';
 import type { AgentRunner, TurnRequest } from './AgentRunner.ts';
-import { runHelperTurn } from './createHelperRunTool.ts';
+import { createHelperRunTool, runHelperTurn } from './createHelperRunTool.ts';
 
 function runnerWith(events: AgentEvent[], seen: TurnRequest[] = []): AgentRunner {
     return {
@@ -23,7 +23,7 @@ describe('runHelperTurn', () => {
         const onCost = vi.fn();
         const runner = runnerWith([{ type: 'session', sessionId: 's1' }, { type: 'text', text: 'Found it.' }, { type: 'turn_finished', costUsd: 0.5 }], seen);
 
-        const result = await runHelperTurn(runner, REQUEST, { onActivity, onCost });
+        const result = await runHelperTurn(runner, REQUEST, { onStart: vi.fn(), onActivity, onCost });
 
         expect(result)
             .toEqual({ content: [{ type: 'text', text: 'Found it.' }] });
@@ -38,9 +38,35 @@ describe('runHelperTurn', () => {
     it('reports the failure of the helper as a tool error', async () => {
         const runner = runnerWith([{ type: 'turn_error', message: 'Not connected.', isUsageLimit: false }]);
 
-        const result = await runHelperTurn(runner, REQUEST, { onActivity: vi.fn(), onCost: vi.fn() });
+        const result = await runHelperTurn(runner, REQUEST, { onStart: vi.fn(), onActivity: vi.fn(), onCost: vi.fn() });
 
         expect(result)
             .toEqual({ content: [{ type: 'text', text: 'Not connected.' }], isError: true });
+    });
+});
+
+describe('createHelperRunTool', () => {
+    it.each([
+        ['ends', runnerWith([{ type: 'text', text: 'Found it.' }])],
+        ['fails', {
+            // eslint-disable-next-line require-yield
+            async* runTurn(): AsyncGenerator<AgentEvent> {
+                await Promise.resolve();
+                throw new Error('The helper broke.');
+            },
+        }],
+    ])('says when a helper starts and when it %s', async (_name, runner: AgentRunner) => {
+        const onEnd = vi.fn();
+        const onStart = vi.fn(() => onEnd);
+        const helperTool = createHelperRunTool([{ kind: 'search', request: REQUEST }], runner, { onStart, onActivity: vi.fn(), onCost: vi.fn() });
+        const run = Promise.resolve(helperTool.handler({ helper: 'search', task: 'Find the price.' }, undefined));
+
+        expect(onStart)
+            .toHaveBeenCalledWith('search', 'Find the price.');
+        expect(onEnd)
+            .not.toHaveBeenCalled();
+        await run.catch(() => undefined);
+        expect(onEnd)
+            .toHaveBeenCalledTimes(1);
     });
 });

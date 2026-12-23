@@ -124,8 +124,8 @@ describe('ClaudeCliEngine background work', () => {
             .toBe(false);
         expect(events.filter(event => event.type === 'background_work'))
             .toEqual([
-                { type: 'background_work', tasks: ['Build the app'], isReplying: true },
-                { type: 'background_work', tasks: ['Build the app'], isReplying: false },
+                { type: 'background_work', tasks: ['Build the app'], subagents: [], isReplying: true },
+                { type: 'background_work', tasks: ['Build the app'], subagents: [], isReplying: false },
             ]);
 
         const onRead = vi.fn();
@@ -230,11 +230,41 @@ describe('ClaudeCliEngine background work', () => {
         expect(events.some(event => event.type === 'turn_error'))
             .toBe(false);
         expect(events.at(-1))
-            .toEqual({ type: 'background_work', tasks: ['Build the app'], isReplying: false });
+            .toEqual({ type: 'background_work', tasks: ['Build the app'], subagents: [], isReplying: false });
         expect(child.stdin.writableEnded)
             .toBe(false);
         expect(inbox.pauseReply?.())
             .toBe(false);
+    });
+
+    it('keeps the input open while only a subagent works in the background', async () => {
+        const task = { task_id: 'agent-1', task_type: 'local_agent', description: 'Read the logs', start_time: 5 };
+
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [task] }, RESULT]);
+        await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS * 2);
+
+        expect(child.stdin.writableEnded)
+            .toBe(false);
+        expect(events.at(-1))
+            .toEqual({ type: 'background_work', tasks: [], subagents: [{ id: 'agent-1', description: 'Read the logs', startedAt: 5, isInBackground: true }], isReplying: false });
+
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [] }]);
+        await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS);
+        await turnEnd;
+        expect(child.stdin.writableEnded)
+            .toBe(true);
+    });
+
+    it('reports a subagent the reply waits for and says nothing of the end of that reply', async () => {
+        const started = { type: 'system', subtype: 'task_started', task_id: 'agent-1', task_type: 'local_agent', tool_use_id: 'toolu_1', description: 'Read the logs', is_backgrounded: false };
+
+        await sayAll([started, { type: 'system', subtype: 'task_notification', task_id: 'agent-1' }, RESULT]);
+        await turnEnd;
+
+        const reports = events.flatMap(event => (event.type === 'background_work' ? [[event.subagents?.map(subagent => subagent.description), event.isReplying]] : []));
+
+        expect(reports)
+            .toEqual([[['Read the logs'], true], [[], true]]);
     });
 
     it('ends the whole turn on a stop while only background work goes on', async () => {

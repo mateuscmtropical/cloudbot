@@ -606,7 +606,7 @@ class ClaudeCliEngine implements AgentRunner {
         };
         const pause = { isPending: false };
         const pauseReply = (): boolean => {
-            if (!canWrite() || !work.isReplying || work.tasks.length === 0) {
+            if (!canWrite() || !work.isReplying || !work.hasBackgroundWork) {
                 return false;
             }
 
@@ -636,26 +636,31 @@ class ClaudeCliEngine implements AgentRunner {
                 return;
             }
 
-            if (work.tasks.length === 0) {
+            if (!work.hasBackgroundWork) {
                 settleTimer = setTimeout(() => {
-                    if (!work.isReplying && !work.hasUnread && work.tasks.length === 0) {
+                    if (!work.isReplying && !work.hasUnread && !work.hasBackgroundWork) {
                         endInput();
                     }
                 }, BACKGROUND_SETTLE_MS);
             }
         };
-        let reportedWork = JSON.stringify([[], true]);
+        let reportedWork = JSON.stringify([[], [], true]);
         const workEvents = (): AgentEvent[] => {
-            const currentWork = JSON.stringify([work.tasks, work.isReplying]);
+            // The start and the end of a reply without background work are known from the turn itself, and a turn the owner cannot
+            // talk to is one long reply. Its subagents still show.
+            const hasOwnReplies = request.inbox !== undefined && work.hasUsedBackground;
+            const tasks = hasOwnReplies ? work.tasks : [];
+            const isReplying = !hasOwnReplies || work.isReplying;
+            const { subagents } = work;
+            const currentWork = JSON.stringify([tasks, subagents, isReplying]);
 
-            // The start and the end of a reply without background work are known from the turn itself.
-            if (request.inbox === undefined || currentWork === reportedWork || !work.hasUsedBackground) {
+            if (currentWork === reportedWork) {
                 return [];
             }
 
             reportedWork = currentWork;
 
-            return [{ type: 'background_work', tasks: work.tasks, isReplying: work.isReplying }];
+            return [{ type: 'background_work', tasks, subagents, isReplying }];
         };
         // The inbox opens once the session started. A message given to a CLI that failed before that could be lost on the retry.
         const openInbox = (): void => {

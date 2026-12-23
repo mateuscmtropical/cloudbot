@@ -304,6 +304,7 @@ describe('TelegramBridge', () => {
         });
         setup.emit(assistantText('I started it'));
         setup.emit({ type: 'turn', botId: BOT_ID, isRunning: false, backgroundTasks: ['Build the app'] });
+        setup.emit({ type: 'turn', botId: BOT_ID, isRunning: false, subagents: [{ id: 'a1', description: 'Read the logs', startedAt: 1, isInBackground: true }] });
         setup.emit(assistantText('The build is done'));
         await vi.waitFor(() => {
             expect(setup.telegram.sent.slice(1)

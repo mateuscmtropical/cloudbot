@@ -1,7 +1,7 @@
 import { Suspense, createElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 
-import type { BotSummary, ChatMessage, ChatPersonCredentialsEvent, ChatWebhookUrlEvent } from '../../shared/chatTypes.ts';
+import type { BotSummary, ChatMessage, ChatPersonCredentialsEvent, ChatWebhookUrlEvent, RunningSubagent } from '../../shared/chatTypes.ts';
 import type { SlashCommandSummary } from '../../shared/providerTypes.ts';
 import { nextTap } from '../doubleTap.ts';
 import type { Tap } from '../doubleTap.ts';
@@ -87,6 +87,8 @@ interface ConversationViewProps {
     onStop: () => void;
     // What the bot does in the background, and how to end it. The bot can be talked to meanwhile.
     backgroundTasks?: string[] | undefined;
+    // The subagents that work now, in the background or not.
+    subagents?: RunningSubagent[] | undefined;
     onStopBackgroundWork?: (() => void) | undefined;
     onAttach: (files: File[]) => void;
     // Webhook URLs the bot just made for this bot. Each is shown until the owner hides it.
@@ -157,6 +159,7 @@ function ConversationView({
     onSend,
     onStop,
     backgroundTasks = [],
+    subagents = [],
     onStopBackgroundWork,
     onAttach,
     webhookUrls = [],
@@ -560,7 +563,7 @@ function ConversationView({
                     ? <ThinkingBubble activeToolName={activeToolName} mascotColor={bot.mascotColor} mascotShape={bot.mascotShape} />
                     : null}
             </div>
-            {onStopBackgroundWork === undefined ? null : <BackgroundWorkBar tasks={backgroundTasks} onStop={onStopBackgroundWork} />}
+            {onStopBackgroundWork === undefined ? null : <BackgroundWorkBar tasks={backgroundTasks} subagents={subagents} onStop={onStopBackgroundWork} />}
             <Composer
                 botName={botName}
                 isRunning={isRunning}
