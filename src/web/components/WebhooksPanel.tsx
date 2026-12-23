@@ -10,6 +10,7 @@ import { Field } from './Field.tsx';
 import { ListGroup } from './ListGroup.tsx';
 import { ListRow } from './ListRow.tsx';
 import { PanelHeader } from './PanelHeader.tsx';
+import { Select } from './Select.tsx';
 import { WebhookUrlNotice } from './WebhookUrlNotice.tsx';
 
 interface WebhooksPanelBot {
@@ -221,15 +222,15 @@ function WebhookCard({ botId, webhook, onChanged, onRemoved }: WebhookCardProps)
                 {webhook.signedProviders.map(signedRow)}
                 <form className="webhook-rule-form" aria-label={`Add a signing secret to ${webhook.name}`} onSubmit={handleAddSecret}>
                     <Field label="Signed provider">
-                        <select
-                            className="rename-input"
+                        <Select
+                            label="Signed provider"
                             value={secretProvider}
                             onChange={(event) => {
                                 setSecretProvider(event.target.value);
                             }}
                         >
                             {SIGNED_WEBHOOK_PROVIDERS.map(choice => <option key={choice} value={choice}>{choice}</option>)}
-                        </select>
+                        </Select>
                     </Field>
                     <Field label="Signing secret">
                         <input

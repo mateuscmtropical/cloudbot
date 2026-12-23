@@ -1,31 +1,48 @@
 import { useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 
-import type { ProviderUsageSummary, ProviderUsageWindow } from '../../shared/providerTypes.ts';
+import type { ProviderUsageSummary } from '../../shared/providerTypes.ts';
 import { getProviderUsage } from '../apiClient.ts';
+import { groupWindows } from '../usageText.ts';
 import { PopoverMenuSection } from './PopoverMenu.tsx';
+import { UsageMeter } from './UsageMeter.tsx';
 
 interface ProviderUsagePanelProps {
     // True while the menu is open. The CLIs are asked each time it opens, which can take several seconds.
     isOpen: boolean;
+    // The provider the bot runs on. Its limits come first.
+    currentProvider?: string | undefined;
 }
 
 type UsageState = 'loading' | 'ready' | 'failed';
 
-const RESET_FORMAT: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
-
-function describeReset(window: ProviderUsageWindow): string | null {
-    if (window.resetsAt !== null) {
-        const resetDate = new Date(window.resetsAt);
-
-        return `resets ${resetDate.toLocaleString([], RESET_FORMAT)}`;
+// The limits of one provider in a card of their own.
+function ProviderUsageCard({ summary }: { summary: ProviderUsageSummary }): ReactElement {
+    if (summary.windows.length === 0) {
+        return (
+            <div className="usage-provider is-empty">
+                <h4 className="usage-provider-name">{summary.label}</h4>
+                <span className="usage-note">Not available for this provider</span>
+            </div>
+        );
     }
 
-    return window.resetsText === null ? null : `resets ${window.resetsText}`;
+    return (
+        <div className="usage-provider">
+            <h4 className="usage-provider-name">{summary.label}</h4>
+            {groupWindows(summary.windows)
+                .map(group => (
+                    <div key={group.title ?? ''} className="usage-group">
+                        {group.title === null ? null : <span className="usage-group-title">{group.title}</span>}
+                        {group.limits.map(({ label, window }) => <UsageMeter key={window.label} window={window} label={label} accessibleLabel={`${summary.label} ${window.label}`} />)}
+                    </div>
+                ))}
+        </div>
+    );
 }
 
 // How much of the plan limits each connected provider reports as used, like the usage screen of its own CLI.
-function ProviderUsagePanel({ isOpen }: ProviderUsagePanelProps): ReactElement {
+function ProviderUsagePanel({ isOpen, currentProvider }: ProviderUsagePanelProps): ReactElement {
     const [usage, setUsage] = useState<ProviderUsageSummary[]>([]);
     const [state, setState] = useState<UsageState>('loading');
 
@@ -54,28 +71,13 @@ function ProviderUsagePanel({ isOpen }: ProviderUsagePanelProps): ReactElement {
         };
     }, [isOpen]);
 
+    const shownUsage = [...usage.filter(summary => summary.provider === currentProvider), ...usage.filter(summary => summary.provider !== currentProvider)];
+
     return (
         <PopoverMenuSection title="Plan usage">
             {state === 'loading' && usage.length === 0 ? <p className="provider-note">Loading...</p> : null}
             {state === 'failed' && usage.length === 0 ? <p className="provider-note">The plan usage could not be loaded.</p> : null}
-            {usage.map(summary => (
-                <div key={summary.provider} className="usage-provider">
-                    <span className="usage-provider-name">{summary.label}</span>
-                    {summary.windows.length === 0
-                        ? <span className="usage-note">Not available for this provider</span>
-                        : summary.windows.map((window) => {
-                                const reset = describeReset(window);
-                                const percent = String(window.usedPercent);
-
-                                return (
-                                    <div key={window.label} className="usage-window">
-                                        <span className="usage-note">{`${window.label}: ${percent}% used${reset === null ? '' : `, ${reset}`}`}</span>
-                                        <progress className="usage-bar" max={100} value={Math.min(100, window.usedPercent)} aria-label={`${summary.label} ${window.label}`} />
-                                    </div>
-                                );
-                            })}
-                </div>
-            ))}
+            {shownUsage.map(summary => <ProviderUsageCard key={summary.provider} summary={summary} />)}
         </PopoverMenuSection>
     );
 }

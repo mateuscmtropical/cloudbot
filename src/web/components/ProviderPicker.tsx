@@ -235,7 +235,7 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onClo
                                     )}
                         </PopoverMenuSection>
                     )}
-            <ProviderUsagePanel isOpen={isOpen} />
+            <ProviderUsagePanel isOpen={isOpen} currentProvider={current.provider} />
             <WorkPicker botId={botId} providers={providers} refreshKey={[current.provider, changeCount, isOpen].join(':')} />
             <PopoverMenuSection title="Permissions">
                 <Field label="Mode" isInline>
