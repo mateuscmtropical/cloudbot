@@ -87,9 +87,13 @@ function readCliCommands(value: unknown, provider: ProviderId): CliCommand[] {
 // The list that docker/agy-commands.js prints. It throws when the output is not JSON.
 function readAgyCommands(output: string): CliCommand[] {
     const listed: unknown = JSON.parse(output);
+    const commands = readCliCommands(listed, 'gemini');
 
-    return readCliCommands(listed, 'gemini')
-        .filter(command => !isUnusable(command));
+    return commands.filter(({ name }) => {
+        const lowerName = name.toLowerCase();
+
+        return !AGY_UNUSABLE_COMMANDS.has(lowerName);
+    });
 }
 
 // The name in a message such as "/review src". Undefined for any other text.

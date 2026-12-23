@@ -683,14 +683,34 @@ be saved, `shareFile` removes the copy before it rethrows the error.
 `GET /api/bots/:id/commands` gives the message box what `/` offers: the skills of the bot, then the commands of the CLI
 of its provider. `ProviderModelCatalogs` keeps the last list of each CLI. Claude sends it in the `initialize` answer that
 also holds the models. ACP agents send `available_commands_update` when a session opens. Codex answers `skills/list`, and
-only the skills that ship with it are offered. Those two are known after the first turn. `agy` has no way to list them.
-`cliCommands.ts` leaves out the commands that CloudBot has its own controls for.
+only the skills that ship with it are offered. `agy` lists its commands only in its ACP server, so
+`cloudbot-provider gemini commands` runs `docker/agy-commands.js`, which opens a session there and ends it.
+
+The list does not need a turn. `ProviderCommands` asks the CLI of a connected provider with `loadCommands` when the chat
+page opens or the owner types `/`: the process starts, lists its commands and ends, and no prompt is sent. The menu waits
+3 seconds for it and shows the skills meanwhile, and a sent message that starts with `/` waits 30 seconds. A CLI that
+failed is asked again after a minute. Each turn brings a newer list.
+
+`cliCommands.ts` leaves out the commands that CloudBot has its own controls for, and `UNUSABLE_COMMANDS` the ones that do
+not work in a turn of one CLI. Each of those was run on the real CLI. Most of them start work that outlives the answer,
+and the process ends with the turn.
 
 A CLI runs a command only when the message starts with it. So an owner message that starts with an offered command goes
-without its label line, and on an ACP agent without the system prompt. An ACP agent refuses it as the first message of a
-session, since the session would miss the rules of the bot. Any other text that starts with `/` is a normal message, and a
-skill name tells the bot to read and follow that skill. During a reply such a message waits in the queue. On Claude it runs once the reply ends, also while background work goes on. In a shared
+without its label line, and on an ACP agent without the system prompt. When it is the first message of an ACP session, the
+rules of the bot go in first as a prompt of their own. No tool runs in that prompt and its reply is not shown. If the agent
+does not take it, the session is not reported and the turn ends with an error, so no session misses the rules. Any other
+text that starts with `/` is a normal message, and a skill name tells the bot to read and follow that skill. During a reply
+such a message waits in the queue. On Claude it runs once the reply ends, also while background work goes on. In a shared
 group only skills are offered, since the messages of members keep their label.
+
+Some CLIs need more than that:
+
+- OpenCode answers a command before it runs it. The engine then sends a second prompt, which OpenCode takes into the same
+  run, so its answer comes when the command is done.
+- Copilot stays in its plan mode after `/plan`. Each turn sets the working mode first.
+- `agy` runs a command anywhere in the text, also in text that is only data. The wrapper passes `--disable-slash-commands`
+  unless the server marked the turn as a command of the owner with `CLOUDBOT_AGY_COMMANDS`.
+- A command that ends without a word, such as `/compact` on Grok, gets a short line that says it ran.
 
 ## Connected apps
 
