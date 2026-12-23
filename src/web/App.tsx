@@ -81,12 +81,13 @@ interface FocusMessage {
     sequence?: number;
 }
 
-// The tool a bot is using now. Only the thinking bubble reads it.
+// The work a bot does beside its chat. The line above the message box names it.
 interface BackgroundWork {
     botId: string;
     tasks: string[];
 }
 
+// The tool a bot is using now. Only the thinking bubble reads it.
 interface ActiveTool {
     botId: string;
     toolName: string;

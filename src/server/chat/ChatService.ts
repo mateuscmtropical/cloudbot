@@ -4171,7 +4171,9 @@ class ChatService {
 
         const botTurns = this.queuedTurns.get(botId) ?? [];
         const firstPosition = botTurns[0]?.position ?? 0;
-        const lastPosition = botTurns[botTurns.length - 1]?.position ?? 0;
+        // A message the running turn holds unread may come back to the queue, so a later one goes behind it.
+        const unreadPositions = (this.unreadTurns.get(botId) ?? []).map(turn => turn.position);
+        const lastPosition = Math.max(botTurns[botTurns.length - 1]?.position ?? 0, ...unreadPositions);
         const position = isFirst ? firstPosition - 1 : lastPosition + 1;
         const queuedTurn: QueuedTurn = { ...turn, id: randomUUID(), position };
         const nextTurns = isFirst ? [queuedTurn, ...botTurns] : [...botTurns, queuedTurn];

@@ -265,6 +265,24 @@ describe('ChatService message delivery', () => {
             .toBe(owner('second'));
     });
 
+    it('keeps the order when a later message arrives while earlier ones are unread', async () => {
+        runner.mode.readsAtOnce = false;
+        await startTurn('first');
+        await service.sendMessage(botId, 'second');
+        await service.sendMessage(botId, 'third');
+        runner.openInput();
+        await vi.waitFor(() => {
+            expect(runner.delivered)
+                .toHaveLength(2);
+        });
+        await service.sendMessage(botId, 'fourth');
+        await service.stopTurn(botId);
+        await waitForRequests(2);
+
+        expect(runner.requests[1]?.prompt)
+            .toBe([owner('second'), owner('third'), owner('fourth')].join('\n\n'));
+    });
+
     it('keeps an unread message for the restart and forgets a read one', async () => {
         await startTurn('first');
         runner.openInput();
