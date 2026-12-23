@@ -90,6 +90,7 @@ All notable changes to this project are listed here. The format follows
 - Files can be attached and sent while the bot replies. Before, the attach button was off then.
 - A bot can use a connected app on every provider, and at once after the owner connects it. Before, Gemini and the other CLIs besides Claude and Codex never got the connected apps, and a new chat did not help. The new `app_tools` and `app_call` tools read the apps as they are now. Each call has the same review, cards and blocked tools as before.
 - Finished processes no longer pile up as zombies in the container. The image runs tini as PID 1, which reaps processes left behind by agent CLIs and the browser.
+- The plan usage of Claude shows every limit Claude reports: the session, the week for all models and the week of a model with its own limit. Before, some of them could be missing, such as everything except the weekly limit of Fable.
 - The Screen panel no longer stops connecting after the bot has used the browser a few times. TigerVNC counted every readiness check as a failed login and locked out the panel with "Too many security failures". The Try again button now sits on its own line like the other panel buttons.
 - On a phone, New group opens its dialog over the bot list. Cancel goes back to the list instead of the chat.
 - The back button goes back one step everywhere. From Routines, Memory, Webhooks or the bot edit form it returns to the bot's details, and on an open dialog or image it closes just that. Before, it always went back to the chat.

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ProviderUsage, describeProviderUsage, parseAgyUsage, parseClaudeUsage, parseCodexRateLimits, parseCopilotUsage, parseKimiUsage } from './ProviderUsage.ts';
+import { ProviderUsage, describeProviderUsage, parseAgyUsage, parseClaudeUsage, parseClaudeUsageData, parseCodexRateLimits, parseCopilotUsage, parseKimiUsage } from './ProviderUsage.ts';
 
 // Taken from `claude -p "/usage"` (claude 2.1.319), cut down to the lines around the limits.
 const CLAUDE_USAGE_TEXT = [
@@ -34,6 +34,45 @@ describe('parseClaudeUsage', () => {
         expect(parseClaudeUsage('/usage is only available for subscription plans.'))
             .toEqual([]);
         expect(parseClaudeUsage(''))
+            .toEqual([]);
+    });
+});
+
+describe('parseClaudeUsageData', () => {
+    const resetsAt = '2026-11-12T07:00:00.123456+00:00';
+    const resetTime = Date.parse(resetsAt);
+
+    it('shows every limit the server reports, in its order, also when the older fields are empty', () => {
+        const limits = [
+            { kind: 'session', group: 'session', percent: 25, resets_at: null, scope: null },
+            { kind: 'weekly_all', group: 'weekly', percent: 41, resets_at: resetsAt, scope: null },
+            { kind: 'weekly_scoped', group: 'weekly', percent: 2, resets_at: resetsAt, scope: { model: { display_name: 'Fable' }, surface: null } },
+            { kind: 'monthly_spend', group: 'monthly', percent: 7, resets_at: resetsAt },
+        ];
+
+        expect(parseClaudeUsageData({ rate_limits: { five_hour: null, seven_day: null, limits, extra_usage: { is_enabled: true, utilization: 24 } } }))
+            .toEqual([
+                { label: 'Session', usedPercent: 25, resetsAt: null, resetsText: null },
+                { label: 'Week (all models)', usedPercent: 41, resetsAt: resetTime, resetsText: null },
+                { label: 'Week (Fable)', usedPercent: 2, resetsAt: resetTime, resetsText: null },
+                { label: 'Monthly spend', usedPercent: 7, resetsAt: resetTime, resetsText: null },
+                { label: 'Extra usage', usedPercent: 24, resetsAt: null, resetsText: null },
+            ]);
+    });
+
+    it('reads the older fields when the answer has no list of limits', () => {
+        const window = { utilization: 12, resets_at: resetsAt };
+        const rateLimits = { five_hour: window, seven_day: window, seven_day_opus: null, limits: null, model_scoped: [{ display_name: 'Fable', ...window }], extra_usage: { is_enabled: false, utilization: 50 } };
+
+        expect(parseClaudeUsageData({ rate_limits: rateLimits })
+            .map(shown => shown.label))
+            .toEqual(['Session', 'Week (all models)', 'Week (Fable)']);
+    });
+
+    it('finds nothing without a plan', () => {
+        expect(parseClaudeUsageData({ rate_limits_available: false, rate_limits: null }))
+            .toEqual([]);
+        expect(parseClaudeUsageData({}))
             .toEqual([]);
     });
 });

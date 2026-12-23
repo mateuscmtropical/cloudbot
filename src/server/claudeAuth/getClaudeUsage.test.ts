@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { getClaudeUsageText } from './getClaudeUsage.ts';
+import { getClaudeUsageData, getClaudeUsageText } from './getClaudeUsage.ts';
 
 describe('getClaudeUsageText', () => {
     it('runs the local usage command with the bot config folder and returns its text', async () => {
@@ -27,5 +27,24 @@ describe('getClaudeUsageText', () => {
 
     it('fails when the CLI is missing', async () => {
         await expect(getClaudeUsageText({ claudePath: '/missing/claude-for-test' })).rejects.toThrow('Could not read the Claude usage.');
+    });
+});
+
+describe('getClaudeUsageData', () => {
+    it('asks the CLI for the usage as data and starts no turn', async () => {
+        const usage = { rate_limits: { limits: [] } };
+        const runCommand = vi.fn(() => Promise.resolve(`not json\n${JSON.stringify({ type: 'control_response', response: { subtype: 'success', response: usage } })}\n`));
+
+        expect(await getClaudeUsageData({ claudePath: 'claude', configDir: '/data/claude-config', runCommand }))
+            .toEqual(usage);
+        expect(runCommand)
+            .toHaveBeenCalledWith('claude', expect.arrayContaining(['--input-format', 'stream-json']), expect.objectContaining({ CLAUDE_CONFIG_DIR: '/data/claude-config' }), '{"type":"control_request","request_id":"usage","request":{"subtype":"get_usage","skip_behaviors":true}}\n');
+    });
+
+    it('gives nothing when the CLI does not know the request', async () => {
+        const refusal = { type: 'control_response', response: { subtype: 'error', error: 'Unsupported control request subtype' } };
+
+        expect(await getClaudeUsageData({ claudePath: 'claude', runCommand: () => Promise.resolve(JSON.stringify(refusal)) }))
+            .toEqual({});
     });
 });

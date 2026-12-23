@@ -2028,8 +2028,11 @@ setup list again with `provider_connect`.
 
 `provider_usage` and the provider menu show the plan usage of the connected
 providers through `ProviderUsage`, which keeps each answer for a minute. Claude
-is read with `claude -p "/usage"`, a local command that sends no prompt to a
-model. Its text lines are parsed by `parseClaudeUsage`. ChatGPT is read with
+is read with the `get_usage` control request, which starts no turn.
+`parseClaudeUsageData` takes the rows of `limits`, the ones the server reports:
+the session, the week for all models and the week of a model with its own limit.
+The text of `claude -p "/usage"` leaves some rows out, so `parseClaudeUsage`
+reads it only when the CLI does not know the request. ChatGPT is read with
 `account/rateLimits/read` of the Codex app server. GitHub Copilot and Kimi are
 read in Docker with `getProviderUsageBody`, which runs `cloudbot-provider <provider> usage`
 as the bot user. That runs `docker/provider-usage.js`, which makes the call the
