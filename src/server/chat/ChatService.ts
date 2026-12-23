@@ -937,6 +937,8 @@ class ChatService {
     private readonly unreadTurns = new Map<string, QueuedTurn[]>();
     // The delivery that runs now for each chat, so two of them never change the order of the messages.
     private readonly deliveries = new Map<string, Promise<void>>();
+    // The settings each running turn started with. A message sent after a change of them waits for a turn of its own.
+    private readonly turnSettings = new Map<string, string>();
     // The background work of each running turn, as its engine last reported it.
     private readonly backgroundWork = new Map<string, BackgroundWork>();
     // The hand-offs each running turn has sent, by the sender's bot id. Cleared when the turn finishes.
@@ -4141,6 +4143,7 @@ class ChatService {
         this.browserShownBots.delete(botId);
         this.runningTurns.delete(botId);
         this.backgroundWork.delete(botId);
+        this.turnSettings.delete(botId);
         this.activeTurnMessageIds.delete(botId);
         this.releaseChannelRound(botId);
         this.handoffsSentByTurn.delete(botId);
@@ -4290,6 +4293,13 @@ class ChatService {
 
         const sharedId = this.sharedIdOf(botId);
         const commandText = await this.readCommandText(sharedId, nextTurn.text);
+        const currentSettings = await this.readTurnSettings(sharedId);
+
+        // The turn can go on for hours beside the chat, and it keeps its provider, mode and block rules. So a change of these
+        // applies to this message only in a new turn.
+        if (currentSettings !== this.turnSettings.get(botId)) {
+            return;
+        }
 
         const deliver = this.turnInboxes.get(botId)?.deliver;
 
@@ -4325,6 +4335,18 @@ class ChatService {
         }
 
         await this.deliverNextMessage(botId);
+    }
+
+    // What a turn keeps from its start and a new message must not run without: the mode, the provider and the block rules.
+    // An allow rule is left out, since the review reads those for each call and a card can add one in the middle of a turn.
+    private async readTurnSettings(sharedId: string): Promise<string> {
+        const permissionMode = await this.getPermissionMode(sharedId);
+        const provider = await this.providerTools?.providerFor(sharedId);
+        const rules = await this.ruleStore?.list(sharedId) ?? [];
+        const blocks = rules.filter(rule => rule.kind === 'block')
+            .map(rule => [rule.text, rule.blockedTools]);
+
+        return JSON.stringify([permissionMode, provider, blocks]);
     }
 
     // The agent has read the message, so it does not run again after a restart.
@@ -4683,6 +4705,7 @@ class ChatService {
             const images = readTurnImages(uploads);
             // The upload folder is passed on every turn, so earlier uploads stay readable by path.
             const additionalDirectories = [this.uploadDirFor(botId)];
+            this.turnSettings.set(botId, await this.readTurnSettings(sharedId));
             // Rules are read for each turn, so a change in the web app applies to the next message.
             const ownerRules = this.ruleStore === undefined ? [] : await this.ruleStore.list(sharedId);
             // Skills are read for each turn, so an approved skill is known from the next message on.

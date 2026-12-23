@@ -347,6 +347,24 @@ describe('ChatService message delivery', () => {
         });
     });
 
+    it('holds a message for a new turn when the mode changed since the running turn started', async () => {
+        await startTurn('first');
+        runner.openInput();
+        await service.setPermissionMode(botId, 'ask');
+        await service.sendMessage(botId, 'second');
+
+        expect(runner.delivered)
+            .toEqual([]);
+        expect(await queuedTexts())
+            .toEqual(['second']);
+
+        runner.endTurn();
+        await waitForRequests(2);
+
+        expect(runner.requests.map(request => request.permissionMode))
+            .toEqual(['auto', 'ask']);
+    });
+
     it('ends only the reply on a stop when the engine can, and the whole turn otherwise', async () => {
         await startTurn('first');
         runner.openInput();

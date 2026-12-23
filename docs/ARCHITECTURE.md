@@ -526,7 +526,9 @@ Any other message and one the engine refuses join the bot's queue and
 run after the turn. Such a message is saved at once and marked as queued until
 its turn starts. The queued messages of the owner run before other queued work
 and together, as one turn with a label for each message. A text that starts with
-`/` runs alone.
+`/` runs alone. A turn keeps the permission mode, the provider and the block
+rules it started with. A message sent after a change of these waits for a new
+turn, so it never runs under the old ones.
 
 The input of the Claude CLI stays open after a result while a message is unread
 or work goes on in the background, such as a subagent or a command
