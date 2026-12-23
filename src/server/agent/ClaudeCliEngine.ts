@@ -79,9 +79,10 @@ function buildContent(text: string, images: TurnImage[]): unknown {
 }
 
 // The CLI reads one user message from stdin.
-function buildUserMessage(request: TurnRequest): string {
+// With a uuid the CLI says when it reads the prompt.
+function buildUserMessage(request: TurnRequest, uuid?: string): string {
     const content = buildContent(request.prompt, request.images ?? []);
-    const message = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
+    const message = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, ...(uuid === undefined ? {} : { uuid }) };
 
     return `${JSON.stringify(message)}\n`;
 }
@@ -460,7 +461,8 @@ class ClaudeCliEngine implements AgentRunner {
         // Stdin stays open while the turn runs, so a stop can send the interrupt and the owner can add a message.
         // It closes after the last result, and the CLI exits then.
         let inputEnded = false;
-        const work = new CliWork();
+        const promptId = randomUUID();
+        const work = new CliWork(promptId);
         // One timer per command that blocks the main agent, by its tool use.
         const blockTimers = new Map<string, NodeJS.Timeout>();
         const movedToolUses = new Set<string>();
@@ -540,7 +542,7 @@ class ClaudeCliEngine implements AgentRunner {
             onAbort();
         }
 
-        const userMessage = buildUserMessage(request);
+        const userMessage = buildUserMessage(request, promptId);
 
         child.stdin?.write(userMessage);
 
@@ -687,6 +689,12 @@ class ClaudeCliEngine implements AgentRunner {
                 if (message !== undefined) {
                     work.read(message);
                     releaseMainAgent();
+                }
+
+                if (message !== undefined && work.isBeforePrompt(message) && !stop.isStopped) {
+                    yield { type: 'activity' };
+
+                    continue;
                 }
 
                 if (message?.type === 'system' && message.subtype === 'init') {

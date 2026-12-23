@@ -29,6 +29,9 @@ class CliWork {
     // True once anything ran in the background. The end of such work starts one more reply.
     hasUsedBackground = false;
     private reportsLifecycle = false;
+    // The uuid of the prompt of the turn, and true from when the CLI queues it until the CLI reads it.
+    private readonly promptId: string | undefined;
+    private isPromptQueued = false;
     // The messages the agent has not read, by uuid, with what to call when it has.
     private readonly unread = new Map<string, (() => void) | undefined>();
     // The commands and subagents the main agent waits for, by task id, with the tool use that started each.
@@ -37,6 +40,10 @@ class CliWork {
     private readonly openToolUses = new Set<string>();
     // The subagents that work now, by task id, in the order they started.
     private readonly runningSubagents = new Map<string, Subagent>();
+
+    constructor(promptId?: string) {
+        this.promptId = promptId;
+    }
 
     get hasUnread(): boolean {
         return this.unread.size > 0;
@@ -70,13 +77,27 @@ class CliWork {
         onRead?.();
     }
 
+    // A session whose subagents were cut off, by a full stop or a restart, starts with an empty result about them. It comes before
+    // the CLI reads the prompt, so it ends no reply. Checked with claude 2.1.356.
+    isBeforePrompt(message: CliMessage): boolean {
+        return this.isPromptQueued && message.type === 'result' && message.subtype === 'success' && !message.is_error;
+    }
+
     read(message: CliMessage): void {
+        if (this.isBeforePrompt(message)) {
+            return;
+        }
+
         switch (message.type) {
             case 'system':
                 this.readSystem(message);
 
                 return;
             case 'command_lifecycle':
+                if (message.command_uuid === this.promptId) {
+                    this.isPromptQueued = message.state === 'queued';
+                }
+
                 if (message.state === 'started') {
                     this.unread.get(message.command_uuid)?.();
                 }

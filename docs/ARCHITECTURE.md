@@ -533,7 +533,9 @@ turn, so it never runs under the old ones.
 The input of the Claude CLI stays open after a result while a message is unread
 or work goes on in the background, such as a subagent or a command
 (`background_tasks_changed`). `CliWork` follows this from the CLI's own
-messages. Closing the input there would make the CLI hold every new message until
+messages. A session whose subagents were cut off starts with an empty result about
+them, before the CLI reads the prompt (`command_lifecycle`), and that one ends
+nothing. Closing the input there would make the CLI hold every new message until
 that work ends, and stop every subagent that still runs 10 minutes after the last
 reply (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` of the CLI, checked with 2.1.356).
 So this also holds for a turn that takes no message, such as a hand-off, a

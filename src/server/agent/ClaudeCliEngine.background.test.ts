@@ -204,6 +204,28 @@ describe('ClaudeCliEngine background work', () => {
             .toBe(true);
     });
 
+    // The order of claude 2.1.356 in a session whose subagents a full stop or a restart cut off.
+    it('takes the result about cut off subagents, before the prompt is read, for no end of the turn', async () => {
+        const promptId = input[0]?.uuid;
+        const task = { task_id: 'agent-1', task_type: 'local_agent', description: 'Read the logs', start_time: 5 };
+
+        await sayAll([{ type: 'command_lifecycle', command_uuid: promptId, state: 'queued' }, INIT, { ...RESULT, result: '' }]);
+        expect(promptId)
+            .toBeDefined();
+        expect(child.stdin.writableEnded)
+            .toBe(false);
+        expect(events.some(event => event.type === 'turn_finished'))
+            .toBe(false);
+
+        await sayAll([{ type: 'command_lifecycle', command_uuid: promptId, state: 'started' }, INIT, { type: 'system', subtype: 'background_tasks_changed', tasks: [task] }, RESULT]);
+        expect(child.stdin.writableEnded)
+            .toBe(false);
+        expect(events.at(-1))
+            .toMatchObject({ type: 'background_work', isReplying: false });
+        expect(deliver({ text: 'Are you there?' }))
+            .toBe(true);
+    });
+
     it('sends the images of a message with it', async () => {
         void deliver({ text: 'Look', images: [{ mediaType: 'image/png', data: 'AAAA' }] });
 
