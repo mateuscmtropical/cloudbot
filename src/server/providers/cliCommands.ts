@@ -11,15 +11,29 @@ const BLOCKED_COMMANDS = new Set([
     // The sign-in and the process belong to CloudBot.
     'login', 'logout', 'auth', 'exit', 'quit', 'doctor',
     // CloudBot keeps the session, so the CLI must not start, swap or rename one.
-    'clear', 'new', 'reset', 'resume', 'rename', 'fork',
+    'clear', 'new', 'reset', 'resume', 'rename', 'fork', 'session', 'teleport', 'remote',
     // The model, the permissions, the servers and the settings have their own controls, and some of them their own approvals.
     'model', 'effort', 'fast', 'config', 'settings', 'permissions', 'allow-all', 'yolo', 'approval-mode', 'mode', 'add-dir', 'hooks', 'mcp', 'plugin',
+    'always-approve', 'autopilot', 'reset-allowed-tools', 'sandbox', 'remove-dir', 'directory', 'cwd', 'escalate', 'advisor', 'mcp-config', 'proxy-setup', 'reload',
     'extensions', 'update-config', 'fewer-permission-prompts', 'auto-mode-setup', 'autocompact', 'output-style', 'reload-plugins', 'reload-skills', 'plugin-authoring',
     // A bot gets a new skill only after the owner approved its text on a card.
-    'skill-creator', 'skill-installer', 'run-skill-generator',
+    'skill-creator', 'skill-installer', 'run-skill-generator', 'skills', 'learn', 'curator', 'extension-creator', 'vibe:skill-creator', 'vibe:create-plugin',
+    // They bring in the servers, skills or settings of another CLI, or install a program.
+    'import-config', 'import-from-cc-codex', 'vibe:import', 'update', 'leanstall', 'unleanstall', 'zvec-grep-install',
+    // They send the session to the maker of the CLI or to a link, without a question.
+    'feedback', 'bug', 'share', 'index',
+    // Their timers would run outside the turns of CloudBot, which has routines for that.
+    'loop', 'schedule', 'every', 'after',
+    // It puts old versions of files back without a question.
+    'restore',
     // They change or need the terminal of the CLI.
-    'color', 'theme', 'focus', 'debug', 'heapdump', 'agents', 'workflow-launch-exec', 'create-statusline',
+    'docs', 'color', 'theme', 'focus', 'debug', 'heapdump', 'agents', 'workflow-launch-exec', 'create-statusline',
 ]);
+
+// These work in the terminal of agy but not in the headless mode that runs a turn: usage ends in an error and compact goes to
+// the model as text. The others use agy services that CloudBot refuses, see REFUSED_TOOLS in AgyEngine.ts, or write skills
+// and hooks, which need the approval of the owner.
+const AGY_UNUSABLE_COMMANDS = new Set(['usage', 'compact', 'schedule', 'browser', 'run-workflow', 'swarm', 'learn', 'agy-customizations']);
 
 function readRecord(value: unknown): Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -45,10 +59,17 @@ function readCliCommands(value: unknown): CliCommand[] {
     });
 }
 
+// The list that docker/agy-commands.js prints. It throws when the output is not JSON.
+function readAgyCommands(output: string): CliCommand[] {
+    const listed: unknown = JSON.parse(output);
+
+    return readCliCommands(listed).filter(command => !AGY_UNUSABLE_COMMANDS.has(command.name.toLowerCase()));
+}
+
 // The name in a message such as "/review src". Undefined for any other text.
 function readCommandName(text: string): string | undefined {
     return /^\/(\S+)/.exec(text)?.[1];
 }
 
-export { readCliCommands, readCommandName };
+export { readAgyCommands, readCliCommands, readCommandName };
 export type { CliCommand };

@@ -64,8 +64,8 @@ interface PendingCall {
     resolve: (message: CodexMessage) => void;
 }
 
-// A turn sends the prompt. A compaction only asks Codex to compact the thread the turn left.
-type SessionAction = 'turn' | 'compact';
+// A turn sends the prompt. A compaction only asks Codex to compact the thread the turn left. A read of the commands opens no thread.
+type SessionAction = 'turn' | 'compact' | 'commands';
 
 interface TurnProgress {
     threadId: string | undefined;
@@ -349,6 +349,18 @@ class CodexEngine implements AgentRunner {
         }
     }
 
+    // Asks Codex for its skills without a thread.
+    async loadCommands(): Promise<void> {
+        const workspaceDir = this.options.agentUser === undefined ? this.options.codexHomeFor('setup') : '/tmp';
+        const request = { botId: 'setup', workspaceDir, prompt: '', abortSignal: new AbortController().signal };
+
+        for await (const event of this.runSession(request, 'commands')) {
+            if (event.type === 'turn_error') {
+                throw new Error(event.message);
+            }
+        }
+    }
+
     private async* runSession(request: TurnRequest, action: SessionAction): AsyncGenerator<AgentEvent> {
         if (request.abortSignal.aborted) {
             return;
@@ -359,7 +371,7 @@ class CodexEngine implements AgentRunner {
         const isAgent = this.options.agentUser !== undefined;
 
         // The agent user runs in the bot's shared workspace, which only the server can make, as for the Claude engine.
-        if (isAgent) {
+        if (isAgent && action !== 'commands') {
             try {
                 await prepareAgentWorkspace(request.workspaceDir);
             } catch (error: unknown) {
@@ -609,6 +621,28 @@ class CodexEngine implements AgentRunner {
             }
 
             const modelRevision = request.providerModelRevision ?? this.options.modelCatalogs?.revision('chatgpt');
+            const listSkills = async (): Promise<Record<string, unknown>[]> => {
+                const answer = await call('skills/list', { cwds: [request.workspaceDir] });
+
+                return readBuiltInSkills(answer);
+            };
+            const keepCommands = (listed: Record<string, unknown>[]): void => {
+                const commands = readCliCommands(listed);
+
+                // An error answer has no skills. It leaves the last list.
+                if (commands.length > 0 && modelRevision !== undefined) {
+                    this.options.modelCatalogs?.setCommands('chatgpt', commands, modelRevision);
+                }
+            };
+
+            if (action === 'commands') {
+                keepCommands(await listSkills());
+                progress.isTurnOver = true;
+                void stopChild();
+
+                return;
+            }
+
             let modelCatalog = modelRevision === undefined
                 ? this.options.modelCatalogs?.get('chatgpt')
                 : this.options.modelCatalogs?.getIfRevision('chatgpt', modelRevision);
@@ -699,11 +733,6 @@ class CodexEngine implements AgentRunner {
                 return;
             }
 
-            const listSkills = async (): Promise<Record<string, unknown>[]> => {
-                const answer = await call('skills/list', { cwds: [request.workspaceDir] });
-
-                return readBuiltInSkills(answer);
-            };
             const skillName = request.isCommand === true ? readCommandName(request.prompt) : undefined;
             const skills = skillName === undefined ? [] : await listSkills();
             const skill = skills.find(listed => listed.name === skillName);
@@ -734,14 +763,7 @@ class CodexEngine implements AgentRunner {
             // Nothing waits for the list, so it never slows a turn. Every open call is answered when the process ends.
             if (modelRevision !== undefined) {
                 void listSkills()
-                    .then((listed) => {
-                        const commands = readCliCommands(listed);
-
-                        // An error answer has no skills. It leaves the last list.
-                        if (commands.length > 0) {
-                            this.options.modelCatalogs?.setCommands('chatgpt', commands, modelRevision);
-                        }
-                    });
+                    .then(keepCommands);
             }
 
             // The inbox opens once the turn runs. A stop answers every open call with an error, so a steer never hangs the chat.

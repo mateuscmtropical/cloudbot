@@ -189,6 +189,10 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
             return context.json(BOT_NOT_FOUND, 404);
         }
 
+        // The chat page asks this when it opens. The CLI starts to list its commands now, so they are there when the owner types /.
+        void options.listSlashCommands?.(botId)
+            .catch(() => undefined);
+
         const summary = await summarize(options, botId);
 
         return context.json(summary);

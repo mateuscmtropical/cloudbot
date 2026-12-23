@@ -107,6 +107,8 @@ interface AgentRunner {
     // Shortens the session of the request, so the next turn starts from less context. The request needs a session id, and
     // its prompt is not sent. The promise rejects when the compaction fails. Only the engines with a compact command have it.
     compactSession?(request: TurnRequest): Promise<void>;
+    // Asks the CLI for its slash commands without a turn and keeps them in the model catalogs. It rejects when the CLI fails.
+    loadCommands?(): Promise<void>;
 }
 
 export type { AgentDefinition, AgentRunner, McpServerConfig, ToolCall, ToolCallDecision, TurnImage, TurnImageMediaType, TurnInbox, TurnMessage, TurnRequest };

@@ -26,6 +26,8 @@ interface AgyEngineOptions {
     protectedFolders: string[];
     // The models agy lists now. Without a list no model name is sent, and agy runs its own default.
     models?: Pick<CliModelList, 'read'> | undefined;
+    // Reads the slash commands agy offers and keeps them for the message box.
+    loadCommands?: (() => Promise<void>) | undefined;
 }
 
 // The part of a JSON schema the tool list reads.
@@ -216,6 +218,10 @@ class AgyEngine implements AgentRunner {
         this.options = options;
     }
 
+    async loadCommands(): Promise<void> {
+        await this.options.loadCommands?.();
+    }
+
     async* runTurn(request: TurnRequest): AsyncGenerator<AgentEvent> {
         if (request.abortSignal.aborted) {
             return;
@@ -265,6 +271,8 @@ class AgyEngine implements AgentRunner {
             ...(sessionId === undefined ? {} : { CLOUDBOT_AGY_CONVERSATION: sessionId }),
             ...(model === undefined ? {} : { CLOUDBOT_AGY_MODEL: model }),
             ...(effort === undefined ? {} : { CLOUDBOT_AGY_EFFORT: effort }),
+            // agy runs a command anywhere in the text. So the wrapper turns commands off unless the owner sent one.
+            ...(request.isCommand === true ? { CLOUDBOT_AGY_COMMANDS: '1' } : {}),
         };
         const child = this.options.launch.spawnFunction(this.options.command, this.options.args, {
             cwd: request.workspaceDir,

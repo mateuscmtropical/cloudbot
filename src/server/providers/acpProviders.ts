@@ -17,6 +17,7 @@ import type { Vault } from '../vault/Vault.ts';
 import { createCliSignIn } from './createCliSignIn.ts';
 import type { ProviderEngine } from './ProviderRunner.ts';
 import type { CliModelList } from './CliModelList.ts';
+import type { CliCommand } from './cliCommands.ts';
 import type { ProviderModelCatalogs } from './ProviderModelCatalogs.ts';
 import type { ProviderId } from './providerIds.ts';
 
@@ -90,6 +91,8 @@ interface AcpProvidersOptions {
     modelCatalogs?: ProviderModelCatalogs | undefined;
     // The models agy lists. Only Docker has it, since the Gemini subscription needs the wrapper.
     agyModels?: CliModelList | undefined;
+    // Reads the slash commands of agy, also only in Docker.
+    readAgyCommands?: (() => Promise<CliCommand[]>) | undefined;
 }
 
 interface AcpProviders {
@@ -353,6 +356,18 @@ async function offerAgyModels(catalogs: ProviderModelCatalogs | undefined, provi
     }
 }
 
+// Headless agy does not say which commands it has, so the Docker wrapper asks its ACP server, see docker/agy-commands.js.
+async function offerAgyCommands(catalogs: ProviderModelCatalogs | undefined, provider: AcpProviderId, readCommands: (() => Promise<CliCommand[]>) | undefined): Promise<void> {
+    if (catalogs === undefined || readCommands === undefined) {
+        return;
+    }
+
+    const revision = catalogs.revision(provider);
+    const commands = await readCommands();
+
+    catalogs.setCommands(provider, commands, revision);
+}
+
 // Runs a turn with the sign-in or the key, whichever way the owner connected the provider last.
 function methodRunner(
     signInRunner: AgentRunner | undefined,
@@ -384,6 +399,11 @@ function methodRunner(
 
             await runner?.compactSession?.(request);
         },
+        async loadCommands(): Promise<void> {
+            const runner = await chosenRunner();
+
+            await runner?.loadCommands?.();
+        },
     };
 }
 
@@ -407,7 +427,7 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
         const home = join(options.dataDir, 'providers', spec.id, 'home');
         // The Gemini subscription runs on agy, which has no ACP mode. It needs the Docker wrapper, so local mode has none.
         const agyEngine = spec.signIn?.usesAgy === true && launch !== undefined
-            ? new AgyEngine({ label: spec.label, command: PROVIDER_AGENT_WRAPPER, args: [spec.id, 'agy'], launch, loopback: options.loopback, protectedFolders: [...spec.protectedFolders, '.agents'], models: options.agyModels })
+            ? new AgyEngine({ label: spec.label, command: PROVIDER_AGENT_WRAPPER, args: [spec.id, 'agy'], launch, loopback: options.loopback, protectedFolders: [...spec.protectedFolders, '.agents'], models: options.agyModels, loadCommands: () => offerAgyCommands(options.modelCatalogs, spec.id, options.readAgyCommands) })
             : undefined;
         const signInEngine = spec.signIn === undefined || spec.signIn.usesAgy === true
             ? undefined
@@ -518,8 +538,13 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
             });
         }
 
+        const runner = methodRunner(agyEngine ?? signInEngine, keyRunner, () => options.methodFor(spec.id), keyRunners);
+
         engines[spec.id] = {
-            runner: methodRunner(agyEngine ?? signInEngine, keyRunner, () => options.methodFor(spec.id), keyRunners),
+            runner,
+            loadCommands: async () => {
+                await runner.loadCommands?.();
+            },
             isConnected: async () => {
                 const method = await options.methodFor(spec.id);
 

@@ -62,6 +62,7 @@ import { PROVIDER_LABELS, isProviderId } from '../providers/providerIds.ts';
 import type { ProviderId } from '../providers/providerIds.ts';
 import { KEEP_WAITING_CHOICE_ID, buildProviderSwitchCard } from '../providers/providerSwitchCard.ts';
 import type { ProviderToolDependencies } from '../providers/createProviderTools.ts';
+import type { ProviderCommands } from '../providers/ProviderCommands.ts';
 import type { ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
 import { LIMITS_SET_TOOL_FULL_NAME, createLimitTools } from '../limits/createLimitTools.ts';
 import { TurnDeadline } from '../limits/TurnDeadline.ts';
@@ -273,6 +274,8 @@ interface ChatServiceOptions {
     // Lets a bot list the AI providers, connect one and switch its own. Unset leaves the tools out.
     providerTools?: ProviderToolDependencies | undefined;
     providerModelCatalogs?: ProviderModelCatalogs | undefined;
+    // Asks the CLI of a provider for its slash commands when no turn has brought them yet.
+    providerCommands?: Pick<ProviderCommands, 'load'> | undefined;
     workSettings?: WorkSettings | undefined;
     emailPasswordStore?: Pick<EmailAccountService, 'savePassword'> | undefined;
     emailAccountService?: EmailAccountService | undefined;
@@ -503,6 +506,10 @@ const THREAD_NAME_LENGTH = 40;
 const IDLE_COMPACT_MIN_CONTEXT_TOKENS = 40_000;
 // The hub hibernates a bot after 5 minutes of inactivity by default. This compacts first, while the 1 hour prompt cache of the CLI is still warm.
 const IDLE_COMPACT_DELAY_MS = 4 * 60 * 1000;
+// The menu of the message box shows the skills after this time, also when the CLI has not listed its commands yet.
+const COMMAND_LIST_WAIT_MS = 3 * 1000;
+// A sent message that starts with / waits longer, since without the list it would go as plain text.
+const COMMAND_RUN_WAIT_MS = 30 * 1000;
 // The providers whose CLI has a compact command. The ACP engines have none, so their sessions are not compacted.
 const COMPACTING_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>(['claude', 'chatgpt']);
 
@@ -884,6 +891,7 @@ class ChatService {
     private readonly templateGallery: TemplateGallery | undefined;
     private readonly providerTools: ProviderToolDependencies | undefined;
     private readonly providerModelCatalogs: ProviderModelCatalogs | undefined;
+    private readonly providerCommands: Pick<ProviderCommands, 'load'> | undefined;
     private readonly workSettings: WorkSettings | undefined;
     private readonly emailPasswordStore: Pick<EmailAccountService, 'savePassword'> | undefined;
     private readonly emailAccountService: EmailAccountService | undefined;
@@ -997,6 +1005,7 @@ class ChatService {
         this.templateGallery = options.templateGallery;
         this.providerTools = options.providerTools;
         this.providerModelCatalogs = options.providerModelCatalogs;
+        this.providerCommands = options.providerCommands;
         this.workSettings = options.workSettings;
         this.emailPasswordStore = options.emailPasswordStore;
         this.emailAccountService = options.emailAccountService;
@@ -1670,10 +1679,15 @@ class ChatService {
     // The bot that owns a chat: the bot itself for its own chat, the parent for a thread.
     // What typing / offers: the skills of the bot, then the commands of the CLI it runs on now. A skill hides a command of the same name.
     // A shared group gets the skills only, since a message of a member keeps its label and so never runs a command.
-    async listSlashCommands(botId: string, offersCommands = true): Promise<SlashCommandSummary[]> {
+    async listSlashCommands(botId: string, offersCommands = true, waitMs = COMMAND_LIST_WAIT_MS): Promise<SlashCommandSummary[]> {
         const sharedId = this.sharedIdOf(botId);
         const skills = await this.skillStore?.list(sharedId) ?? [];
         const provider = await this.providerTools?.providerFor(sharedId) ?? 'claude';
+
+        if (offersCommands) {
+            await this.providerCommands?.load(provider, waitMs);
+        }
+
         const commands = offersCommands ? this.providerModelCatalogs?.getCommands(provider) ?? [] : [];
 
         return [
@@ -1692,7 +1706,7 @@ class ChatService {
             return undefined;
         }
 
-        const offered = await this.listSlashCommands(botId);
+        const offered = await this.listSlashCommands(botId, true, COMMAND_RUN_WAIT_MS);
 
         return offered.some(entry => entry.kind === 'command' && entry.name === name) ? ownerText : undefined;
     }

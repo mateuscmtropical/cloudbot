@@ -13,6 +13,7 @@ import { CodexEngine } from './agent/CodexEngine.ts';
 import { join } from 'node:path';
 import { ProviderChoices } from './providers/ProviderChoices.ts';
 import type { ProviderToolDependencies } from './providers/createProviderTools.ts';
+import { ProviderCommands } from './providers/ProviderCommands.ts';
 import { ProviderRunner } from './providers/ProviderRunner.ts';
 import { CliModelList } from './providers/CliModelList.ts';
 import { ProviderModelCatalogs } from './providers/ProviderModelCatalogs.ts';
@@ -37,6 +38,7 @@ import { createReviewChain } from './approvals/createReviewChain.ts';
 import { WorkSettings } from './providers/WorkSettings.ts';
 import { ConnectedProviders } from './providers/ConnectedProviders.ts';
 import { ProviderUsage, parseAgyUsage, parseClaudeUsage, parseCodexRateLimits, parseCopilotUsage, parseKimiUsage } from './providers/ProviderUsage.ts';
+import { readAgyCommands } from './providers/cliCommands.ts';
 import { getProviderUsageBody, runProviderAction } from './providers/getProviderUsageBody.ts';
 import type { ProviderUsageWindow } from '../shared/providerTypes.ts';
 import { getClaudeUsageText } from './claudeAuth/getClaudeUsage.ts';
@@ -504,7 +506,7 @@ const methodFor = async (provider: ProviderId): Promise<ProviderMethod | undefin
 
     return method;
 };
-const acpProviders = await createAcpProviders({ agentUser, vault, loopback, methodFor, dataDir, localPaths: config.localAcpPaths, modelCatalogs: providerModelCatalogs, agyModels });
+const acpProviders = await createAcpProviders({ agentUser, vault, loopback, methodFor, dataDir, localPaths: config.localAcpPaths, modelCatalogs: providerModelCatalogs, agyModels, readAgyCommands: agentUser === undefined ? undefined : async () => readAgyCommands(await runProviderAction('gemini', 'commands', { agentUser })) });
 const engines: Partial<Record<ProviderId, ProviderEngine>> = {
     ...acpProviders.engines,
     claude: {
@@ -518,6 +520,7 @@ const engines: Partial<Record<ProviderId, ProviderEngine>> = {
 
             return Promise.resolve(isConnected);
         },
+        loadCommands: offerClaudeModels,
     },
 };
 
@@ -537,8 +540,13 @@ if (codexPath !== undefined && chatgptSignIn !== undefined && openaiKeyProxy !==
         ...(agentUser ? { environment: { CLOUDBOT_CODEX_KEY_MODE: '1' } } : {}),
     });
 
+    const codexRunner = methodRunner(subscriptionEngine, keyEngine, () => methodFor('chatgpt'));
+
     engines.chatgpt = {
-        runner: methodRunner(subscriptionEngine, keyEngine, () => methodFor('chatgpt')),
+        runner: codexRunner,
+        loadCommands: async () => {
+            await codexRunner.loadCommands?.();
+        },
         isConnected: async () => {
             if (await methodFor('chatgpt') === 'apiKey') {
                 return vault.has(OPENAI_KEY_NAME);
@@ -557,6 +565,7 @@ if (codexPath !== undefined && chatgptSignIn !== undefined && openaiKeyProxy !==
     };
 }
 
+const providerCommands = new ProviderCommands({ engines, modelCatalogs: providerModelCatalogs });
 const providerRunner = new ProviderRunner({ engines, providerFor: botId => providerChoices.forBot(botId), providerChoiceFor: (botId, provider) => modelStore.getProviderChoice(botId, provider), modelCatalogs: providerModelCatalogs, noteDefaultModel: (provider, model) => workSettings.noteDefaultModel(provider, model) });
 
 // The token is used only for the Telegram API site the owner saved it for.
@@ -673,6 +682,7 @@ const chatService: ChatService = new ChatService({
     templateGallery,
     providerTools,
     providerModelCatalogs,
+    providerCommands,
     workSettings,
     watchStore,
     triggerStore,

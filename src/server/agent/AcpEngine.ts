@@ -90,10 +90,17 @@ interface PendingRequest {
     resolve: (message: AcpMessage) => void;
 }
 
+// A turn, a check of the sign-in, or a read of the slash commands. The last two open a session and send no prompt.
+type ProcessPurpose = 'turn' | 'check' | 'commands';
+
 const ACP_PROTOCOL_VERSION = 1;
 const DEFAULT_REVIEW_TIMEOUT_MS = 65 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 120 * 1000;
 const AUTHENTICATE_TIMEOUT_MS = 30 * 1000;
+// How long an agent may take to list its slash commands after it opened a session. They come within a second.
+const COMMANDS_TIMEOUT_MS = 10 * 1000;
+// Goes after the rules of the bot when they are sent alone, before a command.
+const RULES_ONLY_PROMPT = 'These are your rules in this chat. The first message of the owner comes next. Use no tool now, and answer only with OK.';
 // Mode names that approve tool calls without asking, such as yolo, auto, autoEdit or accept-edits.
 const SELF_APPROVING_MODE = /yolo|auto|accept|bypass|allow|trust/i;
 const CANCEL_GRACE_MS = 8000;
@@ -338,7 +345,7 @@ class AcpEngine implements AgentRunner {
             : this.options.loopback.grantTurn({ tools, reviewToolCall, disallowedTools: request.disallowedTools, offersPromptTool: false, reviewsEachCall: true });
 
         try {
-            yield* this.runProcess(request, toolTurn, reviewToolCall, false);
+            yield* this.runProcess(request, toolTurn, reviewToolCall, 'turn');
         } finally {
             toolTurn?.release();
         }
@@ -351,7 +358,7 @@ class AcpEngine implements AgentRunner {
         const events: AgentEvent[] = [];
 
         // The events are an async iterator, so `for await` is the only loop form that fits.
-        for await (const event of this.runProcess(request, undefined, deny, true)) {
+        for await (const event of this.runProcess(request, undefined, deny, 'check')) {
             events.push(event);
         }
 
@@ -364,7 +371,22 @@ class AcpEngine implements AgentRunner {
         return failure?.type === 'turn_error' && failure.message.includes('not signed in') ? false : undefined;
     }
 
-    private async* runProcess(request: TurnRequest, toolTurn: LoopbackTurn | undefined, reviewToolCall: NonNullable<TurnRequest['reviewToolCall']>, isCheck: boolean): AsyncGenerator<AgentEvent> {
+    // Opens a session without a prompt and waits for the slash commands the agent lists in it. handleUpdate keeps them.
+    async loadCommands(): Promise<void> {
+        // The agent user cannot enter the data folder, so this runs in /tmp, which holds nothing of the bots.
+        const workspaceDir = this.options.launch === undefined ? this.options.homeFor('setup') : '/tmp';
+        const request = { botId: 'setup', workspaceDir, prompt: '', abortSignal: new AbortController().signal };
+        const deny = (): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: false, reason: REVIEW_FAILED_REASON });
+
+        // The process ends with its events, and only an error matters. The events are an async iterator, so `for await` is the only loop form that fits.
+        for await (const event of this.runProcess(request, undefined, deny, 'commands')) {
+            if (event.type === 'turn_error') {
+                throw new Error(event.message);
+            }
+        }
+    }
+
+    private async* runProcess(request: TurnRequest, toolTurn: LoopbackTurn | undefined, reviewToolCall: NonNullable<TurnRequest['reviewToolCall']>, purpose: ProcessPurpose): AsyncGenerator<AgentEvent> {
         const modelRevision = this.options.provider === undefined || this.options.modelCatalogs === undefined
             ? undefined
             : request.providerModelRevision ?? this.options.modelCatalogs.revision(this.options.provider);
@@ -423,8 +445,13 @@ class AcpEngine implements AgentRunner {
         let currentSessionId = '';
         // A loaded session replays its history as updates. Those were shown before, so they are dropped.
         let isLoading = false;
+        // Set once the session is in its asking mode. An agent such as Vibe may still report the mode it started in before that.
+        let isModeSet = false;
+        // The rules of the bot go in alone before a command that opens a session. The reply to them is not shown.
+        let isSendingRules = false;
         // Takes the messages the owner sends while the prompt runs. Unset when the agent has no way for that.
         let midTurn: AcpInbox | undefined;
+        const commandsListed = Promise.withResolvers<true>();
         const knownCalls = new Map<string, AcpToolCall>();
         const remember = (toolCall: AcpToolCall): void => {
             if (toolCall.toolCallId !== undefined) {
@@ -487,6 +514,14 @@ class AcpEngine implements AgentRunner {
 
             permissionCount += 1;
 
+            if (isSendingRules) {
+                const refusalId = pickOption(options, false);
+
+                send({ id, result: { outcome: refusalId === undefined ? { outcome: 'cancelled' } : { outcome: 'selected', optionId: refusalId } } });
+
+                return;
+            }
+
             const isOverLimit = request.maxSteps !== undefined && permissionCount > request.maxSteps;
             const isProtected = namesProtectedFolder(toolCall, this.options.protectedFolders ?? []);
             const reviewed = toReviewedCall(toolCall);
@@ -521,6 +556,7 @@ class AcpEngine implements AgentRunner {
                 const commands = readCliCommands(update.availableCommands);
 
                 this.options.modelCatalogs?.setCommands(this.options.provider, commands, modelRevision);
+                commandsListed.resolve(true);
             }
 
             if (isLoading) {
@@ -531,7 +567,7 @@ class AcpEngine implements AgentRunner {
             // question, so the process is killed before it runs one.
             const newMode = kind === 'current_mode_update' ? readString(update, 'currentModeId') : (kind === 'config_option_update' ? readModeId(update) : undefined);
 
-            if (permissionMode === 'ask' && newMode !== undefined && newMode !== this.options.askModeId && SELF_APPROVING_MODE.test(newMode)) {
+            if (permissionMode === 'ask' && isModeSet && newMode !== undefined && newMode !== this.options.askModeId && SELF_APPROVING_MODE.test(newMode)) {
                 push({ type: 'turn_error', message: `${this.options.label} switched to a mode that runs tools without asking, so the turn was stopped.`, isUsageLimit: false });
                 queue.end();
                 signalChild(child, 'KILL');
@@ -540,6 +576,10 @@ class AcpEngine implements AgentRunner {
             }
 
             if (kind === 'agent_message_chunk') {
+                if (isSendingRules) {
+                    return;
+                }
+
                 const content = readRecord(update.content);
                 const text = readString(content, 'text');
 
@@ -776,6 +816,8 @@ class AcpEngine implements AgentRunner {
                 }
             }
 
+            isModeSet = true;
+
             const requestedModel = request.model;
 
             if (requestedModel !== undefined && modelCatalog !== undefined) {
@@ -845,17 +887,38 @@ class AcpEngine implements AgentRunner {
                 }
             }
 
-            // A command goes without the rules of the bot, so it needs a session that has them. This one is not reported, so
-            // the next message starts a session with the rules.
-            if (request.isCommand === true && isNewSession) {
-                push({ type: 'turn_error', message: `${this.options.label} can run a command only after the first message of a chat. Send a normal message first.`, isUsageLimit: false });
+            const failWith = (error: { message?: string }): void => {
+                const isUsageLimit = /limit|quota|rate/i.test(error.message ?? '');
 
-                return;
+                push({ type: 'turn_error', message: isUsageLimit ? `${this.options.label} reached its usage limit.` : `${this.options.label} stopped with an error.`, isUsageLimit });
+            };
+
+            // An agent runs a command only when nothing stands in front of it. So in a new session the rules of the bot go in
+            // first, as a prompt of their own. A session that did not take them is not reported, so the next message starts one.
+            if (request.isCommand === true && isNewSession && request.systemPrompt !== undefined) {
+                isSendingRules = true;
+                const prepared = await call('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${request.systemPrompt}\n\n${RULES_ONLY_PROMPT}` }] }, 0);
+
+                isSendingRules = false;
+
+                if (request.abortSignal.aborted) {
+                    return;
+                }
+
+                if (prepared.error !== undefined || prepared.result?.stopReason === 'cancelled') {
+                    failWith(prepared.error ?? {});
+
+                    return;
+                }
             }
 
             push({ type: 'session', sessionId });
 
-            if (isCheck) {
+            if (purpose === 'commands') {
+                await withTimeout(commandsListed.promise, COMMANDS_TIMEOUT_MS, true);
+            }
+
+            if (purpose !== 'turn') {
                 return;
             }
 
@@ -885,10 +948,7 @@ class AcpEngine implements AgentRunner {
             await midTurn?.close(prompted.error !== undefined || prompted.result?.stopReason === 'cancelled' || request.abortSignal.aborted);
 
             if (prompted.error !== undefined) {
-                const reason = prompted.error.message ?? '';
-                const isUsageLimit = /limit|quota|rate/i.test(reason);
-
-                push({ type: 'turn_error', message: isUsageLimit ? `${this.options.label} reached its usage limit.` : `${this.options.label} stopped with an error.`, isUsageLimit });
+                failWith(prompted.error);
 
                 return;
             }
