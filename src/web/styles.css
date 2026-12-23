@@ -1225,6 +1225,11 @@ button.list-row {
     font-weight: 500;
 }
 
+/* The filled selects of two rows would nearly touch. */
+.field.is-inline + .field.is-inline {
+    margin-top: var(--space-1);
+}
+
 .field.is-inline .field-label {
     color: var(--color-text);
     font-weight: 400;
@@ -1810,6 +1815,11 @@ button.list-row {
     color: var(--color-text-muted);
     font-size: 0.75rem;
     overflow-wrap: anywhere;
+}
+
+/* The opened row is no flex column, so its selects get their distance here. */
+.work-row .work-row-summary ~ .field.is-inline {
+    margin-top: var(--space-2);
 }
 
 /* Only draws a radio. The row is a button with aria-pressed, so arrow keys do not switch providers by accident. */
