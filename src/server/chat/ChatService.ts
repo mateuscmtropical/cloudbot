@@ -4105,10 +4105,6 @@ class ChatService {
 
         this.publishTurnState(botId);
 
-        // A long command in the background may send nothing for a long time, and that is no stall. The turn clock still counts.
-        this.stallWatches.get(botId)
-            ?.setWaitingOnOwner(!work.isReplying);
-
         if (!work.isReplying) {
             if (source !== 'webhook') {
                 this.sendReplyNotice(botId, turnState);
@@ -5492,7 +5488,15 @@ class ChatService {
                 }
 
                 if (agentEvent.type === 'background_work') {
-                    this.takeBackgroundWork(botId, agentEvent, turnState, turnContext.source);
+                    // A long command in the background may send nothing for a long time, and that is no stall. The turn clock still
+                    // counts. Without live work the watch runs, so a process that hangs after its last reply is ended.
+                    this.stallWatches.get(botId)
+                        ?.setBackgroundWork(!agentEvent.isReplying && agentEvent.tasks.length > 0);
+
+                    // A turn that takes no message is not free to talk while its work goes on, so it stays busy in the chat.
+                    if (turnContext.inbox !== undefined) {
+                        this.takeBackgroundWork(botId, agentEvent, turnState, turnContext.source);
+                    }
                 }
 
                 await this.handleAgentEvent(botId, agentEvent, toolNamesById, turnState, turnContext.channel);

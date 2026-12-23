@@ -87,6 +87,27 @@ class GappedRunner implements AgentRunner {
     }
 }
 
+// Sends all its events at once, then says nothing until it is stopped.
+class SilentAfterRunner implements AgentRunner {
+    // Resolves once the chat has taken every event.
+    readonly silent: Promise<void>;
+    private readonly events: AgentEvent[];
+    private markSilent: () => void = () => undefined;
+
+    constructor(events: AgentEvent[]) {
+        this.events = events;
+        this.silent = new Promise<void>((resolve) => {
+            this.markSilent = resolve;
+        });
+    }
+
+    async* runTurn(request: TurnRequest): AsyncGenerator<AgentEvent> {
+        yield* this.events;
+        this.markSilent();
+        yield* waitForAbort(request.abortSignal);
+    }
+}
+
 // Finishes at once, with no timer, so a finished turn can be checked for leftover timers.
 class InstantRunner implements AgentRunner {
     runTurn(): AsyncIterable<AgentEvent> {
@@ -236,6 +257,56 @@ describe('ChatService stall watch', () => {
 
         expect(await readSystemTexts(service, bot.id))
             .toEqual([STALL_MESSAGE]);
+    });
+
+    // A hand-off from another bot takes no message during the turn, and its background work counts the same.
+    it.each(['chat', 'webhook', 'bot'] as const)('does not take quiet background work of a %s turn for a stall', async (source) => {
+        vi.useFakeTimers();
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const runner = new SilentAfterRunner([
+            { type: 'background_work', tasks: ['Build the app'], isReplying: true },
+            { type: 'background_work', tasks: ['Build the app'], isReplying: false },
+        ]);
+        const service = new ChatService({ botStore, messageStore, runner, dataDir });
+
+        await service.sendMessage(bot.id, 'Work on this', source);
+        await runner.silent;
+        await vi.advanceTimersByTimeAsync(5 * STALL_MS);
+
+        expect(service.isTurnRunning(bot.id))
+            .toBe(true);
+        expect(await readSystemTexts(service, bot.id))
+            .toEqual([]);
+        // Only a turn that takes a message is shown as free to talk.
+        expect(service.readTurnState(bot.id).isRunning)
+            .toBe(source === 'bot');
+
+        await service.stopTurn(bot.id, true);
+        await vi.waitFor(() => {
+            expect(service.isTurnRunning(bot.id))
+                .toBe(false);
+        });
+    });
+
+    it.each([
+        ['a turn that hangs after its background work ended', { type: 'background_work', tasks: [], isReplying: false }],
+        ['a reply that hangs beside background work', { type: 'background_work', tasks: ['Build the app'], isReplying: true }],
+    ] as [string, AgentEvent][])('stops %s', async (_name, lastEvent) => {
+        vi.useFakeTimers();
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const runner = new SilentAfterRunner([{ type: 'background_work', tasks: ['Build the app'], isReplying: false }, lastEvent]);
+        const service = new ChatService({ botStore, messageStore, runner, dataDir });
+
+        await service.sendMessage(bot.id, 'Work on this');
+        await runner.silent;
+        await vi.advanceTimersByTimeAsync(STALL_MS);
+        // The chat shows such a bot as free before the turn ends, so the end is read from the service.
+        await vi.waitFor(async () => {
+            expect(service.isTurnRunning(bot.id))
+                .toBe(false);
+            expect(await readSystemTexts(service, bot.id))
+                .toEqual([STALL_MESSAGE]);
+        });
     });
 
     it('leaves no timer behind when a turn finishes', async () => {

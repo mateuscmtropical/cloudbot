@@ -534,7 +534,12 @@ The input of the Claude CLI stays open after a result while a message is unread
 or work goes on in the background, such as a subagent or a command
 (`background_tasks_changed`). `CliWork` follows this from the CLI's own
 messages. Closing the input there would make the CLI hold every new message until
-that work ends. While only such work goes on, the bot shows as free and the chat
+that work ends, and stop every subagent that still runs 10 minutes after the last
+reply (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` of the CLI, checked with 2.1.356).
+So this also holds for a turn that takes no message, such as a hand-off, a
+channel turn or a check-in, and that turn stays busy until the work ends. The
+variable is left at its default: with an open input it never applies, and it
+bounds the wait where the input is closed early, such as at a usage limit. While only such work goes on, the bot shows as free and the chat
 names the work above the message box. A command or subagent that blocks the main
 agent for 15 seconds (`BACKGROUND_AFTER_MS`), or while a message waits, is moved
 to the background with the `background_tasks` control request. Stop during a
@@ -1149,7 +1154,10 @@ it in the chat. The watch counts it as proof that the turn is alive. Time the
 owner is asked does not count. `reportOwnerWait` holds the
 watch while an approval card or a screen handoff waits on the owner, and the
 count starts again when the wait ends. The watch also holds while only background
-work goes on, since a long command may send nothing. When the watch fires, `stopTurnWithReason`
+work goes on (`setBackgroundWork`), since a subagent that waits for a long command
+sends nothing. It counts again when the last of that work ends or the next reply
+starts, so a turn that hangs there still ends. A time limit of the owner counts
+background work too, so it is the way to bound such a turn. When the watch fires, `stopTurnWithReason`
 aborts the turn, and the chat says that it sent nothing for 10 minutes. A turn
 that already stopped, by Stop or by a limit, gets no second message. The watch
 stops when the turn finishes, so no timer is left behind.

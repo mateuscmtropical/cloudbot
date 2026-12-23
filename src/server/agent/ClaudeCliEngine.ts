@@ -622,7 +622,9 @@ class ClaudeCliEngine implements AgentRunner {
 
             return true;
         };
-        // Closes the input once nothing more can come. The CLI answers what it already read before it exits.
+        // Closes the input once nothing more can come. The CLI answers what it already read before it exits. Once its input is
+        // closed, the CLI stops the subagents that still run 10 minutes after the last reply, so the input stays open for any
+        // turn with background work, also for one that takes no message.
         const settleInput = (): void => {
             clearTimeout(settleTimer);
 
@@ -630,7 +632,7 @@ class ClaudeCliEngine implements AgentRunner {
                 return;
             }
 
-            if (request.inbox === undefined || !work.hasUsedBackground) {
+            if (!work.hasUsedBackground) {
                 endInput();
 
                 return;
@@ -649,7 +651,7 @@ class ClaudeCliEngine implements AgentRunner {
             const currentWork = JSON.stringify([work.tasks, work.isReplying]);
 
             // The start and the end of a reply without background work are known from the turn itself.
-            if (request.inbox === undefined || currentWork === reportedWork || !work.hasUsedBackground) {
+            if (currentWork === reportedWork || !work.hasUsedBackground) {
                 return [];
             }
 

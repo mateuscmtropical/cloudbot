@@ -40,6 +40,7 @@ describe('ClaudeCliEngine background work', () => {
     let withdrawn: string[];
     let controller: AbortController;
     let turnEnd: Promise<void>;
+    let engine: ClaudeCliEngine;
 
     function say(message: object): void {
         child.stdout.write(`${JSON.stringify(message)}\n`);
@@ -65,15 +66,16 @@ describe('ClaudeCliEngine background work', () => {
         return inbox.deliver?.(message);
     }
 
-    beforeEach(async () => {
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-        folder = mkdtempSync(join(tmpdir(), 'cloudbot-background-test-'));
+    function startTurn(turnInbox: TurnInbox | undefined): void {
+        turnEnd = (async () => {
+            for await (const event of engine.runTurn({ botId: 'bot-1', workspaceDir: folder, prompt: 'go', abortSignal: controller.signal, inbox: turnInbox })) {
+                events.push(event);
+            }
+        })();
+    }
+
+    function connectChild(): void {
         child = new FakeChild();
-        inbox = {};
-        input = [];
-        events = [];
-        withdrawn = [];
-        controller = new AbortController();
         child.stdin.on('data', (chunk: Buffer) => {
             const lines = chunk.toString('utf8')
                 .split('\n')
@@ -87,6 +89,17 @@ describe('ClaudeCliEngine background work', () => {
             child.stdout.end();
             child.emit('exit', 0);
         });
+    }
+
+    beforeEach(async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        folder = mkdtempSync(join(tmpdir(), 'cloudbot-background-test-'));
+        inbox = {};
+        input = [];
+        events = [];
+        withdrawn = [];
+        controller = new AbortController();
+        connectChild();
         const loopback: LoopbackToolServer = {
             grantTurn: () => ({
                 folder, mcpConfigPath: '', settingsPath: '', mcpUrl: 'http://127.0.0.1:1/mcp', token: 'fake-token',
@@ -97,15 +110,12 @@ describe('ClaudeCliEngine background work', () => {
             }),
             close: () => Promise.resolve(),
         };
-        const engine = new ClaudeCliEngine({
+
+        engine = new ClaudeCliEngine({
             loopback, spawnFunction: () => child as unknown as ChildProcess, environment: {}, signalProcess: () => undefined, endLeftovers: () => undefined,
         });
 
-        turnEnd = (async () => {
-            for await (const event of engine.runTurn({ botId: 'bot-1', workspaceDir: folder, prompt: 'go', abortSignal: controller.signal, inbox })) {
-                events.push(event);
-            }
-        })();
+        startTurn(inbox);
         await sayAll([INIT]);
     });
 
@@ -155,6 +165,41 @@ describe('ClaudeCliEngine background work', () => {
         await sayAll([RESULT]);
         await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS);
         await turnEnd;
+        expect(child.stdin.writableEnded)
+            .toBe(true);
+    });
+
+    // A closed input makes the CLI stop its subagents 10 minutes after the last reply. Checked with claude 2.1.356.
+    it('keeps the input open for background work in a turn that takes no message', async () => {
+        child.stdin.end();
+        await turnEnd;
+        connectChild();
+        startTurn(undefined);
+        await sayAll([INIT, { type: 'system', subtype: 'background_tasks_changed', tasks: [BUILD_TASK] }, RESULT]);
+        await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+
+        expect(child.stdin.writableEnded)
+            .toBe(false);
+        // The chat hears of the work, so its stall watch waits for it.
+        expect(events.at(-1))
+            .toEqual({ type: 'background_work', tasks: ['Build the app'], isReplying: false });
+
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [] }, INIT, RESULT]);
+        await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS);
+        await turnEnd;
+
+        expect(child.stdin.writableEnded)
+            .toBe(true);
+    });
+
+    it('ends a turn without background work at its result', async () => {
+        child.stdin.end();
+        await turnEnd;
+        connectChild();
+        startTurn(undefined);
+        await sayAll([INIT, RESULT]);
+        await turnEnd;
+
         expect(child.stdin.writableEnded)
             .toBe(true);
     });
