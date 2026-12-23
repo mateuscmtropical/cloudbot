@@ -2100,7 +2100,7 @@ button.list-row {
     outline-offset: 2px;
 }
 
-/* The message box and the colored copy behind it. The two wrap a line at the same place, so their text rules match. */
+/* The message box and the colored copy over it. The two wrap a line at the same place, so their text rules match. */
 .composer-text {
     position: relative;
     display: flex;
@@ -2131,7 +2131,6 @@ button.list-row {
 }
 
 .composer-input {
-    position: relative;
     flex: 1;
     min-width: 0;
     min-height: 24px;
@@ -2145,13 +2144,14 @@ button.list-row {
     overflow-y: auto;
 }
 
-/* Only the fill goes, so the caret keeps its color. The selection is see-through, since the words are behind it. */
+/* Only the fill goes, so the caret keeps its color. The copy sits over the selection, so selected
+   words keep their contrast. */
 .composer-input.has-commands {
     -webkit-text-fill-color: transparent;
 }
 
 .composer-input.has-commands::selection {
-    background: color-mix(in srgb, var(--color-accent) 55%, transparent);
+    background: color-mix(in srgb, var(--color-accent) 45%, transparent);
     -webkit-text-fill-color: transparent;
 }
 

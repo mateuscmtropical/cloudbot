@@ -8,7 +8,7 @@ interface ComposerHighlightProps {
     textAreaRef: RefObject<HTMLTextAreaElement | null>;
 }
 
-// A textarea paints all its text in one color. So while the text names a command, this copy behind it paints the words and
+// A textarea paints all its text in one color. So while the text names a command, this copy over it paints the words and
 // the textarea hides only its own (see .composer-input.has-commands). The textarea keeps the text, the caret, the
 // selection, the undo history and the keyboard of the phone, and a screen reader reads only the textarea.
 function ComposerHighlight({ parts, textAreaRef }: ComposerHighlightProps): ReactElement {
