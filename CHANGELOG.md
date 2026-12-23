@@ -86,6 +86,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- An answer the bot on Claude writes before it uses a tool shows in the chat and is saved. Newer Claude models send such words as a progress update and not as text, and CloudBot dropped them. A question sent while the bot worked could so stay without an answer until the end of the turn. The private reasoning of the model stays hidden.
 - After a full stop or a restart that cut off subagents, the next reply on Claude takes messages while its own subagents work. Before, it took no message until they ended, and the bot showed as busy.
 - A message sent while a bot on Claude works reaches it at once, also while its subagents or commands run in the background. Before, the message showed as queued until all of that work ended.
 - Subagents on Claude no longer end 10 minutes after the last reply. This also holds for hand-offs between bots, channel turns and check-ins. A quiet subagent or command in the background is not taken for a stalled turn, and a turn that hangs after its background work ended still stops after 10 minutes.
