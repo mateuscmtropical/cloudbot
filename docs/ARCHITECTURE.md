@@ -530,6 +530,24 @@ and together, as one turn with a label for each message. A text that starts with
 rules it started with. A message sent after a change of these waits for a new
 turn, so it never runs under the old ones.
 
+ACP v1 has no standard way to add a message to a running prompt, so `AcpInbox`
+speaks the extension of each CLI. A message there counts as read only when the
+agent answers after the step that took it in. After a Stop nothing more counts,
+so an unread message goes back to the queue and runs next. An agent may then see
+it twice, but it is never lost. The other CLIs get every waiting message
+together in the next turn.
+
+| Provider | A message during a turn |
+| --- | --- |
+| Claude | Goes in through the open input of the CLI |
+| ChatGPT | Goes in with `turn/steer` |
+| GitHub Copilot, OpenCode | Goes in with `_session/steering`, which the CLI offers in `_meta.steering`. Copilot moves a running command to the background for it |
+| Grok | Goes in with `_x.ai/interject`. Grok answers one that comes as the prompt ends in a turn of its own (`interject-fallback-`), and the engine stays for that turn |
+| Qwen | Qwen Code asks for the waiting messages after each tool with `craft/drainMidTurnQueue`. While it only writes, `craft/midTurnSendNow` makes it ask at once, and it ends the text it was writing |
+| Gemini | Waits for the next turn. A second prompt ends the first one in the Gemini CLI, and `agy` runs one turn for each input line |
+| Cursor | Waits for the next turn. A second prompt ends the first one |
+| Kimi, Mistral | Waits for the next turn. The CLI refuses a second prompt |
+
 The input of the Claude CLI stays open after a result while a message is unread
 or work goes on in the background, such as a subagent or a command
 (`background_tasks_changed`). `CliWork` follows this from the CLI's own

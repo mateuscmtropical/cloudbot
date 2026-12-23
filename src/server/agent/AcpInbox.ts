@@ -88,7 +88,7 @@ class AcpInbox {
         this.isOpen = true;
         this.options.inbox.deliver = (message: TurnMessage): boolean | Promise<boolean> => {
             // Without image support the message waits for a turn of its own, which tells the owner so.
-            if (!this.isOpen || (!this.options.canImage && (message.images ?? []).length > 0)) {
+            if (!this.isOpen || this.isStopped || (!this.options.canImage && (message.images ?? []).length > 0)) {
                 return false;
             }
 
@@ -196,7 +196,7 @@ class AcpInbox {
             return { available: this.waiting.length > 0 };
         }
 
-        const drained = this.isOpen ? this.waiting.splice(0) : [];
+        const drained = this.isOpen && !this.isStopped ? this.waiting.splice(0) : [];
 
         drained.forEach((message) => {
             this.taken.push({ message, isAccepted: true, stepsLeft: 0 });
@@ -248,13 +248,13 @@ class AcpInbox {
 
         this.taken = this.taken.filter(other => other !== entry);
 
-        if (answer.error !== undefined || !this.isOpen) {
+        if (answer.error !== undefined) {
             return false;
         }
 
         await Promise.race([sleep(RETRY_MS), this.options.exited]);
 
-        return this.isOpen ? this.steer(message) : false;
+        return this.isOpen && !this.hasExited ? this.steer(message) : false;
     }
 
     private async interject(message: TurnMessage): Promise<boolean> {

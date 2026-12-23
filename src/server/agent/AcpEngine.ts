@@ -598,7 +598,9 @@ class AcpEngine implements AgentRunner {
             const params = message.params ?? {};
 
             if (message.method === 'session/update') {
-                midTurn?.noteUpdate(readRecord(params.update));
+                const update = readRecord(params.update);
+
+                midTurn?.noteUpdate(update);
                 handleUpdate(params);
 
                 return;
