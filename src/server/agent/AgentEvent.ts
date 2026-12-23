@@ -68,6 +68,14 @@ interface ActivityEvent {
     type: 'activity';
 }
 
+// The work that goes on beside the reply, such as a subagent or a command in the background. Sent when it changes. While
+// isReplying is false the agent has nothing to say until some of it ends or a new message comes.
+interface BackgroundWorkEvent {
+    type: 'background_work';
+    tasks: string[];
+    isReplying: boolean;
+}
+
 /**
  * Render either text_delta or text, never both. The text event arrives after
  * the text_delta events of the same block and repeats their content in full,
@@ -84,10 +92,12 @@ type AgentEvent
         | RateLimitEvent
         | TurnLimitEvent
         | ImageEvent
-        | ActivityEvent;
+        | ActivityEvent
+        | BackgroundWorkEvent;
 
 export type {
     AgentEvent,
+    BackgroundWorkEvent,
     ImageEvent,
     RateLimitEvent,
     SessionEvent,

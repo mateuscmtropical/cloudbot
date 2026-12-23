@@ -41,6 +41,7 @@ type CliMessage
         | CliUserMessage
         | CliResultMessage
         | CliRateLimitMessage
+        | CliCommandLifecycleMessage
         | { type: 'other' };
 
 interface CliSystemMessage {
@@ -48,6 +49,31 @@ interface CliSystemMessage {
     subtype: string;
     session_id?: string | undefined;
     model?: string | undefined;
+    // What the CLI can do, on the init message.
+    capabilities?: string[] | undefined;
+    // Every background task that runs now, on background_tasks_changed.
+    tasks?: CliBackgroundTask[] | undefined;
+    // One task, on task_started, task_updated and task_notification.
+    task_id?: string | undefined;
+    tool_use_id?: string | undefined;
+    is_backgrounded?: boolean | undefined;
+    owned_by_subagent?: boolean | undefined;
+    parent_task_id?: string | undefined;
+    patch?: { is_backgrounded?: boolean | undefined } | undefined;
+}
+
+interface CliBackgroundTask {
+    task_id: string;
+    description?: string | undefined;
+    // True for a task that is no activity, such as a watcher the CLI starts by itself.
+    ambient?: boolean | undefined;
+}
+
+// Where a message with a uuid is: queued, started once the agent reads it, then completed or cancelled.
+interface CliCommandLifecycleMessage {
+    type: 'command_lifecycle';
+    command_uuid: string;
+    state: string;
 }
 
 interface CliStreamEventMessage {
@@ -158,7 +184,10 @@ function mapAssistantMessage(message: CliAssistantMessage): AgentEvent[] {
         return [];
     }
 
-    const blockEvents = message.message.content.map(mapAssistantBlock);
+    // What a subagent writes is for the main agent, which reports it. Only its tools show, as signs of life.
+    const isSubagent = (message.parent_tool_use_id ?? null) !== null;
+    const blocks = isSubagent ? message.message.content.filter(block => block.type !== 'text') : message.message.content;
+    const blockEvents = blocks.map(mapAssistantBlock);
 
     return blockEvents.flat();
 }
@@ -303,4 +332,4 @@ function withResetsAt(agentEvent: AgentEvent, latestResetsAt: number | undefined
 }
 
 export { USAGE_LIMIT_ERROR_PREFIXES, contextTokensOf, mapCliMessage, rememberResetsAt, withContextTokens, withResetsAt };
-export type { CliMessage };
+export type { CliMessage, CliSystemMessage };

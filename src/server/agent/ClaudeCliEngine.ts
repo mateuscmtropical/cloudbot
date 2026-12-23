@@ -5,7 +5,8 @@ import { createInterface } from 'node:readline';
 
 import type { PermissionMode } from '../../shared/permissionModes.ts';
 import type { AgentEvent, TurnErrorEvent } from './AgentEvent.ts';
-import type { AgentRunner, ToolCallDecision, TurnRequest } from './AgentRunner.ts';
+import type { AgentRunner, ToolCallDecision, TurnImage, TurnMessage, TurnRequest } from './AgentRunner.ts';
+import { CliWork } from './CliWork.ts';
 import { validateAgentIsolation } from './buildClaudeCommand.ts';
 import { buildCliDisallowedTools } from './buildCliDisallowedTools.ts';
 import { buildAgentEnvironment, validateAgentUser } from './createAgentUserSpawn.ts';
@@ -58,19 +59,28 @@ const INTERRUPT_GRACE_MS = 5000;
 const TERM_GRACE_MS = 5000;
 // After KILL, the exit is awaited this long at most, so a stop never hangs.
 const KILL_WAIT_MS = 5000;
+// A command or a subagent that blocks the main agent this long goes on in the background, so the agent is free again.
+const BACKGROUND_AFTER_MS = 15_000;
+// When the last background work ends, the CLI starts a reply about it. The input stays open this long for that reply to start.
+const BACKGROUND_SETTLE_MS = 1000;
 const NO_PROXY_VALUE = '127.0.0.1,localhost';
 const APPROVE_TOOL_FULL_NAME = `mcp__${PROFILE_SERVER_NAME}__${APPROVE_TOOL_NAME}`;
 // The CLI's own command. Sent as a user message, the CLI runs it as a command and answers with a result, as for a turn.
 const COMPACT_COMMAND = '/compact';
 
-// The CLI reads one user message from stdin. Images go in as base64 blocks of the same message.
-function buildUserMessage(request: TurnRequest): string {
-    const images = request.images ?? [];
+// Images go in as base64 blocks of the same message as the text.
+function buildContent(text: string, images: TurnImage[]): unknown {
     const imageBlocks = images.map(image => ({
         type: 'image',
         source: { type: 'base64', media_type: image.mediaType, data: image.data },
     }));
-    const content = images.length === 0 ? request.prompt : [{ type: 'text', text: request.prompt }, ...imageBlocks];
+
+    return images.length === 0 ? text : [{ type: 'text', text }, ...imageBlocks];
+}
+
+// The CLI reads one user message from stdin.
+function buildUserMessage(request: TurnRequest): string {
+    const content = buildContent(request.prompt, request.images ?? []);
     const message = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
 
     return `${JSON.stringify(message)}\n`;
@@ -78,23 +88,49 @@ function buildUserMessage(request: TurnRequest): string {
 
 // A message of the owner for the running turn. The CLI takes a user message that carries a uuid into the turn between tool rounds,
 // or answers it as one more result when the turn has no step left.
-function buildFollowUpMessage(text: string, uuid: string): string {
-    const message = { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, uuid };
+function buildFollowUpMessage(followUp: TurnMessage, uuid: string): string {
+    const content = buildContent(followUp.text, followUp.images ?? []);
+    const message = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, uuid };
 
     return `${JSON.stringify(message)}\n`;
 }
 
 // A success result that names queued sends is followed by another result, so the input stays open for it.
-// Every other result closes the input. A message the CLI already read is still answered after that.
 function hasQueuedSends(message: CliMessage): boolean {
     return message.type === 'result' && message.subtype === 'success' && (message.queued_turn_count ?? 0) > 0;
 }
 
-// The control request the engine sends for a stop. The CLI ends the turn and keeps the session.
-function buildInterruptMessage(requestId: string): string {
-    const message = { type: 'control_request', request_id: requestId, request: { subtype: 'interrupt' } };
+function buildControlMessage(requestId: string, request: Record<string, unknown>): string {
+    const message = { type: 'control_request', request_id: requestId, request };
 
     return `${JSON.stringify(message)}\n`;
+}
+
+// The control request the engine sends for a stop. The CLI ends the turn with its background work and keeps the session.
+// The messages it has not read are dropped there, since the chat keeps them for the next turn.
+function buildInterruptMessage(requestId: string): string {
+    return buildControlMessage(requestId, { subtype: 'interrupt', cancel_queued: true });
+}
+
+// The control request for a pause: the reply ends and the background work goes on. Checked with claude 2.1.356. A CLI that
+// does not know the flag ends the background work too, as a stop does.
+function buildPauseMessage(requestId: string): string {
+    return buildControlMessage(requestId, { subtype: 'interrupt', spare_background_tasks: true });
+}
+
+// The control request that moves one command or subagent the main agent waits for to the background, like Ctrl+B in the terminal.
+function buildBackgroundMessage(requestId: string, toolUseId: string): string {
+    return buildControlMessage(requestId, { subtype: 'background_tasks', tool_use_id: toolUseId });
+}
+
+// A paused reply ends with an error result of the CLI. For the chat it is a reply that ended.
+function withoutPauseError(agentEvent: AgentEvent): AgentEvent {
+    return agentEvent.type === 'turn_error' && !agentEvent.isUsageLimit ? { type: 'turn_finished' } : agentEvent;
+}
+
+// A usage or turn limit holds for the background work too, so the turn ends at it.
+function isLimitEvent(agentEvent: AgentEvent): boolean {
+    return agentEvent.type === 'turn_limit' || (agentEvent.type === 'turn_error' && agentEvent.isUsageLimit);
 }
 
 // Every built-in tool is listed in --tools and as an ask rule, so no other built-in exists for the model.
@@ -424,9 +460,17 @@ class ClaudeCliEngine implements AgentRunner {
         // Stdin stays open while the turn runs, so a stop can send the interrupt and the owner can add a message.
         // It closes after the last result, and the CLI exits then.
         let inputEnded = false;
+        const work = new CliWork();
+        // One timer per command that blocks the main agent, by its tool use.
+        const blockTimers = new Map<string, NodeJS.Timeout>();
+        const movedToolUses = new Set<string>();
+        let settleTimer: NodeJS.Timeout | undefined;
         const endInput = (): void => {
+            clearTimeout(settleTimer);
+
             if (request.inbox !== undefined) {
                 request.inbox.deliver = undefined;
+                request.inbox.pauseReply = undefined;
             }
 
             if (!inputEnded) {
@@ -445,6 +489,11 @@ class ClaudeCliEngine implements AgentRunner {
                 const interrupt = buildInterruptMessage(requestId);
 
                 child.stdin?.write(interrupt);
+
+                // No result comes when no reply is being written, so the input ends here and the CLI exits.
+                if (!work.isReplying) {
+                    endInput();
+                }
 
                 if (!(await exitsWithin(exited, INTERRUPT_GRACE_MS))) {
                     // Windows skips TERM: it would end the CLI alone, and taskkill /T could then no longer reach its tools.
@@ -497,22 +546,121 @@ class ClaudeCliEngine implements AgentRunner {
 
         const stdin = child.stdin;
         // A stop, an exit or the end of the input all refuse the message, so the chat queues it.
-        const deliver = (text: string): boolean => {
-            if (stdin === null || inputEnded || stop.isStopped || exitResult !== undefined) {
+        const canWrite = (): boolean => !inputEnded && !stop.isStopped && exitResult === undefined;
+        const moveToBackground = (toolUseId: string): void => {
+            if (canWrite() && !movedToolUses.has(toolUseId)) {
+                movedToolUses.add(toolUseId);
+
+                const requestId = `background-${randomUUID()}`;
+                const backgroundMessage = buildBackgroundMessage(requestId, toolUseId);
+
+                stdin?.write(backgroundMessage);
+            }
+        };
+        // Only a turn the owner can talk to moves its work to the background. There the reply comes later, when the work ends.
+        const releaseMainAgent = (): void => {
+            const blockingIds = request.inbox === undefined ? [] : work.blockingToolUseIds;
+
+            [...blockTimers.entries()]
+                .filter(([toolUseId]) => !blockingIds.includes(toolUseId))
+                .forEach(([toolUseId, timer]) => {
+                    clearTimeout(timer);
+                    blockTimers.delete(toolUseId);
+                });
+            blockingIds.forEach((toolUseId) => {
+                // A message waits for this command, so it does not get its time.
+                if (work.hasUnread) {
+                    moveToBackground(toolUseId);
+
+                    return;
+                }
+
+                if (!blockTimers.has(toolUseId)) {
+                    const timer = setTimeout(() => {
+                        moveToBackground(toolUseId);
+                    }, BACKGROUND_AFTER_MS);
+
+                    timer.unref();
+                    blockTimers.set(toolUseId, timer);
+                }
+            });
+        };
+        const deliver = (message: TurnMessage): boolean => {
+            const isTooEarly = message.startsReply === true && (work.isReplying || work.hasUnread);
+
+            if (stdin === null || !canWrite() || isTooEarly) {
                 return false;
             }
 
             const uuid = randomUUID();
-            const followUp = buildFollowUpMessage(text, uuid);
+            const followUp = buildFollowUpMessage(message, uuid);
 
+            work.addMessage(uuid, message.onRead);
             stdin.write(followUp);
+            releaseMainAgent();
 
             return true;
         };
+        const pause = { isPending: false };
+        const pauseReply = (): boolean => {
+            if (!canWrite() || !work.isReplying || work.tasks.length === 0) {
+                return false;
+            }
+
+            const requestId = `pause-${randomUUID()}`;
+            const pauseMessage = buildPauseMessage(requestId);
+
+            pause.isPending = true;
+            stdin?.write(pauseMessage);
+            // A card for a call of the paused reply closes. The cards of the background work stay.
+            work.openToolUseIds.forEach((toolUseId) => {
+                turn.withdrawCall(toolUseId);
+            });
+
+            return true;
+        };
+        // Closes the input once nothing more can come. The CLI answers what it already read before it exits.
+        const settleInput = (): void => {
+            clearTimeout(settleTimer);
+
+            if (inputEnded || work.isReplying || work.hasUnread) {
+                return;
+            }
+
+            if (request.inbox === undefined || !work.hasUsedBackground) {
+                endInput();
+
+                return;
+            }
+
+            if (work.tasks.length === 0) {
+                settleTimer = setTimeout(() => {
+                    if (!work.isReplying && !work.hasUnread && work.tasks.length === 0) {
+                        endInput();
+                    }
+                }, BACKGROUND_SETTLE_MS);
+            }
+        };
+        let reportedWork = JSON.stringify([[], true]);
+        const workEvents = (): AgentEvent[] => {
+            const currentWork = JSON.stringify([work.tasks, work.isReplying]);
+
+            // The start and the end of a reply without background work are known from the turn itself.
+            if (request.inbox === undefined || currentWork === reportedWork || !work.hasUsedBackground) {
+                return [];
+            }
+
+            reportedWork = currentWork;
+
+            return [{ type: 'background_work', tasks: work.tasks, isReplying: work.isReplying }];
+        };
         // The inbox opens once the session started. A message given to a CLI that failed before that could be lost on the retry.
         const openInbox = (): void => {
-            if (request.inbox !== undefined && !inputEnded) {
+            if (request.inbox !== undefined && canWrite() && request.inbox.deliver === undefined) {
                 request.inbox.deliver = deliver;
+                request.inbox.takesCommands = true;
+                request.inbox.pauseReply = pauseReply;
+                request.inbox.onOpen?.();
             }
         };
 
@@ -529,18 +677,31 @@ class ClaudeCliEngine implements AgentRunner {
             for await (const line of lines) {
                 const message = parseCliLine(line);
 
+                if (message !== undefined) {
+                    work.read(message);
+                    releaseMainAgent();
+                }
+
                 if (message?.type === 'system' && message.subtype === 'init') {
+                    clearTimeout(settleTimer);
                     openInbox();
                 }
 
                 // The last result ends the input, and any result does during a stop, so the CLI exits at once and does not wait for
-                // the grace period. A result with queued sends keeps the input open, since the CLI answers them next.
+                // the grace period. The input stays open while the CLI holds a message it has not read, and while work goes on in
+                // the background. Closing it then would leave the owner's messages waiting until all of that work ends.
                 if (message?.type === 'result') {
                     sawResult = true;
 
-                    if (stop.isStopped || !hasQueuedSends(message)) {
+                    if (stop.isStopped) {
                         endInput();
+                    } else if (!hasQueuedSends(message)) {
+                        settleInput();
                     }
+                }
+
+                if (message?.type === 'system' && message.subtype === 'background_tasks_changed' && sawResult) {
+                    settleInput();
                 }
 
                 // While stopping, the lines are still read, so the result arrives and closes stdin. Their events are dropped.
@@ -554,7 +715,18 @@ class ClaudeCliEngine implements AgentRunner {
                     latestContextTokens = usedTokens;
                 }
 
-                const mappedEvents = mapCliMessage(message);
+                const isPausedResult = message.type === 'result' && pause.isPending;
+                const cliEvents = mapCliMessage(message);
+                const mappedEvents = isPausedResult ? cliEvents.map(withoutPauseError) : cliEvents;
+
+                if (isPausedResult) {
+                    pause.isPending = false;
+                }
+
+                if (mappedEvents.some(isLimitEvent)) {
+                    endInput();
+                }
+
                 // A message that maps to no event still shows the turn is alive, such as tool progress or a retry.
                 const agentEvents: AgentEvent[] = mappedEvents.length === 0 ? [{ type: 'activity' }] : mappedEvents;
 
@@ -569,8 +741,13 @@ class ClaudeCliEngine implements AgentRunner {
                 });
 
                 yield* turnEvents;
+                yield* workEvents();
             }
         } finally {
+            clearTimeout(settleTimer);
+            blockTimers.forEach((timer) => {
+                clearTimeout(timer);
+            });
             lines.close();
             request.abortSignal.removeEventListener('abort', onAbort);
             // Every path ends here, so the group is killed even after a clean exit: an approved command may still run in it.
@@ -629,5 +806,5 @@ class ClaudeCliEngine implements AgentRunner {
     }
 }
 
-export { ClaudeCliEngine, buildCliArguments, buildFollowUpMessage, buildInterruptMessage, buildUserMessage, noProxyValues, signalProcessTree };
+export { BACKGROUND_AFTER_MS, BACKGROUND_SETTLE_MS, ClaudeCliEngine, buildCliArguments, buildFollowUpMessage, buildInterruptMessage, buildUserMessage, noProxyValues, signalProcessTree };
 export type { ClaudeCliEngineOptions, CliTurnFiles, SignalAction, SpawnFunction };
