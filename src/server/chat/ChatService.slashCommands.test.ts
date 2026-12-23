@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Mock } from 'vitest';
 
 import type { AgentEvent } from '../agent/AgentEvent.ts';
 import type { AgentRunner, TurnRequest } from '../agent/AgentRunner.ts';
@@ -54,6 +55,7 @@ describe('ChatService slash commands', () => {
     let runner: HeldRunner;
     let botId: string;
     let provider: ProviderId;
+    let loadCommands: Mock<(provider: ProviderId, waitMs: number) => Promise<void>>;
 
     beforeEach(async () => {
         dataDir = await mkdtemp(join(tmpdir(), 'cloudbot-slash-'));
@@ -64,6 +66,15 @@ describe('ChatService slash commands', () => {
         const botStore = new BotStore(opened.db);
         const skillStore = new SkillStore(opened.db);
         const catalogs = new ProviderModelCatalogs();
+
+        // Kimi has no list until it is asked for one.
+        loadCommands = vi.fn((asked: ProviderId) => {
+            if (asked === 'kimi') {
+                catalogs.setCommands('kimi', [{ name: 'status', description: 'Status' }], 0);
+            }
+
+            return Promise.resolve();
+        });
         const bot = await botStore.create({ name: 'Ana', title: '', description: '' });
 
         botId = bot.id;
@@ -72,6 +83,7 @@ describe('ChatService slash commands', () => {
         catalogs.setCommands('copilot', [{ name: 'plan', description: 'Plan' }], 0);
         service = new ChatService({
             botStore, messageStore: new MessageStore(opened.db), runner, dataDir, skillStore, providerModelCatalogs: catalogs,
+            providerCommands: { load: loadCommands },
             providerTools: {
                 available: ['claude', 'copilot'],
                 connected: () => Promise.resolve(['claude', 'copilot']),
@@ -120,6 +132,24 @@ describe('ChatService slash commands', () => {
 
         expect(listed.map(entry => entry.name))
             .toEqual(['report']);
+        expect(loadCommands)
+            .not.toHaveBeenCalled();
+    });
+
+    it('asks the CLI for its commands before the first turn, and waits longer for a sent one', async () => {
+        provider = 'kimi';
+
+        const listed = await service.listSlashCommands(botId);
+
+        await service.sendMessage(botId, '/status');
+        const request = await waitForTurn(1);
+
+        expect(listed.map(entry => entry.name))
+            .toEqual(['report', 'status']);
+        expect(request?.isCommand)
+            .toBe(true);
+        expect(loadCommands.mock.calls)
+            .toEqual([['kimi', 3000], ['kimi', 30_000]]);
     });
 
     it('sends an offered command to the CLI without the from line', async () => {

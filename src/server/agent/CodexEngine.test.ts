@@ -393,6 +393,18 @@ describe('CodexEngine', () => {
             ] });
     });
 
+    it('lists the skills without a thread', async () => {
+        const modelCatalogs = new ProviderModelCatalogs();
+        const { engine, servers } = makeEngine(completeTurn, { modelCatalogs });
+
+        await engine.loadCommands();
+
+        expect(modelCatalogs.getCommands('chatgpt'))
+            .toEqual([{ name: 'review-agent', description: 'Find bugs' }]);
+        expect(servers[0]?.sent.some(message => message.method === 'thread/start'))
+            .toBe(false);
+    });
+
     it('starts no turn for a skill the bot could have written', async () => {
         const { engine, servers } = makeEngine(completeTurn);
         const events = await collect(engine.runTurn(makeRequest({ prompt: '/planted', isCommand: true })));

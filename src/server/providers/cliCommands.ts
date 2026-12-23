@@ -55,7 +55,7 @@ const UNUSABLE_COMMANDS: Partial<Record<ProviderId, ReadonlySet<string>>> = {
 // These work in the terminal of agy but not in the headless mode that runs a turn: usage ends in an error and compact goes to
 // the model as text. The others use agy services that CloudBot refuses, see REFUSED_TOOLS in AgyEngine.ts, or write skills
 // and hooks, which need the approval of the owner.
-const AGY_UNUSABLE_COMMANDS = new Set(['usage', 'compact', 'schedule', 'browser', 'run-workflow', 'swarm', 'learn', 'agy-customizations']);
+const AGY_UNUSABLE_COMMANDS = new Set(['usage', 'compact', 'schedule', 'browser', 'run-workflow', 'swarm', 'teamwork', 'learn', 'agy-customizations']);
 
 function readRecord(value: unknown): Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};

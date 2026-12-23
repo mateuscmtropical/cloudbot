@@ -83,7 +83,7 @@ All notable changes to this project are listed here. The format follows
 
 - A message sent while a bot on Claude works reaches it at once, also while its subagents or commands run in the background. Before, the message showed as queued until all of that work ended.
 - A message sent while a bot on GitHub Copilot, OpenCode, Grok or Qwen works now reaches it during that work, with its files. On Gemini, Cursor, Kimi and Mistral, whose CLIs take no message during a turn, all waiting messages go together right after it. A Stop never loses a message.
-- The `/` list shows the commands of every provider, also before the first message, and Gemini has them too. A command works as the first message of a chat. Before, only Claude and ChatGPT had a list before a turn, and the other CLIs refused a command in a new chat.
+- The `/` list shows the commands of every provider, also before the first message, and Gemini has them too. A command works as the first message of a chat. Before, only Claude had a list before the first turn, and the CLIs besides Claude and Codex refused a command in a new chat.
 - A command on OpenCode runs to its end. Before, the CLI answered at once and CloudBot ended it, so the command never ran. On GitHub Copilot, the messages after `/plan` no longer stay in the plan mode. A command that ends without a word now says that it ran.
 - Several messages sent in a row reach the bot together and in order. Before, each one waited for all the work of the one before it.
 - Files can be attached and sent while the bot replies. Before, the attach button was off then.
