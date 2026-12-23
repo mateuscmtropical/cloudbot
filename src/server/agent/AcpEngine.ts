@@ -16,7 +16,7 @@ import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 import { prepareAgentWorkspace } from './prepareAgentWorkspace.ts';
 import { readAcpModelCatalog } from './readAcpModelCatalog.ts';
 import { childPath } from '../childEnvironment.ts';
-import { readCliCommands } from '../providers/cliCommands.ts';
+import { readCliCommands, readCommandName } from '../providers/cliCommands.ts';
 import type { ProviderModelCatalog, ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
 import type { ProviderId } from '../providers/providerIds.ts';
 
@@ -35,6 +35,10 @@ interface AcpEngineOptions {
     askModeId?: string | undefined;
     // The session modes of the owner's other choices, for a CLI that takes them over ACP. Others read CLOUDBOT_PERMISSION_MODE in docker/cloudbot-provider.
     runModeIds?: Partial<Record<PermissionMode, string>> | undefined;
+    // The mode that does the work, for a CLI whose commands can leave the session in another one, such as /plan of Copilot. Each turn starts in it.
+    workModeId?: string | undefined;
+    // The agent answers a command before it runs it, such as OpenCode. See FINISH_COMMAND_PROMPT.
+    answersCommandsEarly?: boolean | undefined;
     // How the agent takes a message while its prompt runs, for one that does not say so when it starts. Unset and not said means
     // that it takes none, so the messages wait and run together in the next turn.
     midTurnMethod?: AcpMidTurnMethod | undefined;
@@ -101,6 +105,11 @@ const AUTHENTICATE_TIMEOUT_MS = 30 * 1000;
 const COMMANDS_TIMEOUT_MS = 10 * 1000;
 // Goes after the rules of the bot when they are sent alone, before a command.
 const RULES_ONLY_PROMPT = 'These are your rules in this chat. The first message of the owner comes next. Use no tool now, and answer only with OK.';
+// Follows a command that the agent answered before it ran it. The agent takes it into the same run, so its answer comes when the
+// command is done and the process does not end before that.
+const FINISH_COMMAND_PROMPT = 'Finish what the command above asks. If it is done already, say so in one short line.';
+// The only command OpenCode finishes before it answers without a usage.
+const COMPACT_COMMAND = 'compact';
 // Mode names that approve tool calls without asking, such as yolo, auto, autoEdit or accept-edits.
 const SELF_APPROVING_MODE = /yolo|auto|accept|bypass|allow|trust/i;
 const CANCEL_GRACE_MS = 8000;
@@ -575,11 +584,13 @@ class AcpEngine implements AgentRunner {
                 return;
             }
 
-            if (kind === 'agent_message_chunk') {
-                if (isSendingRules) {
-                    return;
-                }
+            if (isSendingRules) {
+                push({ type: 'activity' });
 
+                return;
+            }
+
+            if (kind === 'agent_message_chunk') {
                 const content = readRecord(update.content);
                 const text = readString(content, 'text');
 
@@ -816,6 +827,12 @@ class AcpEngine implements AgentRunner {
                 }
             }
 
+            const { workModeId } = this.options;
+
+            if (workModeId !== undefined && startMode !== workModeId && listedModeIds.includes(workModeId)) {
+                await call('session/set_mode', { sessionId, modeId: workModeId });
+            }
+
             isModeSet = true;
 
             const requestedModel = request.model;
@@ -905,8 +922,14 @@ class AcpEngine implements AgentRunner {
                     return;
                 }
 
-                if (prepared.error !== undefined || prepared.result?.stopReason === 'cancelled') {
-                    failWith(prepared.error ?? {});
+                if (prepared.error !== undefined) {
+                    failWith(prepared.error);
+
+                    return;
+                }
+
+                if (prepared.result?.stopReason === 'cancelled') {
+                    push({ type: 'turn_error', message: `${this.options.label} could not start this chat with a command. Send a normal message first.`, isUsageLimit: false });
 
                     return;
                 }
@@ -943,7 +966,13 @@ class AcpEngine implements AgentRunner {
             const prompting = call('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${instructions}${request.prompt}` }, ...images] }, 0);
 
             midTurn?.open();
-            const prompted = await prompting;
+            const firstAnswer = await prompting;
+            // A finished run always reports its usage, so an answer without one came before the run.
+            const isAnsweredEarly = this.options.answersCommandsEarly === true && request.isCommand === true && readCommandName(request.prompt) !== COMPACT_COMMAND
+                && firstAnswer.result?.stopReason === 'end_turn' && firstAnswer.result.usage === undefined && !request.abortSignal.aborted;
+            const prompted = isAnsweredEarly
+                ? await call('session/prompt', { sessionId, prompt: [{ type: 'text', text: FINISH_COMMAND_PROMPT }] }, 0)
+                : firstAnswer;
 
             await midTurn?.close(prompted.error !== undefined || prompted.result?.stopReason === 'cancelled' || request.abortSignal.aborted);
 

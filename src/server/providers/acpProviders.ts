@@ -74,6 +74,9 @@ interface AcpProviderSpec {
     // How the CLI takes a message in the middle of a prompt, see AcpInbox. OpenCode and Copilot say it themselves. The Gemini CLI
     // and Cursor end the running prompt when another comes, and Kimi and Vibe refuse it, so their messages wait for the next turn.
     midTurnMethod?: AcpMidTurnMethod | undefined;
+    // See AcpEngine.
+    workModeId?: string | undefined;
+    answersCommandsEarly?: boolean | undefined;
     signIn?: AcpSignInSpec | undefined;
     apiKey?: AcpApiKeySpec | undefined;
 }
@@ -164,6 +167,8 @@ const ACP_PROVIDERS: AcpProviderSpec[] = [
         id: 'copilot',
         label: 'GitHub Copilot',
         protectedFolders: ['.copilot', '.github/hooks'],
+        // Its /plan leaves the session in the plan mode.
+        workModeId: 'https://agentclientprotocol.com/protocol/session-modes#agent',
         signIn: { site: 'GitHub' },
     },
     {
@@ -254,6 +259,7 @@ const ACP_PROVIDERS: AcpProviderSpec[] = [
         id: 'opencode',
         label: 'OpenCode',
         protectedFolders: OPENCODE_FOLDERS,
+        answersCommandsEarly: true,
         signIn: { site: 'OpenCode', isFree: true },
         apiKey: {
             site: 'opencode.ai/auth',
@@ -435,7 +441,7 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                     label: spec.label, command, args, homeFor: () => home, loopback: options.loopback, launch,
                     provider: spec.id, modelCatalogs: options.modelCatalogs,
                     authMethodId: spec.signIn.authMethodId, headlessAuth: spec.signIn.headlessAuth,
-                    askModeId: spec.askModeId, runModeIds: spec.runModeIds, midTurnMethod: spec.midTurnMethod, protectedFolders: spec.protectedFolders,
+                    askModeId: spec.askModeId, runModeIds: spec.runModeIds, midTurnMethod: spec.midTurnMethod, workModeId: spec.workModeId, answersCommandsEarly: spec.answersCommandsEarly, protectedFolders: spec.protectedFolders,
                 });
         const keySpec = spec.apiKey;
         const canUseKey = keySpec !== undefined;
@@ -463,6 +469,8 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                         askModeId: spec.askModeId,
                         runModeIds: spec.runModeIds,
                         midTurnMethod: spec.midTurnMethod,
+                        workModeId: spec.workModeId,
+                        answersCommandsEarly: spec.answersCommandsEarly,
                         protectedFolders: spec.protectedFolders,
                     });
 
