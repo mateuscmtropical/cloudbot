@@ -18,8 +18,8 @@ describe('ProviderUsagePanel', () => {
     it('shows the limits of a provider and says when another one has no usage', async () => {
         vi.mocked(getProviderUsage)
             .mockResolvedValue([
-                { provider: 'claude', label: 'Claude', windows: [{ label: 'Session', usedPercent: 25, resetsAt: null, resetsText: 'Nov 7, 11pm (America/Sao_Paulo)' }] },
-                { provider: 'gemini', label: 'Gemini', windows: [] },
+                { provider: 'claude', label: 'Claude', hasSource: true, windows: [{ label: 'Session', usedPercent: 25, resetsAt: null, resetsText: 'Nov 7, 11pm (America/Sao_Paulo)' }] },
+                { provider: 'gemini', label: 'Gemini', hasSource: false, windows: [] },
             ]);
 
         render(<ProviderUsagePanel isOpen={true} />);
@@ -36,11 +36,21 @@ describe('ProviderUsagePanel', () => {
             .toBe('25');
     });
 
+    it('tells a provider that could not be read now from one with no usage', async () => {
+        vi.mocked(getProviderUsage)
+            .mockResolvedValue([{ provider: 'claude', label: 'Claude', hasSource: true, windows: [] }]);
+
+        render(<ProviderUsagePanel isOpen={true} />);
+
+        expect(await screen.findByText('Could not be read now'))
+            .toBeTruthy();
+    });
+
     it('puts the provider of the bot first', async () => {
         const windows = [{ label: 'Weekly limit', usedPercent: 40, resetsAt: null, resetsText: null }];
 
         vi.mocked(getProviderUsage)
-            .mockResolvedValue([{ provider: 'claude', label: 'Claude', windows }, { provider: 'chatgpt', label: 'ChatGPT', windows }]);
+            .mockResolvedValue([{ provider: 'claude', label: 'Claude', hasSource: true, windows }, { provider: 'chatgpt', label: 'ChatGPT', hasSource: true, windows }]);
 
         render(<ProviderUsagePanel isOpen={true} currentProvider="chatgpt" />);
         await screen.findByText('Claude');
@@ -56,7 +66,7 @@ describe('ProviderUsagePanel', () => {
         const limit = { usedPercent: 12.5, resetsAt: null, resetsText: null };
 
         vi.mocked(getProviderUsage)
-            .mockResolvedValue([{ provider: 'gemini', label: 'Gemini', windows: [{ ...limit, label: 'Gemini 3 models: 5 hour limit' }, { ...limit, label: 'Gemini 3 models: Weekly limit' }] }]);
+            .mockResolvedValue([{ provider: 'gemini', label: 'Gemini', hasSource: true, windows: [{ ...limit, label: 'Gemini 3 models: 5 hour limit' }, { ...limit, label: 'Gemini 3 models: Weekly limit' }] }]);
 
         render(<ProviderUsagePanel isOpen={true} />);
 

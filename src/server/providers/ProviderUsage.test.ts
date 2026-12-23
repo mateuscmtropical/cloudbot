@@ -181,8 +181,8 @@ describe('ProviderUsage', () => {
 
         expect(await usage.read(['claude', 'gemini']))
             .toEqual([
-                { provider: 'claude', label: 'Claude', windows: [window] },
-                { provider: 'gemini', label: 'Gemini', windows: [] },
+                { provider: 'claude', label: 'Claude', hasSource: true, windows: [window] },
+                { provider: 'gemini', label: 'Gemini', hasSource: false, windows: [] },
             ]);
     });
 
@@ -208,8 +208,8 @@ describe('ProviderUsage', () => {
             .mockResolvedValueOnce([window]);
         const usage = new ProviderUsage({ claude });
 
-        expect((await usage.read(['claude']))[0]?.windows)
-            .toEqual([]);
+        expect((await usage.read(['claude']))[0])
+            .toEqual({ provider: 'claude', label: 'Claude', hasSource: true, windows: [] });
         expect((await usage.read(['claude']))[0]?.windows)
             .toEqual([window]);
     });
@@ -218,9 +218,10 @@ describe('ProviderUsage', () => {
 describe('describeProviderUsage', () => {
     it('lists the limits and says when a provider has no usage', () => {
         const text = describeProviderUsage([
-            { provider: 'claude', label: 'Claude', windows: [{ label: 'Session', usedPercent: 25, resetsAt: null, resetsText: 'Nov 7, 11pm' }] },
-            { provider: 'chatgpt', label: 'ChatGPT', windows: [{ label: 'Weekly limit', usedPercent: 40, resetsAt: Date.UTC(2027, 0, 1), resetsText: null }] },
-            { provider: 'gemini', label: 'Gemini', windows: [] },
+            { provider: 'claude', label: 'Claude', hasSource: true, windows: [{ label: 'Session', usedPercent: 25, resetsAt: null, resetsText: 'Nov 7, 11pm' }] },
+            { provider: 'chatgpt', label: 'ChatGPT', hasSource: true, windows: [{ label: 'Weekly limit', usedPercent: 40, resetsAt: Date.UTC(2027, 0, 1), resetsText: null }] },
+            { provider: 'gemini', label: 'Gemini', hasSource: false, windows: [] },
+            { provider: 'kimi', label: 'Kimi', hasSource: true, windows: [] },
         ]);
 
         expect(text)
@@ -228,6 +229,7 @@ describe('describeProviderUsage', () => {
                 'Claude: Session 25% used, resets Nov 7, 11pm.',
                 'ChatGPT: Weekly limit 40% used, resets 2027-01-01T00:00:00.000Z.',
                 'Gemini: not available for this provider.',
+                'Kimi: could not be read now.',
             ].join('\n'));
     });
 

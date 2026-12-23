@@ -2313,7 +2313,7 @@ button.list-row {
 }
 
 /* The plan usage takes the place of the space under the message box. */
-.composer:has(+ .usage-strip) {
+.conversation:has(> .usage-strip) > .composer {
     margin-bottom: var(--space-1);
 }
 
@@ -2327,7 +2327,7 @@ button.list-row {
     gap: var(--space-1) var(--space-4);
     max-width: calc(100% - 2 * var(--space-3));
     min-height: 32px;
-    margin: 0 var(--space-3) var(--space-1);
+    margin: 0 var(--space-3) var(--space-2);
     padding: var(--space-1) var(--space-3);
     border: 0;
     border-radius: var(--space-3);
@@ -2337,6 +2337,13 @@ button.list-row {
     font-size: 0.75rem;
     line-height: 1.3;
     cursor: pointer;
+}
+
+@media (max-width: 360px) {
+    .usage-strip {
+        column-gap: var(--space-2);
+        padding-inline: var(--space-1);
+    }
 }
 
 @media (hover: hover) {
