@@ -4705,6 +4705,7 @@ class ChatService {
             const images = readTurnImages(uploads);
             // The upload folder is passed on every turn, so earlier uploads stay readable by path.
             const additionalDirectories = [this.uploadDirFor(botId)];
+
             this.turnSettings.set(botId, await this.readTurnSettings(sharedId));
             // Rules are read for each turn, so a change in the web app applies to the next message.
             const ownerRules = this.ruleStore === undefined ? [] : await this.ruleStore.list(sharedId);
