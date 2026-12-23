@@ -603,6 +603,18 @@ a turn or a delete cancels the timer. A flush that fails or hits a usage limit
 skips the compaction. A failure of either is logged and never shown. Only
 Claude and ChatGPT compact, so the other providers never arm the timer.
 
+During a turn the CLI itself compacts when the context reaches about 400,000
+tokens (`COMPACT_AT_TOKENS` in `compactionLimits.ts`). For Claude the limit is
+`autoCompactWindow` in the settings file that CloudBot writes for each turn, and
+it holds for the main agent and for each subagent. The CLI compacts 33,000
+tokens below that window, so the file says 433,000. For Codex it is
+`model_auto_compact_token_limit` in the locked config. Both CLIs take the lower
+of this limit and what the model allows, so a Claude model with 200,000 tokens
+compacts at about 167,000, and Codex at 90% of the context of the model. The
+Gemini gets the same limit through `AGY_CLI_AUTO_COMPACT_OVERRIDE`, taken from
+the agy release notes and not measured yet. The other providers keep the point
+their CLI chooses.
+
 Routes are under `/api/bots`: list bots, list and send messages, stop a turn,
 and `GET /events`. The event stream sends a `turn` event on connect, then the
 `message` and `turn` events in the order they happen. While a text block is
@@ -1227,7 +1239,7 @@ Each bot has a board of tasks in the tasks table: id, bot_id, channel_id (empty 
 
 ### CLI engine gate and known limits
 
-The CLI engine (`ClaudeCliEngine`) runs `claude -p` with one gate. The per-turn settings ask for every built-in and every MCP tool, and `--tools` lists only the built-ins the bot uses, so a built-in that a later CLI adds does not run. Each ask goes to the permission prompt tool `mcp__cloudbot__approve`, which answers from the owner review. Each tool use gets one decision and one run at most, and the decision is bound to the tool use id the CLI printed on its stdout. The prompt tool is hidden from the model with `--disallowedTools`.
+The CLI engine (`ClaudeCliEngine`) runs `claude -p` with one gate. The per-turn settings ask for every built-in and every MCP tool, and a `PreToolUse` hook in the same file answers `ask` for every tool, so a built-in that a later CLI adds is reviewed too. Each ask goes to the permission prompt tool `mcp__cloudbot__approve`, which answers from the owner review. Each tool use gets one decision and one run at most, and the decision is bound to the tool use id the CLI printed on its stdout. The prompt tool is hidden from the model with `--disallowedTools`.
 
 Limits:
 
@@ -2262,19 +2274,17 @@ The server runs the `claude` CLI installed by Anthropic's installer
 (`CLAUDE_PATH`). Sign-in, status and the agent all use that one
 CLI. See [provider terms](PROVIDER_TERMS.md).
 
-Each turn passes an explicit built-in tool list to `--tools`. It includes the
-shell, file, web and helper tools CloudBot uses, and does not include
-`NotebookEdit`. The CLI still offers `ToolSearch`, which only loads the schema
-of a tool, so it is not an ask rule. The turn also passes a fixed `--disallowedTools` list:
-`CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup`, `RemoteTrigger`,
-`PushNotification`, `SendMessage`, `ListAgents`, `Workflow`, `Monitor`,
-`EnterWorktree`, `ExitWorktree`, `DesignSync`, `ReportFindings`, `TaskStop`,
-`NotebookEdit`, `PowerShell` and `Skill`. This keeps scheduling, cloud
-triggers, notifications, CLI messaging, workflows, worktrees, design sync and
-other CLI-only actions out of the bot's tool set. Each helper agent gets the
-same list alongside the owner's blocked tools. MCP tools from CloudBot and the
-owner remain available through their existing review path. CloudBot does not
-load CLI skills, so `Skill` stays disallowed.
+CloudBot takes no tool of the CLI away. It adds its layers on top: the review,
+the owner's block rules and the approval cards. `--tools` is not passed, so the
+model gets the default set of the installed CLI. That set has no `Glob` and
+`Grep`; the CLI searches with the shell. Only the permission prompt tool and the
+tools the owner blocked go to `--disallowedTools`. `PushNotification` and
+`RemoteTrigger` act outside the server, so they wait for the owner unless the
+owner asked for them.
+
+A bot can also start `agy` from its shell. The turn gives the shell an address
+and a token that can only ask for a review (`/agy-review`), and
+`docker/agy-hook.js` sends each call there. A call without an answer is refused.
 
 The bot profile reaches the agent in two ways. `buildSystemPrompt` turns the
 name, title and description into a prompt that is appended to Claude Code's

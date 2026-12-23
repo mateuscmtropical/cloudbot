@@ -12,7 +12,7 @@ import { AI_MEMORY_AUTO_ALLOWED_TOOLS, AI_MEMORY_SERVER_NAME } from '../../share
 import { classifyToolCall } from '../approvals/classifyToolCall.ts';
 import { AcpEngine } from './AcpEngine.ts';
 import type { AgentEvent } from './AgentEvent.ts';
-import type { McpServerConfig, ToolCall } from './AgentRunner.ts';
+import type { McpServerConfig, ToolCall, ToolCallDecision } from './AgentRunner.ts';
 
 interface ScriptedPermission {
     toolCall: Record<string, unknown>;
@@ -130,9 +130,14 @@ async function runAcpMemoryTurn(options: {
                     }
 
                     if (message.method === 'session/new') {
-                        const servers = Array.isArray(message.params?.mcpServers) ? message.params.mcpServers : [];
+                        const rawServers = message.params?.mcpServers;
 
-                        sessionMcpServers.push(...servers);
+                        if (Array.isArray(rawServers)) {
+                            const servers = rawServers as unknown[];
+
+                            sessionMcpServers.push(...servers);
+                        }
+
                         send({ id: message.id, result: { sessionId: 'sess-1' } });
 
                         return;
@@ -171,10 +176,14 @@ async function runAcpMemoryTurn(options: {
             prompt: 'hello',
             abortSignal: controller.signal,
             ...(options.mcpServers === undefined ? {} : { mcpServers: options.mcpServers }),
-            reviewToolCall: async (call) => {
+            reviewToolCall: (call): Promise<ToolCallDecision> => {
                 reviewedCalls.push(call);
 
-                return { isAllowed: classifyToolCall(call) === 'skip' };
+                if (classifyToolCall(call) === 'skip') {
+                    return Promise.resolve({ isAllowed: true });
+                }
+
+                return Promise.resolve({ isAllowed: false, reason: 'Needs review.' });
             },
         })) {
             events.push(event);

@@ -252,7 +252,7 @@ function buildGrant(request: TurnRequest): LoopbackTurnGrant {
     const reviewToolCall = request.reviewToolCall ?? refuseUnreviewed;
     const remoteServers = externalServers(request);
 
-    return { tools: request.tools ?? [], reviewToolCall, remoteServers, disallowedTools: request.disallowedTools };
+    return { tools: request.tools ?? [], reviewToolCall, remoteServers, disallowedTools: request.disallowedTools, asksEachBuiltIn: (request.permissionMode ?? 'ask') === 'ask' };
 }
 
 // Reads the flag at call time. A check after an await is not narrowed to the value read before it.
@@ -398,9 +398,10 @@ class ClaudeCliEngine implements AgentRunner {
         const agentsPath = agentsText === undefined ? undefined : turn.writeFile('agents.json', agentsText);
         const args = buildCliArguments(request, { mcpConfigPath: turn.mcpConfigPath, settingsPath: turn.settingsPath, systemPromptPath, agentsPath });
         const inherited = this.options.environment ?? inheritedEnvironment();
-        // The marker comes last, so no variable of the request can replace it.
+        // The review variables and marker come after request.extraEnvironment so the request cannot replace them,
+        // and pass through extraEnvironment so buildAgentEnvironment keeps them for the agent user.
         const turnMarker = createTurnMarker();
-        const extraEnvironment = { ...noProxyValues(inherited), ...request.extraEnvironment, [TURN_MARKER_VARIABLE]: turnMarker };
+        const extraEnvironment = { ...noProxyValues(inherited), ...request.extraEnvironment, ...turn.agyReviewEnvironment, [TURN_MARKER_VARIABLE]: turnMarker };
         const environment = buildEnvironment(this.options, extraEnvironment);
         const command = this.commandFor(args);
         const child = this.spawnFunction(command.file, command.args, {

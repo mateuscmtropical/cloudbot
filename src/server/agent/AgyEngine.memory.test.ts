@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { ChildProcess } from 'node:child_process';
 
@@ -11,7 +14,8 @@ import {
     normalizeAiMemoryToolCall,
 } from '../../shared/aiMemory.ts';
 import { classifyToolCall } from '../approvals/classifyToolCall.ts';
-import type { McpServerConfig, ToolCall } from './AgentRunner.ts';
+import type { AgentEvent } from './AgentEvent.ts';
+import type { McpServerConfig, ToolCall, ToolCallDecision } from './AgentRunner.ts';
 import { AgyEngine, readMemoryToolCall } from './AgyEngine.ts';
 import type { LoopbackToolServer } from './createLoopbackToolServer.ts';
 
@@ -20,6 +24,7 @@ interface CapturedAgyRun {
     capturedEnv: Record<string, string | undefined> | undefined;
     capturedStdin: string;
     reviewedCalls: ToolCall[];
+    events: AgentEvent[];
     controller: AbortController;
 }
 
@@ -73,27 +78,39 @@ async function runAgyTurn(options: {
         },
     });
 
+    const tempDir = tmpdir();
+    const workspacePrefix = join(tempDir, 'cloudbot-agy-memory-');
+    const workspaceDir = mkdtempSync(workspacePrefix);
     const reviewedCalls: ToolCall[] = [];
+    const events: AgentEvent[] = [];
     const controller = new AbortController();
 
-    for await (const _event of engine.runTurn({
-        botId: 'bot-1',
-        prompt: 'hello',
-        systemPrompt: 'sys',
-        workspaceDir: '/tmp',
-        abortSignal: controller.signal,
-        ...(options.mcpServers === undefined ? {} : { mcpServers: options.mcpServers }),
-        ...(options.extraEnvironment === undefined ? {} : { extraEnvironment: options.extraEnvironment }),
-        reviewToolCall: async (call) => {
-            reviewedCalls.push(call);
+    try {
+        for await (const event of engine.runTurn({
+            botId: 'bot-1',
+            prompt: 'hello',
+            systemPrompt: 'sys',
+            workspaceDir,
+            abortSignal: controller.signal,
+            ...(options.mcpServers === undefined ? {} : { mcpServers: options.mcpServers }),
+            ...(options.extraEnvironment === undefined ? {} : { extraEnvironment: options.extraEnvironment }),
+            reviewToolCall: (call): Promise<ToolCallDecision> => {
+                reviewedCalls.push(call);
 
-            return { isAllowed: classifyToolCall(call) === 'skip' };
-        },
-    })) {
-        // Drain turn events.
+                if (classifyToolCall(call) === 'skip') {
+                    return Promise.resolve({ isAllowed: true });
+                }
+
+                return Promise.resolve({ isAllowed: false, reason: 'Needs review.' });
+            },
+        })) {
+            events.push(event);
+        }
+    } finally {
+        rmSync(workspaceDir, { recursive: true, force: true });
     }
 
-    return { capturedHookReview, capturedEnv, capturedStdin, reviewedCalls, controller };
+    return { capturedHookReview, capturedEnv, capturedStdin, reviewedCalls, events, controller };
 }
 
 describe('ai-memory tool normalization and 5-tool review boundary', () => {

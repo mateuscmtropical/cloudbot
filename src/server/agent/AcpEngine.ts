@@ -16,6 +16,8 @@ import { AI_MEMORY_SERVER_NAME, normalizeAiMemoryToolCall } from '../../shared/a
 import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 import { prepareAgentWorkspace } from './prepareAgentWorkspace.ts';
 import { readAcpModelCatalog } from './readAcpModelCatalog.ts';
+import { namesProtectedFolder, readRecord, readString, toReviewedCall } from './reviewAcpCall.ts';
+import type { AcpToolCall } from './reviewAcpCall.ts';
 import { childPath } from '../childEnvironment.ts';
 import { readCliCommands, readCommandName } from '../providers/cliCommands.ts';
 import type { ProviderModelCatalog, ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
@@ -75,17 +77,6 @@ interface AcpMessage {
     error?: { message?: string };
 }
 
-interface AcpToolCall {
-    toolCallId?: string;
-    title?: string;
-    kind?: string | null;
-    name?: string;
-    status?: string;
-    rawInput?: unknown;
-    locations?: { path?: string }[];
-    content?: unknown;
-}
-
 interface AcpPermissionOption {
     optionId: string;
     kind: string;
@@ -115,35 +106,7 @@ const COMPACT_COMMAND = 'compact';
 const SELF_APPROVING_MODE = /yolo|auto|accept|bypass|allow|trust/i;
 const CANCEL_GRACE_MS = 8000;
 const PRIVATE_FOLDER_MODE = 0o700;
-// The input fields that hold the text a file edit writes, not a path or a command.
-const EDIT_TEXT_FIELDS = new Set(['content', 'text', 'new_string', 'old_string', 'newText', 'oldText', 'new_str', 'old_str']);
 const REVIEW_FAILED_REASON = 'CloudBot could not review this call, so it was refused.';
-
-function readRecord(value: unknown): Record<string, unknown> {
-    return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {};
-}
-
-function readString(record: Record<string, unknown>, ...names: string[]): string | undefined {
-    const found = names.map(name => record[name])
-        .find(value => typeof value === 'string');
-
-    return typeof found === 'string' ? found : undefined;
-}
-
-// The text a question shows, such as Kimi's "Requesting approval to Running: <command>". Some agents put the command
-// only there. A diff gives its path, not its text.
-function readContentText(toolCall: AcpToolCall): string | undefined {
-    const items = Array.isArray(toolCall.content) ? toolCall.content as unknown[] : [];
-    const texts = items.map((item) => {
-        const record = readRecord(item);
-        const inner = readRecord(record.content);
-
-        return record.type === 'diff' ? readString(record, 'path') : readString(inner, 'text');
-    })
-        .filter(text => text !== undefined);
-
-    return texts.length === 0 ? undefined : texts.join('\n');
-}
 
 // Agents that send no kind, or `other`, name the tool in the title, such as Kimi's Bash or Write.
 const KIND_BY_TITLE: Record<string, string> = {
@@ -154,33 +117,6 @@ const KIND_BY_TITLE: Record<string, string> = {
     fetchurl: 'fetch', web_fetch: 'fetch',
 };
 
-// The ACP tool kind decides which CloudBot rule reviews the call, so the command floor checks commands and paths
-// the same way as for Claude. A kind the engine does not know is reviewed under its own name, with all it shows.
-function toReviewedCall(toolCall: AcpToolCall): ToolCall {
-    const input = readRecord(toolCall.rawInput);
-    const path = toolCall.locations?.[0]?.path ?? readString(input, 'path', 'file_path', 'filePath', 'filepath', 'absolute_path', 'abs_path', 'file');
-    const title = toolCall.title ?? '';
-    const shown = readContentText(toolCall);
-
-    switch (toolCall.kind) {
-        case 'execute':
-            return { toolName: 'Bash', input: { command: readString(input, 'command', 'cmd', 'script') ?? shown ?? title } };
-        case 'edit':
-            return { toolName: 'Write', input: { ...input, file_path: path ?? shown ?? '' } };
-        case 'delete':
-            return { toolName: 'Bash', input: { command: `rm -- ${path ?? shown ?? title}` } };
-        case 'move':
-            return { toolName: 'Bash', input: { command: `mv -- ${shown ?? title}` } };
-        case 'read':
-            return { toolName: 'Read', input: { file_path: path ?? shown ?? title } };
-        case 'search':
-            return { toolName: 'Grep', input: { pattern: readString(input, 'pattern', 'query') ?? shown ?? title, ...(path === undefined ? {} : { path }) } };
-        case 'fetch':
-            return { toolName: 'WebFetch', input: { url: readString(input, 'url') ?? shown ?? title } };
-        default:
-            return { toolName: `acp__${toolCall.name ?? 'other'}`, input: { title, input, ...(shown === undefined ? {} : { shown }) } };
-    }
-}
 // Agents name an MCP tool after its server, in a form that differs by agent, such as cloudbot_name, mcp_cloudbot_name or cloudbot-name.
 // The CloudBot tool server reviews each of these calls with its real name, so the permission question for one needs no second review.
 function isOwnToolCall(toolCall: AcpToolCall, ownToolNames: string[]): boolean {
@@ -199,7 +135,10 @@ function readAcpMemoryToolCall(toolCall: AcpToolCall): ToolCall | undefined {
         return undefined;
     }
 
-    return normalizeAiMemoryToolCall(candidate.trim(), readRecord(toolCall.rawInput));
+    const name = candidate.trim();
+    const input = readRecord(toolCall.rawInput);
+
+    return normalizeAiMemoryToolCall(name, input);
 }
 
 // Some agents send an unset field as null, which must not replace what an earlier update said.
@@ -236,38 +175,6 @@ function withKind(toolCall: AcpToolCall): AcpToolCall {
     const kind = byTitle ?? (command === undefined ? undefined : 'execute');
 
     return kind === undefined ? toolCall : { ...toolCall, kind };
-}
-
-function escapeForPattern(text: string): string {
-    return text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-// This is a floor, not a parser. A path the command builds at run time gets past it, and the review still sees it.
-function namesProtectedFolder(toolCall: AcpToolCall, protectedFolders: string[]): boolean {
-    // The text a file edit writes is left out, so a README line or a .gitignore entry that names a folder is reviewed.
-    const rawInput = readRecord(toolCall.rawInput);
-    const kept = Object.entries(rawInput)
-        .filter(([name]) => !EDIT_TEXT_FIELDS.has(name));
-    const input = Object.fromEntries(kept);
-    const named = { title: toolCall.title, locations: toolCall.locations, input, shown: readContentText(toolCall) };
-    const text = JSON.stringify(named)
-        .replaceAll('\\\\', '/')
-        // Escaped line breaks and tabs in the JSON text separate words as spaces do.
-        .replaceAll(/\\[nrt]/g, ' ')
-        .toLowerCase();
-
-    return protectedFolders.some((folder) => {
-        const name = folder.toLowerCase();
-
-        if (name.startsWith('/')) {
-            return text.includes(name);
-        }
-
-        // A bare name matches unless a word character, a dot or a dash touches it, so `>.gemini/a` and `cd .gemini;` match.
-        const pattern = new RegExp(`(?<![\\w.-])${escapeForPattern(name)}(?![\\w-])`);
-
-        return pattern.test(text);
-    });
 }
 
 // The current mode of a new or loaded session, from its modes or its mode config option.
@@ -362,9 +269,16 @@ class AcpEngine implements AgentRunner {
 
         const tools = request.tools ?? [];
         const reviewToolCall = request.reviewToolCall ?? ((): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: false, reason: REVIEW_FAILED_REASON }));
-        const toolTurn = this.options.loopback === undefined || tools.length === 0
+        const toolTurn = this.options.loopback === undefined
             ? undefined
-            : this.options.loopback.grantTurn({ tools, reviewToolCall, disallowedTools: request.disallowedTools, offersPromptTool: false, reviewsEachCall: true });
+            : this.options.loopback.grantTurn({
+                    tools,
+                    reviewToolCall,
+                    disallowedTools: request.disallowedTools,
+                    offersPromptTool: false,
+                    reviewsEachCall: true,
+                    protectedFolders: this.options.protectedFolders,
+                });
 
         try {
             yield* this.runProcess(request, toolTurn, reviewToolCall, 'turn');
@@ -427,7 +341,15 @@ class AcpEngine implements AgentRunner {
         }
 
         const permissionMode = request.permissionMode ?? 'ask';
-        const environment = { PATH: childPath(), ...this.options.environment, ...request.extraEnvironment, CLOUDBOT_PERMISSION_MODE: permissionMode, ...(home === undefined ? {} : { HOME: home }) };
+        const agyReviewEnvironment = toolTurn === undefined ? {} : toolTurn.agyReviewEnvironment;
+        const environment = {
+            PATH: childPath(),
+            ...this.options.environment,
+            ...request.extraEnvironment,
+            ...agyReviewEnvironment,
+            CLOUDBOT_PERMISSION_MODE: permissionMode,
+            ...(home === undefined ? {} : { HOME: home }),
+        };
         const spawnFunction = launch?.spawnFunction ?? this.options.spawnFunction ?? spawn;
         const signalChild = this.options.signalProcess ?? launch?.signalProcess ?? ((target: ChildProcess, action: SignalAction) => {
             signalProcessTree(target, action, undefined);
@@ -778,8 +700,9 @@ class AcpEngine implements AgentRunner {
                 : [];
 
             hasMemoryServer = memoryMcpServer.length > 0;
+            const hasOwnTools = (request.tools?.length ?? 0) > 0;
             const mcpServers = [
-                ...(toolTurn !== undefined && canHttpMcp
+                ...(toolTurn !== undefined && hasOwnTools && canHttpMcp
                     ? [{ type: 'http', name: PROFILE_SERVER_NAME, url: toolTurn.mcpUrl, headers: [{ name: 'Authorization', value: `Bearer ${toolTurn.token}` }] }]
                     : []),
                 ...memoryMcpServer,

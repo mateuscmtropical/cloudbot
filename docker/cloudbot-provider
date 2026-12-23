@@ -118,6 +118,8 @@ case "$provider:$action" in
             auto) set -- "$@" --mode auto ;;
             yolo) set -- "$@" --dangerously-skip-permissions ;;
         esac
+        # A conversation compacts at this many tokens, as with the other CLIs. A model with a smaller window compacts earlier.
+        export AGY_CLI_AUTO_COMPACT_OVERRIDE=400000
         exec /usr/local/bin/agy --input-format stream-json --output-format stream-json --print-timeout 0 "$@"
         ;;
     # The tool call review when Claude is not signed in. The hook gets no review address, so it refuses every tool and

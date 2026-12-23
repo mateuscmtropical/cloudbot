@@ -10,7 +10,9 @@ const POST_COMPACT_MEMORY_REMINDER = 'Memory reminder: this conversation was com
 const SESSION_RESET_COMMAND = /^\/(?:compact|clear|new)(?:\s|$)/i;
 
 function isSessionResetCommand(prompt: string): boolean {
-    return SESSION_RESET_COMMAND.test(prompt.trim());
+    const trimmed = prompt.trim();
+
+    return SESSION_RESET_COMMAND.test(trimmed);
 }
 
 // Replaces an unconsumed reminder at the end of a built system prompt so a retried restarted turn gets exactly one.

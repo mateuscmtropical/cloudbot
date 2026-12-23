@@ -167,7 +167,7 @@ image on the person's next request.
 
 ### Updates from the chat
 
-The owner can ask the bot to update CloudBot. The bot clones the repository, checks the pinned versions against their newest releases and against the advisories in GitHub and OSV, and opens a pull request that bumps them. Each push, issue and pull request waits for the owner's approval in the chat. The bot merges the pull request only when the owner asks for it in the chat and its checks pass. It never starts an update.
+The owner can ask the bot to update CloudBot. The bot clones the repository, checks the pinned versions against their newest releases and against the advisories in GitHub and OSV, and opens a pull request that bumps them. Each push, issue and pull request waits for the owner's approval in the chat. The bot merges the pull request only when the owner asks for it in the chat and its checks pass, or when the owner insists after the bot warned about the checks. It never starts an update.
 
 The steps are in `docker/self-update.md`. The image keeps a copy at `/usr/local/share/cloudbot/self-update.md`, owned by root, so the bot can read the steps but cannot change them. A local run without the image does not offer the update.
 

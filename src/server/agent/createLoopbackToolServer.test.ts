@@ -580,6 +580,20 @@ describe('loopback tool server', () => {
         turn.release();
     });
 
+    it('leaves the built-in tools to the CLI when the mode is not Ask', async () => {
+        const server = await startLoopbackToolServer('cloudbot');
+        const turn = server.grantTurn({ tools: [], reviewToolCall: () => Promise.resolve({ isAllowed: true }), asksEachBuiltIn: false });
+        const settingsText = readFileSync(turn.settingsPath, 'utf8');
+        const settings = JSON.parse(settingsText) as unknown;
+
+        expect(settings)
+            .toMatchObject({ permissions: { ask: ['mcp__cloudbot'] } });
+        expect(settings)
+            .not.toHaveProperty('hooks');
+        turn.release();
+        await server.close();
+    });
+
     it('writes the permission rules with every built-in and the MCP servers, and the PreToolUse ask hook', () => {
         const turn = server.grantTurn({ tools: [], reviewToolCall: allowingReview(), remoteServers: { linear: { type: 'http', url: 'https://mcp.example' } } });
         const config = JSON.parse(readFileSync(turn.mcpConfigPath, 'utf8')) as { mcpServers: Record<string, unknown> };
@@ -600,6 +614,24 @@ describe('loopback tool server', () => {
             .toBe('command');
         expect(settings.hooks?.PreToolUse?.[0]?.hooks[0]?.command)
             .toBeTruthy();
+        turn.release();
+    });
+
+    // The CLI compacts 33,000 tokens below its window, so this window compacts at 400,000.
+    it('sets the window that makes the CLI compact at 400,000 tokens alongside permissions and hooks', () => {
+        const turn = server.grantTurn({ tools: [], reviewToolCall: allowingReview() });
+        const settings = JSON.parse(readFileSync(turn.settingsPath, 'utf8')) as {
+            autoCompactWindow?: number;
+            permissions?: { ask?: string[] };
+            hooks?: { PreToolUse?: unknown[] };
+        };
+
+        expect(settings.autoCompactWindow)
+            .toBe(433_000);
+        expect(settings.permissions?.ask)
+            .toContain('Bash');
+        expect(settings.hooks?.PreToolUse)
+            .toHaveLength(1);
         turn.release();
     });
 

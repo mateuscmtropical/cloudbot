@@ -210,6 +210,13 @@ function toolServerConfig(turn: LoopbackTurn, request: TurnRequest): string[] {
     ];
 }
 
+// Codex's shell environment policy strips variables named *_TOKEN by default, so the review variables are set
+// explicitly for shell commands instead of relaxing the default excludes.
+function agyReviewShellConfig(turn: LoopbackTurn): string[] {
+    return Object.entries(turn.agyReviewEnvironment)
+        .map(([name, value]) => `shell_environment_policy.set.${name}=${JSON.stringify(value)}`);
+}
+
 // The review of a connected server's call that reaches the proxy. Returns the refusal reason, or undefined when it may run.
 async function reviewRemoteCall(request: TurnRequest, serverName: string, plainToolName: string, input: unknown): Promise<string | undefined> {
     const toolName = `mcp__${serverName}__${plainToolName}`;
@@ -389,16 +396,18 @@ class CodexEngine implements AgentRunner {
         }
 
         const tools = request.tools ?? [];
-        // In Ask the engine decides each call itself through a question, so the prompt route of the loopback server refuses everything.
+        // In Ask the engine decides MCP calls through its own question, while shell-started agy hooks still review
+        // through the loopback turn's /agy-review endpoint using request.reviewToolCall.
         const isReviewedAtServer = reviewsCallsAtServer(request);
-        const toolTurn = this.options.loopback === undefined || tools.length === 0
+        const toolTurn = this.options.loopback === undefined || (action !== 'turn' && tools.length === 0)
             ? undefined
             : this.options.loopback.grantTurn({
                     tools,
-                    reviewToolCall: isReviewedAtServer ? request.reviewToolCall ?? refuseOnPromptRoute : refuseOnPromptRoute,
+                    reviewToolCall: request.reviewToolCall ?? refuseOnPromptRoute,
                     disallowedTools: request.disallowedTools,
                     offersPromptTool: false,
                     reviewsEachCall: isReviewedAtServer,
+                    protectedFolders: isAgent ? undefined : [codexHome],
                 });
         // The images of the prompt, and of each message the owner sends while the turn runs.
         const writtenImages: CodexTurnImages[] = [];
@@ -431,11 +440,14 @@ class CodexEngine implements AgentRunner {
     }
 
     private async* runProcess(request: TurnRequest, codexHome: string, userHome: string, toolTurn: LoopbackTurn | undefined, remoteServers: RemoteServer[], { imagePaths, writeImages }: ProcessImages, action: SessionAction): AsyncGenerator<AgentEvent> {
-        const tokenVariable = toolTurn === undefined ? {} : { [TOOL_TOKEN_VARIABLE]: toolTurn.token };
-        const environment = { PATH: childPath(), ...this.options.environment, ...request.extraEnvironment, ...tokenVariable, HOME: userHome, CODEX_HOME: codexHome };
-        const toolConfig = toolTurn === undefined ? [] : toolServerConfig(toolTurn, request);
+        const hasOwnTools = (request.tools?.length ?? 0) > 0;
+        const tokenVariable = toolTurn === undefined || !hasOwnTools ? {} : { [TOOL_TOKEN_VARIABLE]: toolTurn.token };
+        const agyReviewEnvironment = toolTurn === undefined ? {} : toolTurn.agyReviewEnvironment;
+        const environment = { PATH: childPath(), ...this.options.environment, ...request.extraEnvironment, ...agyReviewEnvironment, ...tokenVariable, HOME: userHome, CODEX_HOME: codexHome };
+        const toolConfig = toolTurn === undefined || !hasOwnTools ? [] : toolServerConfig(toolTurn, request);
+        const agyReviewConfig = toolTurn === undefined ? [] : agyReviewShellConfig(toolTurn);
         const remoteConfig = [...remoteServerConfig(remoteServers, request), ...memoryServerConfig(request)];
-        const args = buildCodexArguments([...toolConfig, ...remoteConfig, ...(this.options.extraConfig ?? [])]);
+        const args = buildCodexArguments([...toolConfig, ...agyReviewConfig, ...remoteConfig, ...(this.options.extraConfig ?? [])]);
         const child = this.spawnFunction(this.options.codexPath, args, {
             cwd: request.workspaceDir,
             env: environment,
@@ -568,7 +580,7 @@ class CodexEngine implements AgentRunner {
                 workspaceDir: request.workspaceDir,
                 codexHome,
                 hasStepsLeft: () => request.maxSteps === undefined || approvalNumber <= request.maxSteps,
-                toolServer: toolTurn === undefined
+                toolServer: toolTurn === undefined || !hasOwnTools
                     ? undefined
                     : {
                             name: PROFILE_SERVER_NAME,

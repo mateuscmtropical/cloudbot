@@ -21,7 +21,7 @@ import { readAgyModelCatalog } from './agent/readAgyModelCatalog.ts';
 import { getClaudeModelCatalog } from './claudeAuth/getClaudeModelCatalog.ts';
 import type { ProviderEngine } from './providers/ProviderRunner.ts';
 import { createChatgptSignIn } from './providers/chatgptSignIn.ts';
-import { BEARER, PLACEHOLDER_KEY, checkKeyAt, createAcpProviders, methodRunner } from './providers/acpProviders.ts';
+import { ACP_PROVIDERS, BEARER, PLACEHOLDER_KEY, checkKeyAt, createAcpProviders, methodRunner } from './providers/acpProviders.ts';
 import type { ProviderMethod } from './setup/SetupConversation.ts';
 import type { ProviderId } from './providers/providerIds.ts';
 import { PROFILE_SERVER_NAME } from './agent/createProfileToolServer.ts';
@@ -207,7 +207,9 @@ if (claudeConfigDir !== undefined) {
 const connection: RuntimeConnection = {};
 // The CLI reaches the bot's tools and the approval hook through this loopback server. Docker keeps the turn folders under a
 // root the bot user can read, see docker/Dockerfile. Local mode uses the temp folder.
+const loopbackProtectedFolders = [...new Set(['.claude', '.codex', '.gemini', ...ACP_PROVIDERS.flatMap(provider => provider.protectedFolders)])];
 const loopback = await startLoopbackToolServer(PROFILE_SERVER_NAME, {
+    protectedFolders: loopbackProtectedFolders,
     turnRoot: agentUser ? AGENT_TURN_ROOT : undefined,
     agentReadable: agentUser !== undefined,
 });

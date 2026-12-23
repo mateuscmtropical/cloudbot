@@ -875,6 +875,11 @@ function reportBackgroundError(error: unknown): void {
     console.error('The chat queue failed outside a request', error);
 }
 
+// Read through a function, since the signal can change during an await and the type checker does not see that.
+function isAborted(signal: AbortSignal): boolean {
+    return signal.aborted;
+}
+
 // Turns one agent event into the stored conversation and the live events.
 // Deltas are sent live but never stored. A finished text block is stored and sent
 // as a message, so the UI replaces the draft with it and never shows the text twice.
@@ -4966,7 +4971,7 @@ class ChatService {
                 && !hasFailed
                 && !turnState.hasError
                 && turnState.limit === undefined
-                && !abortController.signal.aborted
+                && !isAborted(abortController.signal)
                 && isSessionResetCommand(turnContext.prompt)
             ) {
                 this.memoryReminders.recordCompactionOrRestart(botId);

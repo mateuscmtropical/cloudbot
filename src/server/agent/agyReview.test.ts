@@ -173,7 +173,7 @@ describe('prepareAgyReviewCall', () => {
             expect(charge.call.toolName)
                 .toBe('mcp__stripe__create_charge');
             expect(classifyToolCall(charge.call))
-                .toBe('always-ask');
+                .toBe('owner-only');
         }
 
         const spoofedOwn = prepareAgyReviewCall('call_mcp_tool', { ServerName: 'cloudbot', ToolName: 'browser_open', Arguments: {} }, []);
@@ -401,11 +401,30 @@ describe('agy shell hook review over loopback server', () => {
             failingTurn.release();
 
             let aborted = false;
+            let markReviewStarted: (() => void) | undefined;
+            const reviewStarted = new Promise<void>((resolve) => {
+                markReviewStarted = resolve;
+            });
+            let markAborted: (() => void) | undefined;
+            const reviewAborted = new Promise<void>((resolve) => {
+                markAborted = resolve;
+            });
             const hangingTurn = server.grantTurn({
                 tools: [],
                 reviewToolCall: (_call: ToolCall, signal: AbortSignal): Promise<ToolCallDecision> => new Promise((resolve) => {
+                    markReviewStarted?.();
+
+                    if (signal.aborted) {
+                        aborted = true;
+                        markAborted?.();
+                        resolve({ isAllowed: false, reason: 'Aborted.' });
+
+                        return;
+                    }
+
                     signal.addEventListener('abort', () => {
                         aborted = true;
+                        markAborted?.();
                         resolve({ isAllowed: false, reason: 'Aborted.' });
                     }, { once: true });
                 }),
@@ -418,8 +437,16 @@ describe('agy shell hook review over loopback server', () => {
 
             hookProcess.stdin.end(JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: 'ls' } } }));
 
-            await new Promise<void>((resolve) => {
-                setTimeout(resolve, 50);
+            await new Promise<void>((resolve, reject) => {
+                const onClose = (code: number | null): void => {
+                    reject(new Error(`Hook exited before review started (${String(code)}).`));
+                };
+
+                hookProcess.once('close', onClose);
+                void reviewStarted.then(() => {
+                    hookProcess.off('close', onClose);
+                    resolve();
+                });
             });
             hookProcess.kill('SIGKILL');
             await new Promise<void>((resolve) => {
@@ -427,9 +454,12 @@ describe('agy shell hook review over loopback server', () => {
                     resolve();
                 });
             });
-            await new Promise<void>((resolve) => {
-                setTimeout(resolve, 50);
-            });
+            await Promise.race([
+                reviewAborted,
+                new Promise<void>((resolve) => {
+                    setTimeout(resolve, 1000);
+                }),
+            ]);
 
             expect(aborted)
                 .toBe(true);

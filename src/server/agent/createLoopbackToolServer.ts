@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { z } from 'zod/v4';
 
 import type { ToolCall, ToolCallDecision } from './AgentRunner.ts';
+import { CLAUDE_AUTO_COMPACT_WINDOW } from './compactionLimits.ts';
 import { prepareAgyReviewCall } from './reviewAgyCall.ts';
 
 // One tool of the bot's MCP server, served to the CLI.
@@ -38,6 +39,8 @@ interface LoopbackTurnGrant {
     // For an engine whose hook sees a call to the bot's own tools under a wrapper, such as agy's call_mcp_tool. Returns
     // the tool name and its arguments, so the hook review covers the call and the tools/call that follows runs at once.
     readOwnToolCall?: ((toolName: string, input: unknown) => OwnToolCall | undefined) | undefined;
+    // False in Auto and YOLO: the CLI judges its own tools there, so CloudBot does not make it ask about each one.
+    asksEachBuiltIn?: boolean | undefined;
     // Extra folders protected for this turn when reviewing shell-started agy calls.
     protectedFolders?: string[] | undefined;
 }
@@ -644,7 +647,7 @@ async function answerMcp(serverName: string, turn: TurnState, body: string, resp
     writeJson(response, 200, { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found.' } });
 }
 
-async function answerAgyReview(turn: TurnState, body: string, response: ServerResponse): Promise<void> {
+async function answerAgyReview(serverName: string, turn: TurnState, body: string, response: ServerResponse): Promise<void> {
     const parsedJson = parseJson(body);
     const parsedBody = agyReviewRequestSchema.safeParse(parsedJson);
 
@@ -654,7 +657,7 @@ async function answerAgyReview(turn: TurnState, body: string, response: ServerRe
         return;
     }
 
-    const prepared = prepareAgyReviewCall(parsedBody.data.tool_name, parsedBody.data.input ?? {}, turn.protectedFolders);
+    const prepared = prepareAgyReviewCall(parsedBody.data.tool_name, parsedBody.data.input ?? {}, turn.protectedFolders, serverName);
 
     if ('refusal' in prepared) {
         writeJson(response, 200, { behavior: 'deny', message: prepared.refusal, decision: 'deny', reason: prepared.refusal });
@@ -685,7 +688,11 @@ async function answerAgyReview(turn: TurnState, body: string, response: ServerRe
         }
     };
 
-    response.once('close', onClose);
+    if (response.destroyed || response.socket?.destroyed === true) {
+        disconnectController.abort();
+    } else {
+        response.once('close', onClose);
+    }
 
     const reviewSignal = AbortSignal.any([turn.controller.signal, disconnectController.signal]);
     const decision = await decideCall(turn.grant.reviewToolCall, call, reviewSignal);
@@ -806,7 +813,7 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
                         return;
                     }
 
-                    await answerAgyReview(turn, body, response);
+                    await answerAgyReview(serverName, turn, body, response);
                 })
                 .catch((error: unknown) => {
                     if (error instanceof BodyTooLargeError) {
@@ -876,21 +883,16 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
             const mcpConfig = { mcpServers: { ...grant.remoteServers, ...loopbackServer } };
 
             chmodSync(folder, folderMode);
-            // Known built-ins and every MCP server stay as ask rules, and the PreToolUse hook forces every other tool
-            // (including newly opened and future CLI built-ins) to reach --permission-prompt-tool too.
-            const askRules = [...BUILTIN_TOOLS, ...Object.keys(TOOL_NAME_ALIASES), `mcp__${serverName}`, ...remoteNames.map(name => `mcp__${name}`)];
-            const hookCommand = buildPreToolUseHookCommand(folder, fileMode);
-            const settings = {
-                permissions: { ask: askRules },
-                hooks: {
-                    PreToolUse: [
-                        {
-                            matcher: '.*',
-                            hooks: [{ type: 'command', command: hookCommand }],
-                        },
-                    ],
-                },
-            };
+            // In Ask, the known built-ins are ask rules, and the PreToolUse hook makes every other tool of the CLI ask too.
+            // The MCP servers ask in every mode, since the loopback server runs a call only after its decision.
+            const asksEachBuiltIn = grant.asksEachBuiltIn !== false;
+            const builtInRules = asksEachBuiltIn ? [...BUILTIN_TOOLS, ...Object.keys(TOOL_NAME_ALIASES)] : [];
+            const askRules = [...builtInRules, `mcp__${serverName}`, ...remoteNames.map(name => `mcp__${name}`)];
+            const hooks = asksEachBuiltIn
+                ? { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: buildPreToolUseHookCommand(folder, fileMode) }] }] }
+                : undefined;
+            // The window holds for the main agent and for each of its subagents.
+            const settings = { permissions: { ask: askRules }, autoCompactWindow: CLAUDE_AUTO_COMPACT_WINDOW, ...(hooks === undefined ? {} : { hooks }) };
             const mcpText = JSON.stringify(mcpConfig);
             const settingsText = JSON.stringify(settings);
             const agyReviewUrl = `${baseUrl}/agy-review`;

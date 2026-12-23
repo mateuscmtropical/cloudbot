@@ -254,10 +254,9 @@ class AgyEngine implements AgentRunner {
         const sessionId = request.sessionId !== undefined && UUID.test(request.sessionId) ? request.sessionId : undefined;
         // A model slug holds its level, so the effort goes alone only when agy picks the model.
         const effort = model === undefined && request.effort !== undefined && request.effort !== null && AGY_EFFORTS.has(request.effort) ? request.effort : undefined;
-        const extraEnvironment = Object.fromEntries(
-            Object.entries(request.extraEnvironment ?? {})
-                .filter(([key]) => key !== AI_MEMORY_URL_ENV),
-        );
+        const extraEntries = Object.entries(request.extraEnvironment ?? {})
+            .filter(([key]) => key !== AI_MEMORY_URL_ENV);
+        const extraEnvironment = Object.fromEntries(extraEntries);
         const environment: Record<string, string> = {
             PATH: childPath(),
             ...extraEnvironment,
