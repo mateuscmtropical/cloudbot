@@ -7,7 +7,7 @@ import type { SSEStreamingApi } from 'hono/streaming';
 import type { ChatEvent, ChatMessage } from '../../shared/chatTypes.ts';
 import { MASCOT_BOLTS, MASCOT_COLOR_NAMES, MASCOT_EYES, MASCOT_SHAPES, MASCOT_WEATHERS } from '../../shared/mascot.ts';
 import { MAX_FILES_PER_UPLOAD, readMaxUploadBytes } from '../attachments/saveUpload.ts';
-import { DEFAULT_MESSAGE_PAGE_LIMIT, MAX_MESSAGE_PAGE_LIMIT, PendingUploadLimitError, UploadDuringTurnError } from './ChatService.ts';
+import { DEFAULT_MESSAGE_PAGE_LIMIT, MAX_MESSAGE_PAGE_LIMIT, PendingUploadLimitError } from './ChatService.ts';
 import type { ChatService, DeleteBotOutcome, MessagePageOptions, SaveMemoryOutcome } from './ChatService.ts';
 import type { ActingPerson } from '../access/hubSession.ts';
 import { BotDeletingError } from '../bots/BotDeletingError.ts';
@@ -41,7 +41,6 @@ const NO_FILE: ChatErrorResponse = { error: 'Send the files as multipart form da
 const NO_PENDING_UPLOAD: ChatErrorResponse = { error: 'No file waiting for the next message has this id.' };
 const NO_SHARED_FILE: ChatErrorResponse = { error: 'No shared file has this message id.' };
 const TOO_LARGE: ChatErrorResponse = { error: 'The upload is larger than CLOUDBOT_MAX_UPLOAD_MB.' };
-const UPLOAD_DURING_TURN: ChatErrorResponse = { error: 'Wait until the reply finishes.' };
 const TOO_MANY_FILES: ChatErrorResponse = { error: `Send at most ${String(MAX_FILES_PER_UPLOAD)} files at once.` };
 const INVALID_MEMORY: ChatErrorResponse = { error: 'Send "text" and "expectedText" strings.' };
 const MEMORY_SAVE_FAILED: ChatErrorResponse = { error: 'Could not save the memory. Try again.' };
@@ -448,10 +447,6 @@ function createChatRoutes(chatService: ChatService, options: ChatRoutesOptions =
 
                 return context.json(attachments, 201);
             } catch (error: unknown) {
-                if (error instanceof UploadDuringTurnError) {
-                    return context.json(UPLOAD_DURING_TURN, 409);
-                }
-
                 if (error instanceof BotDeletingError) {
                     return context.json(BOT_DELETING, 409);
                 }
@@ -539,9 +534,11 @@ function createChatRoutes(chatService: ChatService, options: ChatRoutesOptions =
         return context.body(null, 204);
     });
 
+    // Ends the reply. With ?scope=all it ends the background work of the turn too.
     routes.post('/api/bots/:id/stop', async (context) => {
         const botId = context.req.param('id');
-        const stopResult = await chatService.stopTurn(botId);
+        const endsBackgroundWork = context.req.query('scope') === 'all';
+        const stopResult = await chatService.stopTurn(botId, endsBackgroundWork);
 
         if (stopResult === undefined) {
             return context.json(BOT_NOT_FOUND, 404);
@@ -614,7 +611,7 @@ function createChatRoutes(chatService: ChatService, options: ChatRoutesOptions =
             }
 
             const writeEvent = createEventWriter(stream);
-            const initialEvent: ChatEvent = { type: 'turn', botId, isRunning: chatService.isWorking(botId) };
+            const initialEvent: ChatEvent = chatService.readTurnState(botId);
 
             writeEvent(initialEvent);
 

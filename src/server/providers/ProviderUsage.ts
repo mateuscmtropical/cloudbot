@@ -12,7 +12,7 @@ const MINUTES_PER_DAY = 1440;
 const MAX_RESET_TEXT = 80;
 
 // One line of the Claude Code `/usage` text, such as "Current session: 25% used · resets Nov 7, 11pm (America/Sao_Paulo)".
-// Checked against claude 2.1.319. The reset time is local text, so it stays text. A new wording makes the line drop out,
+// It is read only when the CLI does not know get_usage. Checked against claude 2.1.319. The reset time is local text, so it stays text. A new wording makes the line drop out,
 // and a provider with no matching line shows as not available.
 const CLAUDE_USAGE_LINE = /^Current ([^:]+):\s*(\d+(?:\.\d+)?)% used(?:\s*·\s*resets\s+(.+))?$/;
 
@@ -38,6 +38,67 @@ function parseClaudeUsage(text: string): ProviderUsageWindow[] {
 
 function readRecord(value: unknown): Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function readNumber(value: unknown): number | undefined {
+    const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+
+    return typeof number === 'number' && Number.isFinite(number) ? number : undefined;
+}
+
+function readTime(value: unknown): number | null {
+    const time = typeof value === 'string' ? Date.parse(value) : Number.NaN;
+
+    return Number.isFinite(time) ? time : null;
+}
+
+function toUsedPercent(percent: number): number {
+    const atLeastZero = Math.max(0, percent);
+    const kept = Math.min(100, atLeastZero);
+
+    return Math.round(kept * 10) / 10;
+}
+
+const CLAUDE_WINDOWS = [
+    ['five_hour', 'Session'],
+    ['seven_day', 'Week (all models)'],
+    ['seven_day_opus', 'Week (Opus)'],
+    ['seven_day_sonnet', 'Week (Sonnet)'],
+] as const;
+
+const CLAUDE_LIMIT_LABELS: Record<string, string> = { session: 'Session', weekly_all: 'Week (all models)' };
+
+// A limit of one model or one surface carries its own name. A kind that is new keeps the name the server gives it.
+function describeClaudeLimit(limit: Record<string, unknown>): string {
+    const scope = readRecord(limit.scope);
+    const scopeName = readRecord(scope.model).display_name ?? readRecord(scope.surface).display_name;
+    const kind = typeof limit.kind === 'string' ? limit.kind : 'limit';
+    const kindWords = kind.replaceAll('_', ' ');
+    const kindLabel = capitalize(kindWords);
+    const group = limit.group === 'weekly' ? 'Week' : kindLabel;
+
+    return typeof scopeName === 'string' ? `${group} (${scopeName})` : CLAUDE_LIMIT_LABELS[kind] ?? kindLabel;
+}
+
+// Reads the answer of the `get_usage` control request (claude 2.1.356). The rows of `limits` are the ones the server
+// reports, in its order. An answer without them has one field per window instead.
+function parseClaudeUsageData(data: unknown): ProviderUsageWindow[] {
+    const rateLimits = readRecord(readRecord(data).rate_limits);
+    const limits: unknown[] = Array.isArray(rateLimits.limits) ? rateLimits.limits : [];
+    const rows = limits.map(readRecord)
+        .map(limit => ({ label: describeClaudeLimit(limit), percent: readNumber(limit.percent), resetsAt: readTime(limit.resets_at) }));
+    const modelRows: unknown[] = Array.isArray(rateLimits.model_scoped) ? rateLimits.model_scoped : [];
+    const windowRows = [
+        ...CLAUDE_WINDOWS.map(([key, label]) => ({ label, window: readRecord(rateLimits[key]) })),
+        ...modelRows.map(readRecord)
+            .map(window => ({ label: `Week (${String(window.display_name)})`, window })),
+    ].map(({ label, window }) => ({ label, percent: readNumber(window.utilization), resetsAt: readTime(window.resets_at) }));
+    const extraUsage = readRecord(rateLimits.extra_usage);
+    const extraPercent = extraUsage.is_enabled === true ? readNumber(extraUsage.utilization) : undefined;
+    const shownRows = rows.length > 0 ? rows : windowRows;
+
+    return [...shownRows, { label: 'Extra usage', percent: extraPercent, resetsAt: null }]
+        .flatMap(({ label, percent, resetsAt }) => (percent === undefined ? [] : [{ label, usedPercent: toUsedPercent(percent), resetsAt, resetsText: null }]));
 }
 
 function describeWindowLength(minutes: number | null): string {
@@ -91,25 +152,6 @@ function parseCodexRateLimits(result: unknown): ProviderUsageWindow[] {
 
         return windows.filter((window): window is ProviderUsageWindow => window !== undefined);
     });
-}
-
-function readNumber(value: unknown): number | undefined {
-    const number = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
-
-    return typeof number === 'number' && Number.isFinite(number) ? number : undefined;
-}
-
-function readTime(value: unknown): number | null {
-    const time = typeof value === 'string' ? Date.parse(value) : Number.NaN;
-
-    return Number.isFinite(time) ? time : null;
-}
-
-function toUsedPercent(percent: number): number {
-    const atLeastZero = Math.max(0, percent);
-    const kept = Math.min(100, atLeastZero);
-
-    return Math.round(kept * 10) / 10;
 }
 
 const COPILOT_SNAPSHOTS = [['premium_interactions', 'Premium requests'], ['chat', 'Chat'], ['completions', 'Completions']] as const;
@@ -172,8 +214,8 @@ function parseAgyUsage(body: unknown): ProviderUsageWindow[] {
     });
 }
 
-// Keeps the last usage of each provider for a short time. A provider with no source, or a source that fails,
-// shows as not available. A failure is not kept, so the next ask tries again.
+// Keeps the last usage of each provider for a short time. A provider with no source and a source that fails both give no
+// windows, and hasSource tells them apart. A failure is not kept, so the next ask tries again.
 class ProviderUsage {
     private readonly kept = new Map<ProviderId, { at: number; windows: Promise<ProviderUsageWindow[]> }>();
 
@@ -183,7 +225,7 @@ class ProviderUsage {
         const summaries = providers.map(async (provider) => {
             const windows = await this.windowsOf(provider);
 
-            return { provider, label: PROVIDER_LABELS[provider], windows };
+            return { provider, label: PROVIDER_LABELS[provider], hasSource: this.sources[provider] !== undefined, windows };
         });
 
         return Promise.all(summaries);
@@ -224,7 +266,7 @@ function describeProviderUsage(summaries: ProviderUsageSummary[]): string {
 
     const lines = summaries.map((summary) => {
         if (summary.windows.length === 0) {
-            return `${summary.label}: not available for this provider.`;
+            return `${summary.label}: ${summary.hasSource ? 'could not be read now' : 'not available for this provider'}.`;
         }
 
         const windows = summary.windows.map((window) => {
@@ -240,5 +282,5 @@ function describeProviderUsage(summaries: ProviderUsageSummary[]): string {
     return lines.join('\n');
 }
 
-export { ProviderUsage, describeProviderUsage, parseAgyUsage, parseClaudeUsage, parseCodexRateLimits, parseCopilotUsage, parseKimiUsage };
+export { ProviderUsage, describeProviderUsage, parseAgyUsage, parseClaudeUsage, parseClaudeUsageData, parseCodexRateLimits, parseCopilotUsage, parseKimiUsage };
 export type { UsageSource };

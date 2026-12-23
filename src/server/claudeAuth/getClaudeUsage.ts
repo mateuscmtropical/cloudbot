@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
 
 import { buildClaudeCommand } from '../agent/buildClaudeCommand.ts';
+import { askClaudeCli } from './askClaudeCli.ts';
+import type { AskClaudeCliOptions } from './askClaudeCli.ts';
 import type { ClaudeAuthStatusOptions } from './getClaudeAuthStatus.ts';
 
 // `claude -p "/usage"` is a local command. It reads the plan usage and sends no prompt to a model.
@@ -36,4 +38,10 @@ async function getClaudeUsageText(options: ClaudeAuthStatusOptions): Promise<str
     return answer.result;
 }
 
-export { getClaudeUsageText };
+// The same usage as data, with every limit the server reports. The text above leaves some of them out. Checked with claude
+// 2.1.356. Empty when the CLI does not know the request. The scan of old chats that the CLI can add is skipped, since it is slow.
+function getClaudeUsageData(options: AskClaudeCliOptions): Promise<Record<string, unknown>> {
+    return askClaudeCli(options, 'usage', { subtype: 'get_usage', skip_behaviors: true });
+}
+
+export { getClaudeUsageData, getClaudeUsageText };

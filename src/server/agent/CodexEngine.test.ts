@@ -259,7 +259,7 @@ describe('CodexEngine', () => {
         const { engine, servers } = makeEngine((server) => {
             // The inbox opens right after the turn answers, so it is read a moment later.
             setTimeout(() => {
-                void Promise.resolve(inbox.deliver?.('one more thing'))
+                void Promise.resolve(inbox.deliver?.({ text: 'one more thing' }))
                     .then((isDelivered) => {
                         delivered.push(isDelivered === true);
                         completeTurn(server);
@@ -391,6 +391,18 @@ describe('CodexEngine', () => {
                 { type: 'text', text: '$review-agent src', text_elements: [] },
                 { type: 'skill', name: 'review-agent', path: '/x/skills/.system/review-agent/SKILL.md' },
             ] });
+    });
+
+    it('lists the skills without a thread', async () => {
+        const modelCatalogs = new ProviderModelCatalogs();
+        const { engine, servers } = makeEngine(completeTurn, { modelCatalogs });
+
+        await engine.loadCommands();
+
+        expect(modelCatalogs.getCommands('chatgpt'))
+            .toEqual([{ name: 'review-agent', description: 'Find bugs' }]);
+        expect(servers[0]?.sent.some(message => message.method === 'thread/start'))
+            .toBe(false);
     });
 
     it('starts no turn for a skill the bot could have written', async () => {
@@ -662,6 +674,8 @@ describe('CodexEngine', () => {
                     mcpConfigPath: '/t/mcp.json',
                     settingsPath: '/t/settings.json',
                     noteToolUse: () => undefined,
+                    withdrawCall: () => undefined,
+                    forgetRefusals: () => undefined,
                     writeFile: name => `/t/${name}`,
                     allowCall: () => undefined,
                     mcpUrl: 'http://127.0.0.1:5555/mcp',
@@ -707,6 +721,8 @@ describe('CodexEngine', () => {
                     mcpConfigPath: '/t/mcp.json',
                     settingsPath: '/t/settings.json',
                     noteToolUse: () => undefined,
+                    withdrawCall: () => undefined,
+                    forgetRefusals: () => undefined,
                     writeFile: name => `/t/${name}`,
                     allowCall: () => undefined,
                     mcpUrl: 'http://127.0.0.1:5555/mcp',

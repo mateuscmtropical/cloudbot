@@ -2,11 +2,13 @@
 const STALL_MS = 10 * 60 * 1000;
 const STALL_MESSAGE = 'The turn stopped because it sent nothing for 10 minutes.';
 
-// Fires once when a running turn sends no agent event for STALL_MS. Time the owner is asked does not count.
-// The timer starts again on each event, and when the owner's wait ends. Waits nest, like the turn clock.
+// Fires once when a running turn sends no agent event for STALL_MS. Time the owner is asked does not count, and nor does the
+// time after a reply while work goes on in the background, since a long command may say nothing for hours.
+// The timer starts again on each event, and when the wait or the background work ends. Waits nest, like the turn clock.
 class StallWatchdog {
     private timer: ReturnType<typeof setTimeout> | null = null;
     private openWaits = 0;
+    private hasBackgroundWork = false;
     private isStopped = false;
     private readonly onStall: () => void;
 
@@ -22,7 +24,7 @@ class StallWatchdog {
     touch(): void {
         this.clear();
 
-        if (this.isStopped || this.openWaits > 0) {
+        if (this.isStopped || this.openWaits > 0 || this.hasBackgroundWork) {
             return;
         }
 
@@ -49,6 +51,12 @@ class StallWatchdog {
             this.openWaits -= 1;
         }
 
+        this.touch();
+    }
+
+    // True while the reply has ended and background work is alive. Unlike the waits it does not nest, so each report can be passed on.
+    setBackgroundWork(isAlive: boolean): void {
+        this.hasBackgroundWork = isAlive;
         this.touch();
     }
 

@@ -517,12 +517,70 @@ it. The turn's `TurnInbox` has a `deliver` function only while the engine's
 input is open. The Claude CLI engine opens it after the CLI's `init` and writes
 the message to the CLI's stdin as a user message with a `uuid`. The CLI folds
 it into the running turn between tool rounds, or answers it as one more result
-in the same process. The input stays open while a result reports
-`queued_turn_count`, and closes after the last result. The Codex engine opens it
-after `turn/start` and sends the message with `turn/steer`. Any other message, a
-message with files and a message the engine refuses join the bot's queue and
+in the same process. The Codex engine opens it after `turn/start` and sends the
+message with `turn/steer`. Files go along, as paths in the text and images as
+input. When the input opens, every message that waits goes in at once and in
+order. A message counts as read when the engine says so (`onRead`). One that was
+never read goes back to the queue when the turn ends, and runs next.
+Any other message and one the engine refuses join the bot's queue and
 run after the turn. Such a message is saved at once and marked as queued until
-its turn starts. When the
+its turn starts. The queued messages of the owner run before other queued work
+and together, as one turn with a label for each message. A text that starts with
+`/` runs alone. A turn keeps the permission mode, the provider and the block
+rules it started with. A message sent after a change of these waits for a new
+turn, so it never runs under the old ones.
+
+ACP v1 has no standard way to add a message to a running prompt, so `AcpInbox`
+speaks the extension of each CLI. A message there counts as read only when the
+agent answers after the step that took it in. After a Stop nothing more counts,
+so an unread message goes back to the queue and runs next. An agent may then see
+it twice, but it is never lost. The other CLIs get every waiting message
+together in the next turn.
+
+| Provider | A message during a turn |
+| --- | --- |
+| Claude | Goes in through the open input of the CLI |
+| ChatGPT | Goes in with `turn/steer` |
+| GitHub Copilot, OpenCode | Goes in with `_session/steering`, which the CLI offers in `_meta.steering`. Copilot moves a running command to the background for it |
+| Grok | Goes in with `_x.ai/interject`. Grok answers one that comes as the prompt ends in a turn of its own (`interject-fallback-`), and the engine stays for that turn |
+| Qwen | Qwen Code asks for the waiting messages after each tool with `craft/drainMidTurnQueue`. While it only writes, `craft/midTurnSendNow` makes it ask at once, and it ends the text it was writing |
+| Gemini | Waits for the next turn. A second prompt ends the first one in the Gemini CLI, and `agy` runs one turn for each input line |
+| Cursor | Waits for the next turn. A second prompt ends the first one |
+| Kimi, Mistral | Waits for the next turn. The CLI refuses a second prompt |
+
+The input of the Claude CLI stays open after a result while a message is unread
+or work goes on in the background, such as a subagent or a command
+(`background_tasks_changed`). `CliWork` follows this from the CLI's own
+messages. A session whose subagents were cut off starts with an empty result about
+them, before the CLI reads the prompt (`command_lifecycle`), and that one ends
+nothing. Closing the input there would make the CLI hold every new message until
+that work ends, and stop every subagent that still runs 10 minutes after the last
+reply (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` of the CLI, checked with 2.1.356).
+So this also holds for a turn that takes no message, such as a hand-off, a
+channel turn or a check-in, and that turn stays busy until the work ends. The
+variable is left at its default: with an open input it never applies, and it
+bounds the wait where the input is closed early, such as at a usage limit. While only such work goes on, the bot shows as free and the chat
+names the work above the message box. A command or subagent that blocks the main
+agent for 15 seconds (`BACKGROUND_AFTER_MS`), or while a message waits, is moved
+to the background with the `background_tasks` control request. Stop during a
+reply sends an `interrupt` with `spare_background_tasks`, so the reply ends and
+the work goes on. `POST /api/bots/:id/stop?scope=all`, the Stop beside the named
+work, ends the whole turn.
+
+The chat also shows the subagents that work now, from the `subagents` of the turn
+event. `CliWork` counts the tasks of type `local_agent`: they start with
+`task_started`, end with `task_notification` or a final state in `task_updated`,
+and `background_tasks_changed` lists the ones in the background. So a subagent
+the reply waits for and a subagent of a subagent count too. The list lives in
+memory with the turn, and the first event of each new connection carries it, so
+a reload shows it and a restart of the server clears it. A helper of `helper_run`
+is added by the chat service itself, on any provider. No other CLI reports its
+own subagents to CloudBot: Codex runs with `features.multi_agent=false`, since its
+helper agents have no approval for each call. The engine of the Antigravity CLI
+refuses its subagents. Version 1 of the Agent Client Protocol has no message for a
+subagent, so one that such a CLI starts is not counted.
+
+When the
 runner reports a rejected usage limit, the turn waits until the reset time, or
 5 minutes when the runner gives none. Then it runs again: the same message if
 no session event came, otherwise a short "Continue." turn in the same session.
@@ -576,12 +634,10 @@ so the agent can read an earlier upload by its path.
 `ChatService` keeps the saved files as pending for the bot, with their bytes in
 memory. The pending queue of a bot holds at most 10 files and
 `CLOUDBOT_MAX_UPLOAD_MB` bytes. An upload that would go over gets 413, and its
-files are removed. Uploads are refused with 409 while a reply runs for the bot
-or a usage limit wait is pending, so the queue is empty during a turn. The web
-app disables the attach button for the same time. `GET /api/bots/:id/uploads`
+files are removed. Files can be added while a reply runs too. `GET /api/bots/:id/uploads`
 lists the queue, and `DELETE /api/bots/:id/uploads/:uploadId` drops one file and
-deletes it. The next turn that starts takes the queue, and its prompt lists the
-absolute paths. A turn that
+deletes it. The owner's next message takes the queue, and its text lists the
+absolute paths. A routine, a webhook or a hand-off never takes it. A turn that
 ends without a session event from the agent puts its files back in the queue,
 whatever the reason, such as a stop during startup or a failed start. A turn
 that got a session event keeps its files, so the agent never gets the same files
@@ -649,14 +705,34 @@ be saved, `shareFile` removes the copy before it rethrows the error.
 `GET /api/bots/:id/commands` gives the message box what `/` offers: the skills of the bot, then the commands of the CLI
 of its provider. `ProviderModelCatalogs` keeps the last list of each CLI. Claude sends it in the `initialize` answer that
 also holds the models. ACP agents send `available_commands_update` when a session opens. Codex answers `skills/list`, and
-only the skills that ship with it are offered. Those two are known after the first turn. `agy` has no way to list them.
-`cliCommands.ts` leaves out the commands that CloudBot has its own controls for.
+only the skills that ship with it are offered. `agy` lists its commands only in its ACP server, so
+`cloudbot-provider gemini commands` runs `docker/agy-commands.js`, which opens a session there and ends it.
+
+The list does not need a turn. `ProviderCommands` asks the CLI of a connected provider with `loadCommands` when the chat
+page opens or the owner types `/`: the process starts, lists its commands and ends, and no prompt is sent. The menu waits
+3 seconds for it and shows the skills meanwhile, and a sent message that starts with `/` waits 30 seconds. A CLI that
+failed is asked again after a minute. Each turn brings a newer list.
+
+`cliCommands.ts` leaves out the commands that CloudBot has its own controls for, and `UNUSABLE_COMMANDS` the ones that do
+not work in a turn of one CLI. Each of those was run on the real CLI. Most of them start work that outlives the answer,
+and the process ends with the turn.
 
 A CLI runs a command only when the message starts with it. So an owner message that starts with an offered command goes
-without its label line, and on an ACP agent without the system prompt. An ACP agent refuses it as the first message of a
-session, since the session would miss the rules of the bot. Any other text that starts with `/` is a normal message, and a
-skill name tells the bot to read and follow that skill. During a turn such a message waits in the queue. In a shared
+without its label line, and on an ACP agent without the system prompt. When it is the first message of an ACP session, the
+rules of the bot go in first as a prompt of their own. No tool runs in that prompt and its reply is not shown. If the agent
+does not take it, the session is not reported and the turn ends with an error, so no session misses the rules. Any other
+text that starts with `/` is a normal message, and a skill name tells the bot to read and follow that skill. During a reply
+such a message waits in the queue. On Claude it runs once the reply ends, also while background work goes on. In a shared
 group only skills are offered, since the messages of members keep their label.
+
+Some CLIs need more than that:
+
+- OpenCode answers a command before it runs it. The engine then sends a second prompt, which OpenCode takes into the same
+  run, so its answer comes when the command is done.
+- Copilot stays in its plan mode after `/plan`. Each turn sets the working mode first.
+- `agy` runs a command anywhere in the text, also in text that is only data. The wrapper passes `--disable-slash-commands`
+  unless the server marked the turn as a command of the owner with `CLOUDBOT_AGY_COMMANDS`.
+- A command that ends without a word, such as `/compact` on Grok, gets a short line that says it ran.
 
 ## Connected apps
 
@@ -1132,7 +1208,11 @@ that maps to no other event, such as tool progress or a retry, and nothing shows
 it in the chat. The watch counts it as proof that the turn is alive. Time the
 owner is asked does not count. `reportOwnerWait` holds the
 watch while an approval card or a screen handoff waits on the owner, and the
-count starts again when the wait ends. When the watch fires, `stopTurnWithReason`
+count starts again when the wait ends. The watch also holds while only background
+work goes on (`setBackgroundWork`), since a subagent that waits for a long command
+sends nothing. It counts again when the last of that work ends or the next reply
+starts, so a turn that hangs there still ends. A time limit of the owner counts
+background work too, so it is the way to bound such a turn. When the watch fires, `stopTurnWithReason`
 aborts the turn, and the chat says that it sent nothing for 10 minutes. A turn
 that already stopped, by Stop or by a limit, gets no second message. The watch
 stops when the turn finishes, so no timer is left behind.
@@ -1525,6 +1605,9 @@ Deny (`isApproval` on the body) and waits. The owner answers through the same
 route as the setup choices, `POST /api/bots/:id/messages/:mid/choice`. Stop, a
 timeout of one hour or a failing reviewer never lets the call through. Stop and
 the timeout close the question as Deny, and a failing reviewer asks the owner.
+The Claude CLI ends a request to an HTTP server after 60 seconds by default, so
+the loopback server has a `timeout` of 2 hours (`OWNER_CALL_TIMEOUT_MS`) in the
+MCP config of the turn. A card then stays open for its whole hour.
 
 Open questions live in memory. `ChatService.resumeQueue` closes any that a
 restart left open. Without a `toolCallReviewer` option the gate does not exist
@@ -1983,8 +2066,11 @@ setup list again with `provider_connect`.
 
 `provider_usage` and the provider menu show the plan usage of the connected
 providers through `ProviderUsage`, which keeps each answer for a minute. Claude
-is read with `claude -p "/usage"`, a local command that sends no prompt to a
-model. Its text lines are parsed by `parseClaudeUsage`. ChatGPT is read with
+is read with the `get_usage` control request, which starts no turn.
+`parseClaudeUsageData` takes the rows of `limits`, the ones the server reports:
+the session, the week for all models and the week of a model with its own limit.
+The text of `claude -p "/usage"` leaves some rows out, so `parseClaudeUsage`
+reads it only when the CLI does not know the request. ChatGPT is read with
 `account/rateLimits/read` of the Codex app server. GitHub Copilot and Kimi are
 read in Docker with `getProviderUsageBody`, which runs `cloudbot-provider <provider> usage`
 as the bot user. That runs `docker/provider-usage.js`, which makes the call the
@@ -1999,7 +2085,15 @@ expired token shows as not available until the next Kimi turn. These are
 internal endpoints of the CLIs, checked in the installed Copilot CLI and in
 Kimi Code 2.5.2, and they may change. Local mode has no wrapper, so these two
 stay not available there. Any other provider, or one that fails, shows as not
-available. The usage is never guessed. A Gemini subscription runs on the
+available. The usage is never guessed. `hasSource` tells a provider without a
+usage call from one that could not be read now.
+
+The line under the message box (`UsageStrip`) reads `GET /api/bots/:id/usage`,
+which answers for the provider the bot runs on at that moment and runs no other
+CLI. The page asks when the chat opens, when a turn starts or ends, each minute
+during a turn, a minute after it and then every five minutes. It asks for
+nothing while it is hidden. The one minute that `ProviderUsage` keeps an answer
+is also the limit on how often a CLI runs, however many pages are open. A Gemini subscription runs on the
 Antigravity CLI, and `cloudbot-provider gemini usage` runs
 `agy -p /usage --output-format json`. That is a read-only command of print
 mode, with no model turn and no tokens. `parseAgyUsage` reads the

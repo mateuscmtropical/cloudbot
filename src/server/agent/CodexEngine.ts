@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 
 import type { ProxyCallGate, ProxyCallReview } from '../apps/AppProxy.ts';
 import type { AgentEvent } from './AgentEvent.ts';
-import type { AgentRunner, McpServerConfig, TurnRequest } from './AgentRunner.ts';
+import type { AgentRunner, McpServerConfig, TurnImage, TurnMessage, TurnRequest } from './AgentRunner.ts';
 import { answerCodexRequest } from './answerCodexRequest.ts';
 import type { CodexAnswer } from './answerCodexRequest.ts';
 import { signalProcessTree } from './ClaudeCliEngine.ts';
@@ -54,12 +54,18 @@ interface CodexEngineOptions {
     signalProcess?: ((child: ChildProcess, action: SignalAction) => void) | undefined;
 }
 
+// The files with the images of the prompt, and what writes the images of a later message.
+interface ProcessImages {
+    imagePaths: string[];
+    writeImages: (images: TurnImage[]) => string[];
+}
+
 interface PendingCall {
     resolve: (message: CodexMessage) => void;
 }
 
-// A turn sends the prompt. A compaction only asks Codex to compact the thread the turn left.
-type SessionAction = 'turn' | 'compact';
+// A turn sends the prompt. A compaction only asks Codex to compact the thread the turn left. A read of the commands opens no thread.
+type SessionAction = 'turn' | 'compact' | 'commands';
 
 interface TurnProgress {
     threadId: string | undefined;
@@ -343,6 +349,18 @@ class CodexEngine implements AgentRunner {
         }
     }
 
+    // Asks Codex for its skills without a thread.
+    async loadCommands(): Promise<void> {
+        const workspaceDir = this.options.agentUser === undefined ? this.options.codexHomeFor('setup') : '/tmp';
+        const request = { botId: 'setup', workspaceDir, prompt: '', abortSignal: new AbortController().signal };
+
+        for await (const event of this.runSession(request, 'commands')) {
+            if (event.type === 'turn_error') {
+                throw new Error(event.message);
+            }
+        }
+    }
+
     private async* runSession(request: TurnRequest, action: SessionAction): AsyncGenerator<AgentEvent> {
         if (request.abortSignal.aborted) {
             return;
@@ -353,7 +371,7 @@ class CodexEngine implements AgentRunner {
         const isAgent = this.options.agentUser !== undefined;
 
         // The agent user runs in the bot's shared workspace, which only the server can make, as for the Claude engine.
-        if (isAgent) {
+        if (isAgent && action !== 'commands') {
             try {
                 await prepareAgentWorkspace(request.workspaceDir);
             } catch (error: unknown) {
@@ -382,25 +400,37 @@ class CodexEngine implements AgentRunner {
                     offersPromptTool: false,
                     reviewsEachCall: isReviewedAtServer,
                 });
-        let images: CodexTurnImages | undefined;
+        // The images of the prompt, and of each message the owner sends while the turn runs.
+        const writtenImages: CodexTurnImages[] = [];
+        const writeImages = (images: TurnImage[]): string[] => {
+            const written = writeCodexTurnImages(isAgent ? this.options.imageRoot ?? request.workspaceDir : codexHome, images, isAgent);
+
+            writtenImages.push(written);
+
+            return written.paths;
+        };
 
         const remoteServers: RemoteServer[] = [];
 
         // The images are written inside the try, so the tool turn, the gates and the image folder are all cleaned up on any error.
         try {
             openRemoteServers(request, this.options.callGates, remoteServers);
-            images = writeCodexTurnImages(isAgent ? this.options.imageRoot ?? request.workspaceDir : codexHome, request.images ?? [], isAgent);
-            yield* this.runProcess(request, codexHome, userHome, toolTurn, remoteServers, images.paths, action);
+
+            const imagePaths = writeImages(request.images ?? []);
+
+            yield* this.runProcess(request, codexHome, userHome, toolTurn, remoteServers, { imagePaths, writeImages }, action);
         } finally {
             toolTurn?.release();
             remoteServers.forEach((server) => {
                 server.gate.close();
             });
-            images?.remove();
+            writtenImages.forEach((written) => {
+                written.remove();
+            });
         }
     }
 
-    private async* runProcess(request: TurnRequest, codexHome: string, userHome: string, toolTurn: LoopbackTurn | undefined, remoteServers: RemoteServer[], imagePaths: string[], action: SessionAction): AsyncGenerator<AgentEvent> {
+    private async* runProcess(request: TurnRequest, codexHome: string, userHome: string, toolTurn: LoopbackTurn | undefined, remoteServers: RemoteServer[], { imagePaths, writeImages }: ProcessImages, action: SessionAction): AsyncGenerator<AgentEvent> {
         const tokenVariable = toolTurn === undefined ? {} : { [TOOL_TOKEN_VARIABLE]: toolTurn.token };
         const environment = { PATH: childPath(), ...this.options.environment, ...request.extraEnvironment, ...tokenVariable, HOME: userHome, CODEX_HOME: codexHome };
         const toolConfig = toolTurn === undefined ? [] : toolServerConfig(toolTurn, request);
@@ -591,6 +621,28 @@ class CodexEngine implements AgentRunner {
             }
 
             const modelRevision = request.providerModelRevision ?? this.options.modelCatalogs?.revision('chatgpt');
+            const listSkills = async (): Promise<Record<string, unknown>[]> => {
+                const answer = await call('skills/list', { cwds: [request.workspaceDir] });
+
+                return readBuiltInSkills(answer);
+            };
+            const keepCommands = (listed: Record<string, unknown>[]): void => {
+                const commands = readCliCommands(listed, 'chatgpt');
+
+                // An error answer has no skills. It leaves the last list.
+                if (commands.length > 0 && modelRevision !== undefined) {
+                    this.options.modelCatalogs?.setCommands('chatgpt', commands, modelRevision);
+                }
+            };
+
+            if (action === 'commands') {
+                keepCommands(await listSkills());
+                progress.isTurnOver = true;
+                void stopChild();
+
+                return;
+            }
+
             let modelCatalog = modelRevision === undefined
                 ? this.options.modelCatalogs?.get('chatgpt')
                 : this.options.modelCatalogs?.getIfRevision('chatgpt', modelRevision);
@@ -681,11 +733,6 @@ class CodexEngine implements AgentRunner {
                 return;
             }
 
-            const listSkills = async (): Promise<Record<string, unknown>[]> => {
-                const answer = await call('skills/list', { cwds: [request.workspaceDir] });
-
-                return readBuiltInSkills(answer);
-            };
             const skillName = request.isCommand === true ? readCommandName(request.prompt) : undefined;
             const skills = skillName === undefined ? [] : await listSkills();
             const skill = skills.find(listed => listed.name === skillName);
@@ -716,27 +763,31 @@ class CodexEngine implements AgentRunner {
             // Nothing waits for the list, so it never slows a turn. Every open call is answered when the process ends.
             if (modelRevision !== undefined) {
                 void listSkills()
-                    .then((listed) => {
-                        const commands = readCliCommands(listed);
-
-                        // An error answer has no skills. It leaves the last list.
-                        if (commands.length > 0) {
-                            this.options.modelCatalogs?.setCommands('chatgpt', commands, modelRevision);
-                        }
-                    });
+                    .then(keepCommands);
             }
 
             // The inbox opens once the turn runs. A stop answers every open call with an error, so a steer never hangs the chat.
             if (request.inbox !== undefined) {
-                request.inbox.deliver = async (text: string): Promise<boolean> => {
+                request.inbox.deliver = async (steered: TurnMessage): Promise<boolean> => {
                     if (progress.isTurnOver || stop.isStopped || hasExited) {
                         return false;
                     }
 
-                    const answer = await call('turn/steer', { threadId, expectedTurnId: turnId, input: [{ type: 'text', text, text_elements: [] }] });
+                    const steeredPaths = writeImages(steered.images ?? []);
+                    const steeredImages = steeredPaths.map(path => ({ type: 'localImage', path }));
+                    const steeredInput = [{ type: 'text', text: steered.text, text_elements: [] }, ...steeredImages];
+                    const answer = await call('turn/steer', { threadId, expectedTurnId: turnId, input: steeredInput });
 
-                    return answer.error === undefined;
+                    if (answer.error !== undefined) {
+                        return false;
+                    }
+
+                    // Codex keeps a steered message for the next step of the turn, so an accepted one counts as read.
+                    steered.onRead?.();
+
+                    return true;
                 };
+                request.inbox.onOpen?.();
             }
         };
 

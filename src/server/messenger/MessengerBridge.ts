@@ -254,7 +254,8 @@ abstract class MessengerBridge<Link> {
 
         const isWaiting = this.waitingBots.has(botId);
 
-        if (event.type === 'turn' && !event.isRunning) {
+        // Work in the background may still bring a reply for the messenger, so the bot waits on until it ends.
+        if (event.type === 'turn' && !event.isRunning && event.backgroundTasks === undefined && event.subagents === undefined) {
             this.waitingBots.delete(botId);
             this.announcedMessages.delete(botId);
 

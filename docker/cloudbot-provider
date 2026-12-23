@@ -7,8 +7,8 @@ set -eu
 provider="${1:-}"
 action="${2:-}"
 
-if [ "$#" -ne 2 ] || { [ "$action" != "acp" ] && [ "$action" != "acp-key-zen" ] && [ "$action" != "acp-key-go" ] && [ "$action" != "login" ] && [ "$action" != "status" ] && [ "$action" != "usage" ] && [ "$action" != "agy" ] && [ "$action" != "agy-review" ] && [ "$action" != "models" ]; }; then
-    echo "cloudbot-provider takes a provider and acp, an API-key action, agy, agy-review, login, models, status or usage." >&2
+if [ "$#" -ne 2 ] || { [ "$action" != "acp" ] && [ "$action" != "acp-key-zen" ] && [ "$action" != "acp-key-go" ] && [ "$action" != "login" ] && [ "$action" != "status" ] && [ "$action" != "usage" ] && [ "$action" != "agy" ] && [ "$action" != "agy-review" ] && [ "$action" != "models" ] && [ "$action" != "commands" ]; }; then
+    echo "cloudbot-provider takes a provider and acp, an API-key action, agy, agy-review, commands, login, models, status or usage." >&2
     exit 2
 fi
 
@@ -40,7 +40,7 @@ case "$provider:$action" in
     gemini:status) exec /usr/local/bin/node /usr/local/lib/cloudbot/agy-login.js --status ;;
     # A Gemini subscription runs on agy headless. Its PreToolUse hook sends each tool call to the CloudBot review of the
     # turn, and the bot tools come from the loopback server. The server sets only the loopback address, the turn token,
-    # and optionally a conversation id, a model slug and an effort, and each is checked here.
+    # and optionally a conversation id, a model slug, an effort and the mark of a command, and each is checked here.
     gemini:agy)
         case "${CLOUDBOT_AGY_REVIEW_URL:-}" in
             http://127.0.0.1:[0-9]*/mcp) ;;
@@ -80,6 +80,11 @@ case "$provider:$action" in
         case "${CLOUDBOT_AGY_EFFORT:-}" in
             low|medium|high|xhigh|max) set -- "$@" --effort "$CLOUDBOT_AGY_EFFORT" ;;
         esac
+        # agy runs a slash command anywhere in the text, also in text that is only data. So commands run only in a turn
+        # that the server marked as a command of the owner.
+        if [ "${CLOUDBOT_AGY_COMMANDS:-}" != "1" ]; then
+            set -- "$@" --disable-slash-commands
+        fi
         # The hook stays in every mode. It answers yes at once for yolo, so it never holds up a turn.
         case "$mode" in
             auto) set -- "$@" --mode auto ;;
@@ -173,6 +178,8 @@ case "$provider:$action" in
     gemini:usage) exec /usr/local/bin/agy -p /usage --output-format json --print-timeout 30s ;;
     # The models the signed-in account can use, one per line. It starts no turn.
     gemini:models) exec /usr/local/bin/agy models ;;
+    # The slash commands agy offers, as one JSON list. It starts no turn.
+    gemini:commands) exec /usr/local/bin/node /usr/local/lib/cloudbot/agy-commands.js ;;
     *)
         echo "cloudbot-provider does not know $provider $action." >&2
         exit 2

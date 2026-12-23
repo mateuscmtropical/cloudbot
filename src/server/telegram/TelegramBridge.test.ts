@@ -293,6 +293,26 @@ describe('TelegramBridge', () => {
         });
     });
 
+    it('sends the reply that comes when the background work of the turn ends', async () => {
+        const setup = makeBridge();
+
+        await pair(setup);
+        setup.telegram.receive('build it');
+        await vi.waitFor(() => {
+            expect(setup.sentToBot)
+                .toHaveLength(1);
+        });
+        setup.emit(assistantText('I started it'));
+        setup.emit({ type: 'turn', botId: BOT_ID, isRunning: false, backgroundTasks: ['Build the app'] });
+        setup.emit({ type: 'turn', botId: BOT_ID, isRunning: false, subagents: [{ id: 'a1', description: 'Read the logs', startedAt: 1, isInBackground: true }] });
+        setup.emit(assistantText('The build is done'));
+        await vi.waitFor(() => {
+            expect(setup.telegram.sent.slice(1)
+                .map(message => message.text))
+                .toEqual(['I started it', 'The build is done']);
+        });
+    });
+
     it('says once on Telegram that an approval or the screen waits, without the card text', async () => {
         const setup = makeBridge();
 

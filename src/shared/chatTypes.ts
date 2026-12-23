@@ -167,10 +167,28 @@ interface ChatMessageEvent {
     message: ChatMessage;
 }
 
+// A helper agent that works for a bot now.
+interface RunningSubagent {
+    id: string;
+    // The few words the main agent gave for the work.
+    description: string;
+    // When it started, in epoch milliseconds.
+    startedAt: number;
+    // False while the main agent, or another subagent, waits for it.
+    isInBackground: boolean;
+}
+
 interface ChatTurnEvent {
     type: 'turn';
     botId: string;
     isRunning: boolean;
+    // What the bot still does in the background besides subagents, such as a long command. With isRunning false the bot is free
+    // to talk while this goes on.
+    backgroundTasks?: string[] | undefined;
+    // The subagents that work now, in the background or not. Left out when there are none.
+    subagents?: RunningSubagent[] | undefined;
+    // Only the background work changed. The reply that is being written goes on.
+    isSameReply?: boolean | undefined;
 }
 
 // Partial text of the assistant block that is still being written. The whole
@@ -257,6 +275,7 @@ export type {
     AttachmentSummary,
     BotRule,
     PendingUpload,
+    RunningSubagent,
     BotSummary,
     ThreadSummary,
     ChatEvent,

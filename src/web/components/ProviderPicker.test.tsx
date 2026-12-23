@@ -144,6 +144,26 @@ describe('ProviderPicker', () => {
             .not.toHaveBeenCalled();
     });
 
+    it('reports a provider change once the server saved it, and a refused one not at all', async () => {
+        vi.mocked(switchBotProvider)
+            .mockRejectedValueOnce(new Error('down'))
+            .mockResolvedValueOnce({ ...CLAUDE_SUMMARY, provider: 'gemini', label: 'Gemini', model: null });
+        const onProviderChanged = vi.fn();
+
+        render(<ProviderPicker botId="bot-1" isOpen={true} onOpenSetupChat={vi.fn()} onProviderChanged={onProviderChanged} onClose={vi.fn()} />);
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Gemini' }));
+        await screen.findByText('The provider could not be changed.');
+        expect(onProviderChanged)
+            .not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Gemini' }));
+        await waitFor(() => {
+            expect(onProviderChanged)
+                .toHaveBeenCalledTimes(1);
+        });
+    });
+
     it('does nothing when the owner taps the provider in use', async () => {
         renderPicker();
 

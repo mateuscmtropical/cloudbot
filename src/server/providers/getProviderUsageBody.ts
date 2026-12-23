@@ -17,7 +17,7 @@ interface ProviderUsageBodyOptions {
 }
 
 // The wrapper actions that print an answer and end.
-type ProviderReadAction = 'usage' | 'models';
+type ProviderReadAction = 'usage' | 'models' | 'commands';
 
 const BODY_TIMEOUT_MS = 20_000;
 const BODY_MAX_LENGTH = 262_144;

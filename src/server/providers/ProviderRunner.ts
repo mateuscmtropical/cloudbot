@@ -9,6 +9,8 @@ interface ProviderEngine {
     runner: AgentRunner;
     // False when the provider is not signed in. A turn then ends with a notice, it never moves to another provider.
     isConnected: () => Promise<boolean>;
+    // Asks the CLI for its slash commands without a turn and keeps them in the model catalogs.
+    loadCommands?: (() => Promise<void>) | undefined;
 }
 
 // An engine that holds a process or a server between turns closes it when CloudBot stops.

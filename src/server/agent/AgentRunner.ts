@@ -78,11 +78,28 @@ interface TurnRequest {
     abortSignal: AbortSignal;
 }
 
+// A message for a turn that already runs.
+interface TurnMessage {
+    text: string;
+    images?: TurnImage[] | undefined;
+    // The message must start a reply of its own and never join one that is being written. The engine refuses it while the agent replies.
+    startsReply?: boolean | undefined;
+    // Called once the agent has read the message. A message that was never read goes back to the queue when the turn ends.
+    onRead?: (() => void) | undefined;
+}
+
 // An engine that can take a message in the middle of a turn sets deliver while its input is open, and clears it when the input
 // closes. deliver returns false when the turn can no longer take the message, so the chat queues it instead. An engine that
 // must wait for an answer returns a promise.
 interface TurnInbox {
-    deliver?: ((text: string) => boolean | Promise<boolean>) | undefined;
+    deliver?: ((message: TurnMessage) => boolean | Promise<boolean>) | undefined;
+    // True when a slash command given to deliver runs as a command. Without it a command waits for the next turn.
+    takesCommands?: boolean | undefined;
+    // The chat sets it. The engine calls it when it has set deliver, so the messages that wait go in at once.
+    onOpen?: (() => void) | undefined;
+    // Ends the reply that is being written and keeps the background work. It returns false when there is no reply to end or no
+    // background work to keep, and the chat then stops the whole turn.
+    pauseReply?: (() => boolean) | undefined;
 }
 
 interface AgentRunner {
@@ -90,6 +107,8 @@ interface AgentRunner {
     // Shortens the session of the request, so the next turn starts from less context. The request needs a session id, and
     // its prompt is not sent. The promise rejects when the compaction fails. Only the engines with a compact command have it.
     compactSession?(request: TurnRequest): Promise<void>;
+    // Asks the CLI for its slash commands without a turn and keeps them in the model catalogs. It rejects when the CLI fails.
+    loadCommands?(): Promise<void>;
 }
 
-export type { AgentDefinition, AgentRunner, McpServerConfig, ToolCall, ToolCallDecision, TurnImage, TurnImageMediaType, TurnInbox, TurnRequest };
+export type { AgentDefinition, AgentRunner, McpServerConfig, ToolCall, ToolCallDecision, TurnImage, TurnImageMediaType, TurnInbox, TurnMessage, TurnRequest };

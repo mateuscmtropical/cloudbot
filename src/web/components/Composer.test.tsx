@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 
@@ -101,6 +101,67 @@ describe('Composer', () => {
             .toBe(textarea);
     });
 
+    it('opens the list in the middle of the text, and the picked entry replaces only the word that was typed', async () => {
+        const textarea = renderComposer({ loadCommands: () => Promise.resolve(COMMANDS) });
+
+        fireEvent.change(textarea, { target: { value: 'please run /rev on it', selectionStart: 15, selectionEnd: 15 } });
+
+        const option = await screen.findByRole('option');
+
+        fireEvent.click(option);
+        expect(textarea.value)
+            .toBe('please run /review on it');
+        expect(textarea.selectionStart)
+            .toBe('please run /review '.length);
+        expect(screen.queryByRole('listbox'))
+            .toBeNull();
+    });
+
+    it('closes the list when the caret leaves the word, so the arrow keys and Enter work as usual', async () => {
+        const onSend = vi.fn();
+        const textarea = renderComposer({ onSend, loadCommands: () => Promise.resolve(COMMANDS) });
+
+        fireEvent.change(textarea, { target: { value: 'please run /rev' } });
+        await screen.findByRole('listbox');
+        textarea.focus();
+        textarea.setSelectionRange(3, 3);
+        // React looks at the selection again when the press ends.
+        fireEvent.mouseUp(textarea);
+        expect(screen.queryByRole('listbox'))
+            .toBeNull();
+
+        fireEvent.keyDown(textarea, { key: 'Enter' });
+        expect(onSend)
+            .toHaveBeenCalledWith('please run /rev');
+    });
+
+    it('colors the commands it knows, anywhere in the text, and hides the copy from a screen reader', async () => {
+        const textarea = renderComposer({ loadCommands: () => Promise.resolve(COMMANDS) });
+        const readColored = (): (string | null)[] => {
+            const colored = document.querySelectorAll('.composer-highlight-command');
+
+            return Array.from(colored, element => element.textContent);
+        };
+
+        fireEvent.change(textarea, { target: { value: '/report then /review, not /etc/hosts or a/review' } });
+        await waitFor(() => {
+            expect(readColored())
+                .toEqual(['/report', '/review']);
+        });
+        expect(document.querySelector('.composer-highlight[aria-hidden="true"]'))
+            .not.toBeNull();
+        expect(textarea.className)
+            .toContain('has-commands');
+        expect(textarea.value)
+            .toBe('/report then /review, not /etc/hosts or a/review');
+
+        fireEvent.change(textarea, { target: { value: 'nothing here' } });
+        expect(document.querySelector('.composer-highlight'))
+            .toBeNull();
+        expect(textarea.className)
+            .not.toContain('has-commands');
+    });
+
     it('shows no list when nothing matches, and Enter sends the text', async () => {
         const onSend = vi.fn();
         const textarea = renderComposer({ onSend, loadCommands: () => Promise.resolve(COMMANDS) });
@@ -116,7 +177,7 @@ describe('Composer', () => {
             .toHaveBeenCalledWith('/zzz');
     });
 
-    it('attaches files dropped on the page, and ignores them while a turn runs', () => {
+    it('attaches files dropped on the page, also while a turn runs, and ignores them when attaching is off', () => {
         const onAttach = vi.fn();
         const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
         const dropFile = (): Event => {
@@ -136,6 +197,11 @@ describe('Composer', () => {
             .toHaveBeenCalledWith([file]);
 
         rerender(<Composer {...props} isRunning />);
+        dropFile();
+        expect(onAttach)
+            .toHaveBeenCalledTimes(2);
+
+        rerender(<Composer {...props} isRunning canAttach={false} />);
         onAttach.mockClear();
 
         // The browser must still not open the file in place of the app.
@@ -208,17 +274,23 @@ describe('Composer', () => {
             .toBeNull();
     });
 
-    it('says the drop is refused while a turn runs', () => {
+    it('takes a drop while a turn runs, and says so when attaching is off', () => {
         const props = { botName: 'CloudBot', isUploading: false, attachments: [], onSend: vi.fn(), onStop: vi.fn(), onAttach: vi.fn(), onRemoveAttachment: vi.fn() };
         const event = new Event('dragenter', { bubbles: true, cancelable: true });
 
         Object.defineProperty(event, 'dataTransfer', { value: { files: [], types: ['Files'] } });
-        render(<Composer {...props} isRunning />);
+        const { rerender } = render(<Composer {...props} isRunning />);
+
         act(() => {
             window.dispatchEvent(event);
         });
 
-        expect(screen.getByText('Wait for the reply to finish').parentElement?.className)
+        expect(screen.getByText('Drop to attach'))
+            .toBeTruthy();
+
+        rerender(<Composer {...props} isRunning canAttach={false} />);
+
+        expect(screen.getByText('Attaching files is off here').parentElement?.className)
             .toContain('is-refused');
     });
 
@@ -343,13 +415,13 @@ describe('Composer', () => {
             .toBe(true);
     });
 
-    it('disables the attach button while a turn runs', () => {
+    it('keeps the attach button on while a turn runs', () => {
         renderComposer({ isRunning: true });
 
         const attachButton = screen.getByRole('button', { name: 'Attach files' });
 
         expect(attachButton.hasAttribute('disabled'))
-            .toBe(true);
+            .toBe(false);
     });
 
     it('uses the file picker with the correct photo and video filters', () => {

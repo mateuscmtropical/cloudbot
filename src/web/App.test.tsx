@@ -46,6 +46,7 @@ vi.mock('./apiClient.ts', () => ({
     listUploads: vi.fn(() => Promise.resolve([])),
     // The provider picker in the header reads the provider. These tests have none.
     getBotProvider: vi.fn(() => Promise.reject(new Error('Provider route is not available.'))),
+    getBotUsage: vi.fn(() => Promise.reject(new Error('Provider route is not available.'))),
     listProviders: vi.fn(() => Promise.resolve([])),
     startProviderConnect: vi.fn(),
     switchBotProvider: vi.fn(),
@@ -1787,6 +1788,57 @@ describe('App thinking bubble', () => {
             expect(container.querySelector('.message.is-draft + .message.is-thinking'))
                 .not.toBeNull();
         });
+    });
+
+    it('names the background work, keeps the draft when only that work changes, and stops it on request', async () => {
+        vi.mocked(stopTurn)
+            .mockResolvedValue(undefined);
+        const { container, emit } = await renderApp();
+
+        emit({ type: 'turn', botId: 'bot-1', isRunning: true });
+        emit({ type: 'textDelta', botId: 'bot-1', text: 'I will' });
+        await waitFor(() => {
+            expect(container.querySelector('.message.is-draft'))
+                .not.toBeNull();
+        });
+        emit({ type: 'turn', botId: 'bot-1', isRunning: true, backgroundTasks: ['Build the app'], isSameReply: true });
+
+        expect(container.querySelector('.message.is-draft'))
+            .not.toBeNull();
+        expect(screen.getByText('1 task in the background'))
+            .toBeTruthy();
+
+        emit({ type: 'turn', botId: 'bot-1', isRunning: false, backgroundTasks: ['Build the app'] });
+
+        // The bot is free to talk, so the button of the message box is not Stop.
+        expect(screen.queryByRole('button', { name: 'Stop' }))
+            .toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Stop the background work' }));
+        expect(stopTurn)
+            .toHaveBeenLastCalledWith('bot-1', true);
+        emit({ type: 'turn', botId: 'bot-1', isRunning: false });
+        expect(screen.queryByText('1 task in the background'))
+            .toBeNull();
+    });
+
+    it('counts the subagents live, also after a new connection, and clears them when they end', async () => {
+        const { emit } = await renderApp();
+        const subagent = { id: 'a1', description: 'Read the logs', startedAt: Date.now(), isInBackground: true };
+
+        emit({ type: 'turn', botId: 'bot-1', isRunning: true, subagents: [subagent, { ...subagent, id: 'a2', description: 'Find the files' }], isSameReply: true });
+        expect(screen.getByText('2 subagents running'))
+            .toBeTruthy();
+        expect(screen.getByText('Find the files'))
+            .toBeTruthy();
+        emit({ type: 'turn', botId: 'bot-1', isRunning: false, subagents: [subagent] });
+        expect(screen.getByText('1 subagent running'))
+            .toBeTruthy();
+        expect(screen.queryByText('Find the files'))
+            .toBeNull();
+        // The first event of a connection after a restart of the server names no work.
+        emit({ type: 'turn', botId: 'bot-1', isRunning: false });
+        expect(screen.queryByText('1 subagent running'))
+            .toBeNull();
     });
 
     it('shows nothing in the gap between the final text and the end of the turn', async () => {

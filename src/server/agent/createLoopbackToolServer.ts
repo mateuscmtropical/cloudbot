@@ -51,6 +51,10 @@ interface LoopbackTurn {
     settingsPath: string;
     // Called for each tool_use block the CLI writes to its own stdout. Only a noted call can be decided or run.
     noteToolUse(toolUseId: string, toolName: string, input: unknown): void;
+    // Ends the review of a call whose reply the owner paused. The call can no longer run.
+    withdrawCall(toolUseId: string): void;
+    // The owner said something new, so a call the owner denied before may be asked again.
+    forgetRefusals(): void;
     // Writes a file into the turn folder with the turn's file mode, and returns its path.
     writeFile(name: string, text: string): string;
     // For an engine that reviews a call itself, such as Codex: the one tools/call with this id, name and input may run once.
@@ -81,6 +85,8 @@ interface CallState {
     decided: boolean;
     allowed: boolean;
     consumed: boolean;
+    // Aborted when the owner paused the reply that made this call, so its card closes and a late yes runs nothing.
+    withdrawal: AbortController;
 }
 
 interface TurnState {
@@ -106,6 +112,9 @@ const LABELLED_TOOLS = ['Bash', 'Task'];
 const APPROVE_TOOL_NAME = 'approve';
 const AGENT_TURN_ROOT = '/var/lib/cloudbot-turns';
 const MCP_PROTOCOL_VERSION = '2025-06-18';
+// The CLI ends a request to an HTTP server after 60 seconds, and the owner may take an hour to answer a card. This stays above
+// that hour, so the approval gate closes the question and not the CLI. Checked with claude 2.1.356.
+const OWNER_CALL_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 const SEEN_WAIT_MS = 2000;
 const SEEN_POLL_MS = 10;
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -314,9 +323,10 @@ async function decidePrompt(turn: TurnState, args: { tool_name: string; input: u
         return refuse(REPEATED_REFUSAL_REASON);
     }
 
-    const decision = await decideCall(turn.grant.reviewToolCall, { toolName, input: args.input }, turn.controller.signal);
+    const reviewSignal = AbortSignal.any([turn.controller.signal, call.withdrawal.signal]);
+    const decision = await decideCall(turn.grant.reviewToolCall, { toolName, input: args.input }, reviewSignal);
 
-    if (isReleasedNow(turn)) {
+    if (isReleasedNow(turn) || call.withdrawal.signal.aborted) {
         return refuse(TURN_ENDED_REASON);
     }
 
@@ -708,7 +718,7 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
             const settingsPath = join(folder, 'settings.json');
             const state: TurnState = { grant, calls: new Map(), refusedCalls: new Set(), preApprovedCalls: [], folder, fileMode, isReleased: false, controller: new AbortController() };
             const headers = { Authorization: `Bearer ${token}` };
-            const loopbackServer = { [serverName]: { type: 'http', url: `${baseUrl}/mcp`, headers } };
+            const loopbackServer = { [serverName]: { type: 'http', url: `${baseUrl}/mcp`, headers, timeout: OWNER_CALL_TIMEOUT_MS } };
             const remoteNames = Object.keys(grant.remoteServers ?? {});
             const mcpConfig = { mcpServers: { ...grant.remoteServers, ...loopbackServer } };
             // Every built-in and every MCP server is an ask rule, so the prompt tool decides each call.
@@ -732,8 +742,20 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
                 noteToolUse(toolUseId: string, toolName: string, input: unknown): void {
                     // The first report of an id is the one that counts. A repeat cannot change the name or the input.
                     if (!state.calls.has(toolUseId)) {
-                        state.calls.set(toolUseId, { toolName: normalizeToolName(toolName), inputKey: inputKeyOf(input), decided: false, allowed: false, consumed: false });
+                        state.calls.set(toolUseId, { toolName: normalizeToolName(toolName), inputKey: inputKeyOf(input), decided: false, allowed: false, consumed: false, withdrawal: new AbortController() });
                     }
+                },
+                withdrawCall(toolUseId: string): void {
+                    const call = state.calls.get(toolUseId);
+
+                    if (call !== undefined) {
+                        call.decided = true;
+                        call.allowed = false;
+                        call.withdrawal.abort();
+                    }
+                },
+                forgetRefusals(): void {
+                    state.refusedCalls.clear();
                 },
                 writeFile(name: string, text: string): string {
                     const path = join(folder, name);
@@ -746,7 +768,7 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
                 allowCall(toolUseId: string, toolName: string, input: unknown): void {
                     // An id that is known already keeps its first state, so a second allow cannot reopen a used call.
                     if (!state.calls.has(toolUseId)) {
-                        state.calls.set(toolUseId, { toolName, inputKey: inputKeyOf(input), decided: true, allowed: true, consumed: false });
+                        state.calls.set(toolUseId, { toolName, inputKey: inputKeyOf(input), decided: true, allowed: true, consumed: false, withdrawal: new AbortController() });
                     }
                 },
                 mcpUrl: `${baseUrl}/mcp`,

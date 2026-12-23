@@ -19,6 +19,10 @@ interface ProviderPickerProps {
     changeCount?: number;
     // The sign-in of a provider runs in the chat of this bot. The app shows that chat.
     onOpenSetupChat: (setupBotId: string) => void;
+    // Called once the server has saved another provider for the bot.
+    onProviderChanged?: (() => void) | undefined;
+    // Goes up each time the owner asks for the plan usage from the chat.
+    usageRequestId?: number | undefined;
     // Closes the menu around the picker.
     onClose: () => void;
 }
@@ -32,7 +36,7 @@ const PERMISSION_NOTES: Record<PermissionMode, string> = {
 };
 
 // The provider, model, effort and permissions of a bot. Every choice saves at once. The menu stays open, so the owner sees it land.
-function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onClose }: ProviderPickerProps): ReactElement {
+function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onProviderChanged, usageRequestId, onClose }: ProviderPickerProps): ReactElement {
     const [summary, setSummary] = useState<BotProviderSummary | undefined>(undefined);
     const [summaryState, setSummaryState] = useState<ListState>('loading');
     const [providers, setProviders] = useState<ProviderChoiceSummary[]>([]);
@@ -139,6 +143,12 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onClo
         const shown = { ...current, provider: provider.id, label: provider.label, model: null, modelOptions: [], effortOptions: [], selectedModel: null, selectedEffort: null };
 
         applyChange(shown, request, 'The provider could not be changed.');
+        request
+            .then(() => {
+                onProviderChanged?.();
+            })
+            // applyChange shows the failure.
+            .catch(() => undefined);
     }
 
     function handleModel(model: string | null): void {
@@ -235,7 +245,7 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onClo
                                     )}
                         </PopoverMenuSection>
                     )}
-            <ProviderUsagePanel isOpen={isOpen} />
+            <ProviderUsagePanel isOpen={isOpen} currentProvider={current.provider} usageRequestId={usageRequestId} />
             <WorkPicker botId={botId} providers={providers} refreshKey={[current.provider, changeCount, isOpen].join(':')} />
             <PopoverMenuSection title="Permissions">
                 <Field label="Mode" isInline>

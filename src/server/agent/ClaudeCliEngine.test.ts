@@ -10,7 +10,7 @@ import type { ChildProcess } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { AgentEvent } from './AgentEvent.ts';
-import type { TurnRequest } from './AgentRunner.ts';
+import type { TurnMessage, TurnRequest } from './AgentRunner.ts';
 import { buildCliArguments, buildUserMessage, ClaudeCliEngine, noProxyValues } from './ClaudeCliEngine.ts';
 import type { SpawnFunction } from './ClaudeCliEngine.ts';
 import { buildCliDisallowedTools } from './buildCliDisallowedTools.ts';
@@ -72,6 +72,8 @@ function makeLoopback(): { loopback: LoopbackToolServer; grants: LoopbackTurnGra
         noteToolUse(toolUseId: string, toolName: string): void {
             notes.push(`${toolUseId}:${toolName}`);
         },
+        withdrawCall: () => undefined,
+        forgetRefusals: () => undefined,
         writeFile(name: string): string {
             return join(folder, name);
         },
@@ -589,9 +591,9 @@ describe('ClaudeCliEngine process handling', () => {
             expect(inbox.deliver)
                 .toBeDefined();
         });
-        const deliver = inbox.deliver as (text: string) => boolean;
+        const deliver = inbox.deliver as (message: TurnMessage) => boolean;
 
-        expect(deliver('Also check the weather.'))
+        expect(deliver({ text: 'Also check the weather.' }))
             .toBe(true);
         await vi.waitFor(() => {
             expect(inputLines)
@@ -622,7 +624,7 @@ describe('ClaudeCliEngine process handling', () => {
         });
         expect(inbox.deliver)
             .toBeUndefined();
-        expect(deliver('Too late.'))
+        expect(deliver({ text: 'Too late.' }))
             .toBe(false);
         child.stdout.end();
         child.emit('exit', 0);
@@ -798,6 +800,8 @@ describe('ClaudeCliEngine process handling', () => {
                 mcpConfigPath: '/t/mcp.json',
                 settingsPath: '/t/settings.json',
                 noteToolUse: () => undefined,
+                withdrawCall: () => undefined,
+                forgetRefusals: () => undefined,
                 writeFile(name: string, text: string): string {
                     written.set(name, text);
 

@@ -1,7 +1,7 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
-import type { BotSummary, ChatEvent, ChatMessage, ChatPersonCredentialsEvent, ChatWebhookUrlEvent } from '../shared/chatTypes.ts';
+import type { BotSummary, ChatEvent, ChatMessage, ChatPersonCredentialsEvent, ChatWebhookUrlEvent, RunningSubagent } from '../shared/chatTypes.ts';
 import type { ChannelDetail, ChannelSettings, ChannelSummary } from '../shared/channelTypes.ts';
 import type { MascotLook } from '../shared/mascot.ts';
 import type { MessageSearchHit } from '../shared/searchTypes.ts';
@@ -79,6 +79,13 @@ interface FinishedTurn {
 interface FocusMessage {
     id: string;
     sequence?: number;
+}
+
+// The subagents of a bot and its other work beside the chat. The line above the message box names them.
+interface BackgroundWork {
+    botId: string;
+    tasks: string[];
+    subagents: RunningSubagent[];
 }
 
 // The tool a bot is using now. Only the thinking bubble reads it.
@@ -171,6 +178,8 @@ function App(): ReactElement {
     const [runningBotId, setRunningBotId] = useState<string | undefined>(undefined);
     // The bot whose turn is running, read by the turn event handler. The state above is for rendering.
     const runningBotIdRef = useRef<string | undefined>(undefined);
+    // What the chat on screen still does in the background, as its last turn event said.
+    const [backgroundWork, setBackgroundWork] = useState<BackgroundWork | undefined>(undefined);
     // The bot the owner pressed Stop for. Its turn ending is not a finish, so it shows no done face.
     const stoppedBotIdRef = useRef<string | undefined>(undefined);
     // A turn that ended just now. It drives the done face for a moment, and each end is a new object.
@@ -752,6 +761,13 @@ function App(): ReactElement {
                 return;
             }
 
+            setBackgroundWork({ botId: event.botId, tasks: event.backgroundTasks ?? [], subagents: event.subagents ?? [] });
+
+            // Only the work beside the reply changed, so the draft and the running state stay.
+            if (event.isSameReply === true) {
+                return;
+            }
+
             dropPendingDraft();
             draftStore.set(EMPTY_DRAFT);
             setActiveTool(current => (current?.botId === event.botId ? undefined : current));
@@ -1190,6 +1206,19 @@ function App(): ReactElement {
             stoppedBotIdRef.current = undefined;
             setErrorText('Could not stop the bot.');
         });
+    }
+
+    function handleStopBackgroundWork(): void {
+        if (chatId === undefined) {
+            return;
+        }
+
+        stoppedBotIdRef.current = chatId;
+        stopTurn(chatId, true)
+            .catch(() => {
+                stoppedBotIdRef.current = undefined;
+                setErrorText('Could not stop the background work.');
+            });
     }
 
     function handleAttach(files: File[]): void {
@@ -1736,6 +1765,9 @@ function App(): ReactElement {
                                     }}
                                     onSend={handleSend}
                                     onStop={handleStop}
+                                    backgroundTasks={backgroundWork?.botId === chatId ? backgroundWork?.tasks : undefined}
+                                    subagents={backgroundWork?.botId === chatId ? backgroundWork?.subagents : undefined}
+                                    onStopBackgroundWork={handleStopBackgroundWork}
                                     onAttach={handleAttach}
                                 />
                             </div>

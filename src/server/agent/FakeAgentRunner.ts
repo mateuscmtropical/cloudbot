@@ -1,5 +1,5 @@
 import type { AgentEvent } from './AgentEvent.ts';
-import type { AgentRunner, TurnRequest } from './AgentRunner.ts';
+import type { AgentRunner, TurnMessage, TurnRequest } from './AgentRunner.ts';
 
 interface ScriptedAgentStep {
     event: AgentEvent;
@@ -80,8 +80,9 @@ class FakeAgentRunner implements AgentRunner {
             return events;
         }
 
-        inbox.deliver = (text: string): boolean => {
-            this.deliveredTexts.push(text);
+        inbox.deliver = (message: TurnMessage): boolean => {
+            this.deliveredTexts.push(message.text);
+            message.onRead?.();
 
             return true;
         };

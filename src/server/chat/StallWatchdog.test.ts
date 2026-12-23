@@ -91,6 +91,36 @@ describe('StallWatchdog', () => {
             .toHaveBeenCalledTimes(1);
     });
 
+    it('does not count the time of background work, and counts again once it ends', async () => {
+        const onStall = vi.fn();
+        const watch = new StallWatchdog(onStall);
+
+        watch.start();
+        // Each change of the work is reported, so the same state comes more than once.
+        watch.setBackgroundWork(true);
+        watch.setBackgroundWork(true);
+        watch.touch();
+        await vi.advanceTimersByTimeAsync(3 * STALL_MS);
+        // A card of the background work opens and closes.
+        watch.setWaitingOnOwner(true);
+        watch.setWaitingOnOwner(false);
+        await vi.advanceTimersByTimeAsync(3 * STALL_MS);
+
+        expect(onStall)
+            .not.toHaveBeenCalled();
+
+        watch.setBackgroundWork(false);
+        await vi.advanceTimersByTimeAsync(STALL_MS - 1);
+
+        expect(onStall)
+            .not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(1);
+
+        expect(onStall)
+            .toHaveBeenCalledTimes(1);
+    });
+
     it('never fires after it is stopped', async () => {
         const onStall = vi.fn();
         const watch = new StallWatchdog(onStall);

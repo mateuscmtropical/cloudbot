@@ -227,8 +227,9 @@ function submitSecret(botId: string, messageId: string, value: string): Promise<
     return postJson<ChatMessage>(path, { value });
 }
 
-async function stopTurn(botId: string): Promise<void> {
-    const path = botPath(botId, '/stop');
+// Ends the reply. With endsBackgroundWork it ends the work beside the reply too.
+async function stopTurn(botId: string, endsBackgroundWork = false): Promise<void> {
+    const path = botPath(botId, endsBackgroundWork ? '/stop?scope=all' : '/stop');
     const response = await fetch(path, { method: 'POST' });
 
     ensureOk(response, path);
@@ -580,6 +581,11 @@ function getProviderUsage(): Promise<ProviderUsageSummary[]> {
     return requestJson<ProviderUsageSummary[]>(`${API_ROOT}/providers/usage`, {});
 }
 
+// The plan usage of the provider a bot runs on now.
+function getBotUsage(botId: string): Promise<ProviderUsageSummary> {
+    return requestJson<ProviderUsageSummary>(`${API_ROOT}/bots/${encodeURIComponent(botId)}/usage`, {});
+}
+
 // Starts connecting a provider in the setup chat. The answer names the bot whose chat holds the sign-in.
 function startProviderConnect(provider: string): Promise<ProviderConnectResponse> {
     return postJson<ProviderConnectResponse>(`${API_ROOT}/providers/connect`, { provider });
@@ -880,6 +886,7 @@ export {
     getBotProvider,
     listSlashCommands,
     getModelSettings,
+    getBotUsage,
     getProviderUsage,
     listProviders,
     startProviderConnect,

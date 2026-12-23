@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v4';
 
 import type { ToolCallDecision } from './AgentRunner.ts';
+import { DEFAULT_APPROVAL_TIMEOUT_MS } from '../approvals/ApprovalGate.ts';
 import type { LoopbackTool, LoopbackToolServer, LoopbackTurn, LoopbackTurnGrant } from './createLoopbackToolServer.ts';
 import { startLoopbackToolServer } from './createLoopbackToolServer.ts';
 
@@ -261,6 +262,56 @@ describe('loopback tool server', () => {
             .toEqual({ behavior: 'deny', message: 'The owner already denied this same action in this turn, so it was not asked again. Do not try it again. Tell the owner what you wanted to do and why.' });
         expect(review)
             .toHaveBeenCalledTimes(1);
+        turn.release();
+    });
+
+    it('asks again for a denied call once the owner has said something new', async () => {
+        const review = vi.fn((): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: false, reason: 'The owner denied this action.', isOwnerDenial: true }));
+        const turn = server.grantTurn({ tools: [], reviewToolCall: review });
+
+        turn.noteToolUse('toolu_first', 'Bash', { command: 'rm -rf build' });
+        await postMcp(turn, promptCall({ tool_name: 'Bash', input: { command: 'rm -rf build' }, tool_use_id: 'toolu_first' }));
+        turn.forgetRefusals();
+        turn.noteToolUse('toolu_second', 'Bash', { command: 'rm -rf build' });
+        await postMcp(turn, promptCall({ tool_name: 'Bash', input: { command: 'rm -rf build' }, tool_use_id: 'toolu_second' }));
+
+        expect(review)
+            .toHaveBeenCalledTimes(2);
+        turn.release();
+    });
+
+    it('ends the review of a withdrawn call and refuses it, even when a yes comes late', async () => {
+        const handler = vi.fn(() => Promise.resolve({ content: [] }));
+        const signals: AbortSignal[] = [];
+        const turn = server.grantTurn({
+            tools: [{ ...echoTool(), handler }],
+            reviewToolCall: (_call, signal) => {
+                signals.push(signal);
+
+                return new Promise((resolve) => {
+                    signal.addEventListener('abort', () => {
+                        resolve({ isAllowed: true });
+                    });
+                });
+            },
+        });
+
+        turn.noteToolUse(TOOL_CALL_ID, 'mcp__cloudbot__echo', { text: 'hi' });
+        const prompting = postMcp(turn, promptCall({ tool_name: 'mcp__cloudbot__echo', input: { text: 'hi' }, tool_use_id: TOOL_CALL_ID }));
+
+        await vi.waitFor(() => {
+            expect(signals)
+                .toHaveLength(1);
+        });
+        turn.withdrawCall(TOOL_CALL_ID);
+        const prompt = await prompting;
+
+        await postMcp(turn, toolCall('echo', { text: 'hi' }, TOOL_CALL_ID));
+
+        expect(resultText(prompt.json))
+            .toMatchObject({ behavior: 'deny' });
+        expect(handler)
+            .not.toHaveBeenCalled();
         turn.release();
     });
 
@@ -539,6 +590,18 @@ describe('loopback tool server', () => {
         expect(settings.permissions.ask)
             .toEqual(expect.arrayContaining(['Bash', 'Read', 'Task', 'Agent', 'mcp__cloudbot', 'mcp__linear']));
         expect(settings.hooks)
+            .toBeUndefined();
+        turn.release();
+    });
+
+    // Without a timeout of its own, the CLI ends the request of an open approval card after 60 seconds.
+    it('lets a call wait longer than an approval card stays open', () => {
+        const turn = server.grantTurn({ tools: [], reviewToolCall: allowingReview(), remoteServers: { linear: { type: 'http', url: 'https://mcp.example' } } });
+        const config = JSON.parse(readFileSync(turn.mcpConfigPath, 'utf8')) as { mcpServers: Record<string, { timeout?: number }> };
+
+        expect(config.mcpServers[SERVER_NAME]?.timeout)
+            .toBeGreaterThan(DEFAULT_APPROVAL_TIMEOUT_MS);
+        expect(config.mcpServers.linear?.timeout)
             .toBeUndefined();
         turn.release();
     });

@@ -71,10 +71,12 @@ interface ProviderUsageWindow {
     resetsText: string | null;
 }
 
-// The plan usage of one connected provider. No windows means the provider has no usage source.
+// The plan usage of one connected provider.
 interface ProviderUsageSummary {
     provider: string;
     label: string;
+    // False when CloudBot has no way to read the usage of this provider. True with no windows means that it could not be read now.
+    hasSource: boolean;
     windows: ProviderUsageWindow[];
 }
 

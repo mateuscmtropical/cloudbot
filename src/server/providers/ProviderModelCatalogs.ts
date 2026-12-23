@@ -36,6 +36,11 @@ class ProviderModelCatalogs {
         return this.commands.get(provider) ?? [];
     }
 
+    // False until the CLI of the provider has listed its commands with the sign-in it uses now.
+    hasCommands(provider: ProviderId): boolean {
+        return this.commands.has(provider);
+    }
+
     setCommands(provider: ProviderId, commands: CliCommand[], revision: number): void {
         if (revision === this.revision(provider)) {
             this.commands.set(provider, commands);

@@ -5,6 +5,8 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { PassThrough } from 'node:stream';
 
+import { AcpInbox } from './AcpInbox.ts';
+import type { AcpMidTurnMethod } from './AcpInbox.ts';
 import type { AgentEvent } from './AgentEvent.ts';
 import type { AgentRunner, ToolCall, ToolCallDecision, TurnRequest } from './AgentRunner.ts';
 import { signalProcessTree } from './ClaudeCliEngine.ts';
@@ -14,7 +16,7 @@ import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 import { prepareAgentWorkspace } from './prepareAgentWorkspace.ts';
 import { readAcpModelCatalog } from './readAcpModelCatalog.ts';
 import { childPath } from '../childEnvironment.ts';
-import { readCliCommands } from '../providers/cliCommands.ts';
+import { readCliCommands, readCommandName } from '../providers/cliCommands.ts';
 import type { ProviderModelCatalog, ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
 import type { ProviderId } from '../providers/providerIds.ts';
 
@@ -33,6 +35,13 @@ interface AcpEngineOptions {
     askModeId?: string | undefined;
     // The session modes of the owner's other choices, for a CLI that takes them over ACP. Others read CLOUDBOT_PERMISSION_MODE in docker/cloudbot-provider.
     runModeIds?: Partial<Record<PermissionMode, string>> | undefined;
+    // The mode that does the work, for a CLI whose commands can leave the session in another one, such as /plan of Copilot. Each turn starts in it.
+    workModeId?: string | undefined;
+    // The agent answers a command before it runs it, such as OpenCode. See FINISH_COMMAND_PROMPT.
+    answersCommandsEarly?: boolean | undefined;
+    // How the agent takes a message while its prompt runs, for one that does not say so when it starts. Unset and not said means
+    // that it takes none, so the messages wait and run together in the next turn.
+    midTurnMethod?: AcpMidTurnMethod | undefined;
     // The provider whose catalog this agent reports after creating or loading a session.
     provider?: ProviderId | undefined;
     modelCatalogs?: ProviderModelCatalogs | undefined;
@@ -85,10 +94,22 @@ interface PendingRequest {
     resolve: (message: AcpMessage) => void;
 }
 
+// A turn, a check of the sign-in, or a read of the slash commands. The last two open a session and send no prompt.
+type ProcessPurpose = 'turn' | 'check' | 'commands';
+
 const ACP_PROTOCOL_VERSION = 1;
 const DEFAULT_REVIEW_TIMEOUT_MS = 65 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 120 * 1000;
 const AUTHENTICATE_TIMEOUT_MS = 30 * 1000;
+// How long an agent may take to list its slash commands after it opened a session. They come within a second.
+const COMMANDS_TIMEOUT_MS = 10 * 1000;
+// Goes after the rules of the bot when they are sent alone, before a command.
+const RULES_ONLY_PROMPT = 'These are your rules in this chat. The first message of the owner comes next. Use no tool now, and answer only with OK.';
+// Follows a command that the agent answered before it ran it. The agent takes it into the same run, so its answer comes when the
+// command is done and the process does not end before that.
+const FINISH_COMMAND_PROMPT = 'Finish what the command above asks. If it is done already, say so in one short line.';
+// The only command OpenCode finishes before it answers without a usage.
+const COMPACT_COMMAND = 'compact';
 // Mode names that approve tool calls without asking, such as yolo, auto, autoEdit or accept-edits.
 const SELF_APPROVING_MODE = /yolo|auto|accept|bypass|allow|trust/i;
 const CANCEL_GRACE_MS = 8000;
@@ -333,7 +354,7 @@ class AcpEngine implements AgentRunner {
             : this.options.loopback.grantTurn({ tools, reviewToolCall, disallowedTools: request.disallowedTools, offersPromptTool: false, reviewsEachCall: true });
 
         try {
-            yield* this.runProcess(request, toolTurn, reviewToolCall, false);
+            yield* this.runProcess(request, toolTurn, reviewToolCall, 'turn');
         } finally {
             toolTurn?.release();
         }
@@ -346,7 +367,7 @@ class AcpEngine implements AgentRunner {
         const events: AgentEvent[] = [];
 
         // The events are an async iterator, so `for await` is the only loop form that fits.
-        for await (const event of this.runProcess(request, undefined, deny, true)) {
+        for await (const event of this.runProcess(request, undefined, deny, 'check')) {
             events.push(event);
         }
 
@@ -359,7 +380,22 @@ class AcpEngine implements AgentRunner {
         return failure?.type === 'turn_error' && failure.message.includes('not signed in') ? false : undefined;
     }
 
-    private async* runProcess(request: TurnRequest, toolTurn: LoopbackTurn | undefined, reviewToolCall: NonNullable<TurnRequest['reviewToolCall']>, isCheck: boolean): AsyncGenerator<AgentEvent> {
+    // Opens a session without a prompt and waits for the slash commands the agent lists in it. handleUpdate keeps them.
+    async loadCommands(): Promise<void> {
+        // The agent user cannot enter the data folder, so this runs in /tmp, which holds nothing of the bots.
+        const workspaceDir = this.options.launch === undefined ? this.options.homeFor('setup') : '/tmp';
+        const request = { botId: 'setup', workspaceDir, prompt: '', abortSignal: new AbortController().signal };
+        const deny = (): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: false, reason: REVIEW_FAILED_REASON });
+
+        // The process ends with its events, and only an error matters. The events are an async iterator, so `for await` is the only loop form that fits.
+        for await (const event of this.runProcess(request, undefined, deny, 'commands')) {
+            if (event.type === 'turn_error') {
+                throw new Error(event.message);
+            }
+        }
+    }
+
+    private async* runProcess(request: TurnRequest, toolTurn: LoopbackTurn | undefined, reviewToolCall: NonNullable<TurnRequest['reviewToolCall']>, purpose: ProcessPurpose): AsyncGenerator<AgentEvent> {
         const modelRevision = this.options.provider === undefined || this.options.modelCatalogs === undefined
             ? undefined
             : request.providerModelRevision ?? this.options.modelCatalogs.revision(this.options.provider);
@@ -418,6 +454,15 @@ class AcpEngine implements AgentRunner {
         let currentSessionId = '';
         // A loaded session replays its history as updates. Those were shown before, so they are dropped.
         let isLoading = false;
+        // Set once the session is in its asking mode. An agent such as Vibe may still report the mode it started in before that.
+        let isModeSet = false;
+        // The rules of the bot go in alone before a command that opens a session. The reply to them is not shown.
+        let isSendingRules = false;
+        // A command such as compact can end without a word. The chat then says that it ran.
+        let hasOutput = false;
+        // Takes the messages the owner sends while the prompt runs. Unset when the agent has no way for that.
+        let midTurn: AcpInbox | undefined;
+        const commandsListed = Promise.withResolvers<true>();
         const knownCalls = new Map<string, AcpToolCall>();
         const remember = (toolCall: AcpToolCall): void => {
             if (toolCall.toolCallId !== undefined) {
@@ -431,6 +476,12 @@ class AcpEngine implements AgentRunner {
         // ACP sends a reply only in chunks. The chat shows them live and saves only full text, so the chunks are
         // joined and sent as one text before the next other event.
         const reply = { text: '' };
+        const endReply = (): void => {
+            if (!queue.writableEnded && reply.text !== '') {
+                queue.write({ type: 'text', text: reply.text });
+                reply.text = '';
+            }
+        };
         const push = (event: AgentEvent): void => {
             if (queue.writableEnded) {
                 return;
@@ -438,9 +489,8 @@ class AcpEngine implements AgentRunner {
 
             if (event.type === 'text_delta') {
                 reply.text = `${reply.text}${event.text}`;
-            } else if (event.type !== 'activity' && reply.text !== '') {
-                queue.write({ type: 'text', text: reply.text });
-                reply.text = '';
+            } else if (event.type !== 'activity') {
+                endReply();
             }
 
             queue.write(event);
@@ -475,6 +525,14 @@ class AcpEngine implements AgentRunner {
 
             permissionCount += 1;
 
+            if (isSendingRules) {
+                const refusalId = pickOption(options, false);
+
+                send({ id, result: { outcome: refusalId === undefined ? { outcome: 'cancelled' } : { outcome: 'selected', optionId: refusalId } } });
+
+                return;
+            }
+
             const isOverLimit = request.maxSteps !== undefined && permissionCount > request.maxSteps;
             const isProtected = namesProtectedFolder(toolCall, this.options.protectedFolders ?? []);
             const reviewed = toReviewedCall(toolCall);
@@ -495,6 +553,7 @@ class AcpEngine implements AgentRunner {
 
             if (isOverLimit) {
                 push({ type: 'turn_limit', limit: 'steps' });
+                midTurn?.stopReading();
                 send({ method: 'session/cancel', params: { sessionId: currentSessionId } });
             }
         };
@@ -505,9 +564,10 @@ class AcpEngine implements AgentRunner {
 
             // An agent lists its slash commands when a session opens, also while it loads an old one.
             if (kind === 'available_commands_update' && this.options.provider !== undefined && modelRevision !== undefined) {
-                const commands = readCliCommands(update.availableCommands);
+                const commands = readCliCommands(update.availableCommands, this.options.provider);
 
                 this.options.modelCatalogs?.setCommands(this.options.provider, commands, modelRevision);
+                commandsListed.resolve(true);
             }
 
             if (isLoading) {
@@ -518,10 +578,16 @@ class AcpEngine implements AgentRunner {
             // question, so the process is killed before it runs one.
             const newMode = kind === 'current_mode_update' ? readString(update, 'currentModeId') : (kind === 'config_option_update' ? readModeId(update) : undefined);
 
-            if (permissionMode === 'ask' && newMode !== undefined && newMode !== this.options.askModeId && SELF_APPROVING_MODE.test(newMode)) {
+            if (permissionMode === 'ask' && isModeSet && newMode !== undefined && newMode !== this.options.askModeId && SELF_APPROVING_MODE.test(newMode)) {
                 push({ type: 'turn_error', message: `${this.options.label} switched to a mode that runs tools without asking, so the turn was stopped.`, isUsageLimit: false });
                 queue.end();
                 signalChild(child, 'KILL');
+
+                return;
+            }
+
+            if (isSendingRules) {
+                push({ type: 'activity' });
 
                 return;
             }
@@ -531,6 +597,7 @@ class AcpEngine implements AgentRunner {
                 const text = readString(content, 'text');
 
                 if (text !== undefined) {
+                    hasOutput = hasOutput || text.trim() !== '';
                     push({ type: 'text_delta', text });
                 }
 
@@ -541,6 +608,7 @@ class AcpEngine implements AgentRunner {
                 const toolCall = update as AcpToolCall;
 
                 remember(toolCall);
+                hasOutput = true;
                 const reviewed = toReviewedCall(toolCall);
 
                 push({ type: 'tool_started', toolUseId: toolCall.toolCallId ?? '', toolName: reviewed.toolName, input: reviewed.input });
@@ -585,17 +653,30 @@ class AcpEngine implements AgentRunner {
             const params = message.params ?? {};
 
             if (message.method === 'session/update') {
+                const update = readRecord(params.update);
+
+                midTurn?.noteUpdate(update);
                 handleUpdate(params);
 
                 return;
             }
 
             if (message.id === undefined) {
+                midTurn?.noteNotification(message.method ?? '', params);
+
                 return;
             }
 
             if (message.method === 'session/request_permission') {
                 void answerPermission(message.id, params);
+
+                return;
+            }
+
+            const waitingMessages = midTurn?.answerRequest(message.method ?? '', params);
+
+            if (waitingMessages !== undefined) {
+                send({ id: message.id, result: waitingMessages });
 
                 return;
             }
@@ -606,6 +687,7 @@ class AcpEngine implements AgentRunner {
 
         const stop = async (): Promise<void> => {
             reviewController.abort();
+            midTurn?.stopReading();
 
             if (currentSessionId !== '') {
                 send({ method: 'session/cancel', params: { sessionId: currentSessionId } });
@@ -749,6 +831,14 @@ class AcpEngine implements AgentRunner {
                 }
             }
 
+            const { workModeId } = this.options;
+
+            if (workModeId !== undefined && startMode !== workModeId && listedModeIds.includes(workModeId)) {
+                await call('session/set_mode', { sessionId, modeId: workModeId });
+            }
+
+            isModeSet = true;
+
             const requestedModel = request.model;
 
             if (requestedModel !== undefined && modelCatalog !== undefined) {
@@ -818,17 +908,44 @@ class AcpEngine implements AgentRunner {
                 }
             }
 
-            // A command goes without the rules of the bot, so it needs a session that has them. This one is not reported, so
-            // the next message starts a session with the rules.
-            if (request.isCommand === true && isNewSession) {
-                push({ type: 'turn_error', message: `${this.options.label} can run a command only after the first message of a chat. Send a normal message first.`, isUsageLimit: false });
+            const failWith = (error: { message?: string }): void => {
+                const isUsageLimit = /limit|quota|rate/i.test(error.message ?? '');
 
-                return;
+                push({ type: 'turn_error', message: isUsageLimit ? `${this.options.label} reached its usage limit.` : `${this.options.label} stopped with an error.`, isUsageLimit });
+            };
+
+            // An agent runs a command only when nothing stands in front of it. So in a new session the rules of the bot go in
+            // first, as a prompt of their own. A session that did not take them is not reported, so the next message starts one.
+            if (request.isCommand === true && isNewSession && request.systemPrompt !== undefined) {
+                isSendingRules = true;
+                const prepared = await call('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${request.systemPrompt}\n\n${RULES_ONLY_PROMPT}` }] }, 0);
+
+                isSendingRules = false;
+
+                if (request.abortSignal.aborted) {
+                    return;
+                }
+
+                if (prepared.error !== undefined) {
+                    failWith(prepared.error);
+
+                    return;
+                }
+
+                if (prepared.result?.stopReason === 'cancelled') {
+                    push({ type: 'turn_error', message: `${this.options.label} could not start this chat with a command. Send a normal message first.`, isUsageLimit: false });
+
+                    return;
+                }
             }
 
             push({ type: 'session', sessionId });
 
-            if (isCheck) {
+            if (purpose === 'commands') {
+                await withTimeout(commandsListed.promise, COMMANDS_TIMEOUT_MS, true);
+            }
+
+            if (purpose !== 'turn') {
                 return;
             }
 
@@ -842,15 +959,35 @@ class AcpEngine implements AgentRunner {
                 return;
             }
 
-            const prompted = await call('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${instructions}${request.prompt}` }, ...images] }, 0);
+            const saysSteering = readRecord(readRecord(initialized.result?._meta).steering).supported === true
+                || readRecord(readRecord(capabilities._meta).steering).supported === true;
+            const midTurnMethod = saysSteering ? 'steering' : this.options.midTurnMethod;
+
+            if (request.inbox !== undefined && midTurnMethod !== undefined) {
+                midTurn = new AcpInbox({ method: midTurnMethod, sessionId, inbox: request.inbox, canImage, call: (method, params) => call(method, params), exited, onNewReply: endReply });
+            }
+
+            const prompting = call('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${instructions}${request.prompt}` }, ...images] }, 0);
+
+            midTurn?.open();
+            const firstAnswer = await prompting;
+            // A finished run always reports its usage, so an answer without one came before the run.
+            const isAnsweredEarly = this.options.answersCommandsEarly === true && request.isCommand === true && readCommandName(request.prompt) !== COMPACT_COMMAND
+                && firstAnswer.result?.stopReason === 'end_turn' && firstAnswer.result.usage === undefined && !request.abortSignal.aborted;
+            const prompted = isAnsweredEarly
+                ? await call('session/prompt', { sessionId, prompt: [{ type: 'text', text: FINISH_COMMAND_PROMPT }] }, 0)
+                : firstAnswer;
+
+            await midTurn?.close(prompted.error !== undefined || prompted.result?.stopReason === 'cancelled' || request.abortSignal.aborted);
 
             if (prompted.error !== undefined) {
-                const reason = prompted.error.message ?? '';
-                const isUsageLimit = /limit|quota|rate/i.test(reason);
-
-                push({ type: 'turn_error', message: isUsageLimit ? `${this.options.label} reached its usage limit.` : `${this.options.label} stopped with an error.`, isUsageLimit });
+                failWith(prompted.error);
 
                 return;
+            }
+
+            if (request.isCommand === true && !hasOutput && !request.abortSignal.aborted) {
+                push({ type: 'text', text: `${this.options.label} ran /${readCommandName(request.prompt) ?? ''}.` });
             }
 
             push({ type: 'turn_finished' });

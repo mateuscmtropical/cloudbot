@@ -11,6 +11,7 @@ import { AppProxy } from '../apps/AppProxy.ts';
 import type { AgentEvent } from './AgentEvent.ts';
 import type { ToolCall, TurnInbox } from './AgentRunner.ts';
 import { CodexEngine } from './CodexEngine.ts';
+import { ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
 import { CODEX_PROTOCOL_VERSION } from './codexProtocol.ts';
 import { startLoopbackToolServer } from './createLoopbackToolServer.ts';
 import type { LoopbackToolServer } from './createLoopbackToolServer.ts';
@@ -202,7 +203,7 @@ describe.skipIf(CODEX_PATH === '')('Codex canary for a message during a turn', (
             abortSignal: new AbortController().signal,
             // The turn is surely running while the review waits, so the message arrives in the middle of it.
             reviewToolCall: async () => {
-                const isDelivered = await inbox.deliver?.(STEER_TEXT);
+                const isDelivered = await inbox.deliver?.({ text: STEER_TEXT });
 
                 delivered.push(isDelivered === true);
 
@@ -224,6 +225,50 @@ describe.skipIf(CODEX_PATH === '')('Codex canary for a message during a turn', (
             .toContain(STEER_TEXT);
         expect(inbox.deliver)
             .toBeUndefined();
+        model.close();
+        rmSync(folder, { recursive: true, force: true });
+    }, 120000);
+});
+
+describe.skipIf(CODEX_PATH === '')('Codex canary for the slash commands', () => {
+    it('lists the skills before a turn, and gives the model the text of the one the owner runs', async () => {
+        const requests: ModelRequest[] = [];
+        const folder = mkdtempSync(join(tmpdir(), 'cloudbot-codex-commands-canary-'));
+        const model = await startFakeModel(requests, []);
+        const modelCatalogs = new ProviderModelCatalogs();
+        const engine = new CodexEngine({
+            codexPath: CODEX_PATH,
+            codexHomeFor: () => join(folder, 'codex-home'),
+            modelCatalogs,
+            environment: { PATH: process.env.PATH ?? '', FAKE_PROVIDER_KEY: FAKE_KEY, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' },
+            extraConfig: [
+                'model_provider="fake"',
+                'model="fake-model"',
+                'model_providers.fake.name="fake"',
+                `model_providers.fake.base_url="${model.url}"`,
+                'model_providers.fake.wire_api="responses"',
+                'model_providers.fake.env_key="FAKE_PROVIDER_KEY"',
+            ],
+        });
+
+        await engine.loadCommands();
+        const [command] = modelCatalogs.getCommands('chatgpt');
+
+        expect(command)
+            .toBeDefined();
+        expect(requests)
+            .toHaveLength(0);
+
+        const turn = engine.runTurn({ botId: 'canary', workspaceDir: mkdtempSync(join(folder, 'workspace-')), prompt: `/${command?.name ?? ''} now`, isCommand: true, abortSignal: new AbortController().signal });
+
+        // The events are an async iterator, so `for await` is the only loop form that fits.
+        for await (const event of turn) {
+            expect(event.type)
+                .not.toBe('turn_error');
+        }
+
+        expect(JSON.stringify(requests.at(-1)?.input))
+            .toContain(`<name>${command?.name ?? ''}</name>`);
         model.close();
         rmSync(folder, { recursive: true, force: true });
     }, 120000);

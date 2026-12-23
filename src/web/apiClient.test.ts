@@ -119,6 +119,11 @@ describe('apiClient', () => {
 
         expect(fetchMock)
             .toHaveBeenCalledWith('/api/bots/bot%2F1/stop', { method: 'POST' });
+
+        await stopTurn('bot/1', true);
+
+        expect(fetchMock)
+            .toHaveBeenLastCalledWith('/api/bots/bot%2F1/stop?scope=all', { method: 'POST' });
     });
 
     it('starts an app connection in the selected bot chat', async () => {
