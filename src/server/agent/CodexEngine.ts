@@ -627,7 +627,7 @@ class CodexEngine implements AgentRunner {
                 return readBuiltInSkills(answer);
             };
             const keepCommands = (listed: Record<string, unknown>[]): void => {
-                const commands = readCliCommands(listed);
+                const commands = readCliCommands(listed, 'chatgpt');
 
                 // An error answer has no skills. It leaves the last list.
                 if (commands.length > 0 && modelRevision !== undefined) {

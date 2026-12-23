@@ -458,6 +458,8 @@ class AcpEngine implements AgentRunner {
         let isModeSet = false;
         // The rules of the bot go in alone before a command that opens a session. The reply to them is not shown.
         let isSendingRules = false;
+        // A command such as compact can end without a word. The chat then says that it ran.
+        let hasOutput = false;
         // Takes the messages the owner sends while the prompt runs. Unset when the agent has no way for that.
         let midTurn: AcpInbox | undefined;
         const commandsListed = Promise.withResolvers<true>();
@@ -562,7 +564,7 @@ class AcpEngine implements AgentRunner {
 
             // An agent lists its slash commands when a session opens, also while it loads an old one.
             if (kind === 'available_commands_update' && this.options.provider !== undefined && modelRevision !== undefined) {
-                const commands = readCliCommands(update.availableCommands);
+                const commands = readCliCommands(update.availableCommands, this.options.provider);
 
                 this.options.modelCatalogs?.setCommands(this.options.provider, commands, modelRevision);
                 commandsListed.resolve(true);
@@ -595,6 +597,7 @@ class AcpEngine implements AgentRunner {
                 const text = readString(content, 'text');
 
                 if (text !== undefined) {
+                    hasOutput = hasOutput || text.trim() !== '';
                     push({ type: 'text_delta', text });
                 }
 
@@ -605,6 +608,7 @@ class AcpEngine implements AgentRunner {
                 const toolCall = update as AcpToolCall;
 
                 remember(toolCall);
+                hasOutput = true;
                 const reviewed = toReviewedCall(toolCall);
 
                 push({ type: 'tool_started', toolUseId: toolCall.toolCallId ?? '', toolName: reviewed.toolName, input: reviewed.input });
@@ -980,6 +984,10 @@ class AcpEngine implements AgentRunner {
                 failWith(prompted.error);
 
                 return;
+            }
+
+            if (request.isCommand === true && !hasOutput && !request.abortSignal.aborted) {
+                push({ type: 'text', text: `${this.options.label} ran /${readCommandName(request.prompt) ?? ''}.` });
             }
 
             push({ type: 'turn_finished' });

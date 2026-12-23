@@ -1,3 +1,5 @@
+import type { ProviderId } from './providerIds.ts';
+
 interface CliCommand {
     name: string;
     description: string;
@@ -11,24 +13,41 @@ const BLOCKED_COMMANDS = new Set([
     // The sign-in and the process belong to CloudBot.
     'login', 'logout', 'auth', 'exit', 'quit', 'doctor',
     // CloudBot keeps the session, so the CLI must not start, swap or rename one.
-    'clear', 'new', 'reset', 'resume', 'rename', 'fork', 'session', 'teleport', 'remote',
+    'clear', 'new', 'reset', 'resume', 'rename', 'fork',
     // The model, the permissions, the servers and the settings have their own controls, and some of them their own approvals.
     'model', 'effort', 'fast', 'config', 'settings', 'permissions', 'allow-all', 'yolo', 'approval-mode', 'mode', 'add-dir', 'hooks', 'mcp', 'plugin',
-    'always-approve', 'autopilot', 'reset-allowed-tools', 'sandbox', 'remove-dir', 'directory', 'cwd', 'escalate', 'advisor', 'mcp-config', 'proxy-setup', 'reload',
     'extensions', 'update-config', 'fewer-permission-prompts', 'auto-mode-setup', 'autocompact', 'output-style', 'reload-plugins', 'reload-skills', 'plugin-authoring',
     // A bot gets a new skill only after the owner approved its text on a card.
-    'skill-creator', 'skill-installer', 'run-skill-generator', 'skills', 'learn', 'curator', 'extension-creator', 'vibe:skill-creator', 'vibe:create-plugin',
+    'skill-creator', 'skill-installer', 'run-skill-generator',
+    // They change or need the terminal of the CLI.
+    'color', 'theme', 'focus', 'debug', 'heapdump', 'agents', 'workflow-launch-exec', 'create-statusline',
+]);
+
+// The same reasons for the names the other CLIs use. Claude has a few of these names for commands that work here, such as loop.
+const BLOCKED_OUTSIDE_CLAUDE = new Set([
+    'session', 'teleport', 'remote',
+    'always-approve', 'autopilot', 'reset-allowed-tools', 'sandbox', 'remove-dir', 'directory', 'cwd', 'escalate', 'advisor', 'mcp-config', 'proxy-setup', 'reload',
+    'skills', 'learn', 'curator', 'extension-creator', 'vibe:skill-creator', 'vibe:create-plugin',
     // They bring in the servers, skills or settings of another CLI, or install a program.
     'import-config', 'import-from-cc-codex', 'vibe:import', 'update', 'leanstall', 'unleanstall', 'zvec-grep-install',
     // They send the session to the maker of the CLI or to a link, without a question.
     'feedback', 'bug', 'share', 'index',
-    // Their timers would run outside the turns of CloudBot, which has routines for that.
+    // Their timers end with the process of the turn. CloudBot has routines for that.
     'loop', 'schedule', 'every', 'after',
     // It puts old versions of files back without a question.
     'restore',
-    // They change or need the terminal of the CLI.
-    'docs', 'color', 'theme', 'focus', 'debug', 'heapdump', 'agents', 'workflow-launch-exec', 'create-statusline',
+    'docs',
 ]);
+
+// Commands that a CLI lists but that do not work in a turn of CloudBot. Each was run on the real CLI.
+const UNUSABLE_COMMANDS: Partial<Record<ProviderId, ReadonlySet<string>>> = {
+    // It answers before its agents start, and a second request stops them. The other one only starts work for the background.
+    copilot: new Set(['fleet', 'subconscious']),
+    // The first two run in the background and end with the process of the turn. The last one answers with nothing.
+    grok: new Set(['deep-research', 'workflow', 'context']),
+    // It runs in the background and ends with the process of the turn.
+    kimi: new Set(['compact']),
+};
 
 // These work in the terminal of agy but not in the headless mode that runs a turn: usage ends in an error and compact goes to
 // the model as text. The others use agy services that CloudBot refuses, see REFUSED_TOOLS in AgyEngine.ts, or write skills
@@ -40,15 +59,18 @@ function readRecord(value: unknown): Record<string, unknown> {
 }
 
 // The commands a CLI reported, as Claude and the ACP agents send them. Rows that are not usable in the chat are left out.
-function readCliCommands(value: unknown): CliCommand[] {
+function readCliCommands(value: unknown, provider: ProviderId): CliCommand[] {
     const rows: unknown[] = Array.isArray(value) ? value : [];
+    const isHidden = (name: string): boolean => BLOCKED_COMMANDS.has(name)
+        || (provider !== 'claude' && BLOCKED_OUTSIDE_CLAUDE.has(name))
+        || UNUSABLE_COMMANDS[provider]?.has(name) === true;
 
     return rows.flatMap((row) => {
         const { name, description, menuDescription } = readRecord(row);
 
         const lowerName = typeof name === 'string' ? name.toLowerCase() : '';
 
-        if (typeof name !== 'string' || !COMMAND_NAME.test(name) || BLOCKED_COMMANDS.has(lowerName)) {
+        if (typeof name !== 'string' || !COMMAND_NAME.test(name) || isHidden(lowerName)) {
             return [];
         }
 
@@ -63,7 +85,7 @@ function readCliCommands(value: unknown): CliCommand[] {
 function readAgyCommands(output: string): CliCommand[] {
     const listed: unknown = JSON.parse(output);
 
-    return readCliCommands(listed).filter(command => !AGY_UNUSABLE_COMMANDS.has(command.name.toLowerCase()));
+    return readCliCommands(listed, 'gemini').filter(command => !AGY_UNUSABLE_COMMANDS.has(command.name.toLowerCase()));
 }
 
 // The name in a message such as "/review src". Undefined for any other text.

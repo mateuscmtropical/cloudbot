@@ -76,7 +76,7 @@ async function getClaudeModelCatalog(options: ClaudeModelOptions): Promise<Provi
     const listed = rows.flatMap(readModel);
     const models = listed.filter((model, index) => listed.findIndex(other => other.id === model.id) === index);
 
-    return models.length === 0 ? undefined : { models, defaultModel: null, defaultEffort: null, commands: readCliCommands(response.commands) };
+    return models.length === 0 ? undefined : { models, defaultModel: null, defaultEffort: null, commands: readCliCommands(response.commands, 'claude') };
 }
 
 export { getClaudeModelCatalog };
