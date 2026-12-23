@@ -220,6 +220,18 @@ describe('classifyGithubRequest', () => {
             .toBe('Run a change on GitHub (GraphQL).');
     });
 
+    it('treats a merge of a pull request as a change, over GraphQL as gh sends it and over REST', () => {
+        const merge = graphqlBody(
+            'mutation PullRequestMerge($input:MergePullRequestInput!){mergePullRequest(input: $input){clientMutationId}}',
+            { variables: { input: { pullRequestId: 'PR_1', mergeMethod: 'SQUASH' } } },
+        );
+
+        expect(requirePlan(classifyGithubRequest('POST', '/api/graphql', merge)))
+            .toMatchObject({ isWrite: true, needsToken: true });
+        expect(requirePlan(classifyGithubRequest('PUT', '/api/v3/repos/owner/repo/pulls/7/merge', Buffer.from('{}'))))
+            .toMatchObject({ isWrite: true, needsToken: true });
+    });
+
     it('refuses a GraphQL mutation whose query and variables are over the limit', () => {
         const big = graphqlBody(`mutation { addComment(input: {body: "${'x'.repeat(CARD_LIMIT)}"}) { clientMutationId } }`);
 

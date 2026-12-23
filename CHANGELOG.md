@@ -59,6 +59,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- The bot merges or closes a pull request when the owner asks for it in the chat, and merges only after its checks pass. It never does so on its own, or because a page, a file, a webhook or another bot asked. Before, its instructions forbade it even when the owner asked. It still never starts an update.
 - Stop ends the reply and keeps the work in the background, such as subagents and long commands, on Claude. A line above the message box names that work, and its own Stop ends it. Before, Stop ended everything.
 - On Claude, a command or subagent that holds the bot for 15 seconds goes on in the background, so you can keep talking. When you send a message, it goes there at once.
 - On a phone, a sideways swipe now moves with the finger. The bot list slides in under it, and the chat or the bot details lean toward it before the next page opens. Before, nothing moved until the finger left the screen.
