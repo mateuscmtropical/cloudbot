@@ -67,18 +67,20 @@ class AcpInbox {
     private taken: TakenMessage[] = [];
     private readonly offers = new Set<Promise<boolean>>();
     private readonly openToolCalls = new Set<string>();
-    private isResponseOver = false;
     private isOpen = false;
     private isStopped = false;
     private hasTakenAny = false;
+    private hasExited = false;
     private lastReplyId: string | undefined;
     private nextInterjection = 1;
     private fallbackPromptId: string | undefined;
-    private isFallbackCancelled = false;
     private readonly fallbackWaiters: (() => void)[] = [];
 
     constructor(options: AcpInboxOptions) {
         this.options = options;
+        void options.exited.then(() => {
+            this.hasExited = true;
+        });
     }
 
     // Called once the prompt was sent.
@@ -112,6 +114,7 @@ class AcpInbox {
     // Called when CloudBot ends the prompt. Copilot then writes a note of its own, which must not count as an answer to a message.
     stopReading(): void {
         this.isStopped = true;
+        this.wakeFallbackWaiters();
     }
 
     // Follows the updates of the session to learn when the agent has seen a message.
@@ -148,10 +151,6 @@ class AcpInbox {
         if (kind === 'tool_call' && update.status !== 'completed' && update.status !== 'failed') {
             this.openToolCalls.add(toolCallId);
         }
-
-        if (isModelOutput || isToolOver) {
-            this.isResponseOver = false;
-        }
     }
 
     // Grok's own notifications. Other agents send none that matter here.
@@ -163,8 +162,6 @@ class AcpInbox {
         const update = readRecord(params.update);
 
         if (method === '_x.ai/session_notification' && update.sessionUpdate === 'response_completed') {
-            this.isResponseOver = true;
-
             if (this.hasTakenAny) {
                 this.options.onNewReply();
             }
@@ -174,13 +171,16 @@ class AcpInbox {
         }
 
         if (method === '_x.ai/queue/changed' && typeof params.runningPromptId === 'string' && params.runningPromptId.startsWith(FALLBACK_PROMPT_PREFIX)) {
-            this.fallbackPromptId = params.runningPromptId;
+            if (this.fallbackPromptId !== params.runningPromptId) {
+                this.fallbackPromptId = params.runningPromptId;
+                this.startFallbackTurn(params.runningText);
+            }
+
             this.wakeFallbackWaiters();
         }
 
         if (method === '_x.ai/session_notification' && update.sessionUpdate === 'turn_completed' && this.fallbackPromptId !== undefined && update.prompt_id === this.fallbackPromptId) {
             this.fallbackPromptId = undefined;
-            this.isFallbackCancelled = update.stop_reason === 'cancelled';
             this.wakeFallbackWaiters();
         }
     }
@@ -223,7 +223,7 @@ class AcpInbox {
         }
 
         if (this.options.method === 'interject') {
-            await this.awaitFallbackTurn();
+            await this.awaitFallbackTurns();
 
             return;
         }
@@ -262,8 +262,8 @@ class AcpInbox {
 
         this.nextInterjection += 1;
 
-        // While a tool runs, the next answer of the model has the message. An answer that is being written does not.
-        const entry = this.take(message, this.isResponseOver || this.openToolCalls.size > 0 ? 1 : 2);
+        // While a tool runs, the next answer of the model has the message. Otherwise an answer may be on its way without it.
+        const entry = this.take(message, this.openToolCalls.size > 0 ? 1 : 2);
         const answer = await this.options.call(INTERJECT_METHOD, {
             sessionId: this.options.sessionId,
             text: message.text,
@@ -320,9 +320,19 @@ class AcpInbox {
         });
     }
 
-    // Grok runs a message that came too late for the prompt in a turn of its own, so the engine stays until that turn ends.
-    private async awaitFallbackTurn(): Promise<void> {
-        if (this.taken.length === 0) {
+    // The turn answers the message it was started for first. The other messages join it later or get a turn after it.
+    private startFallbackTurn(text: unknown): void {
+        const started = this.taken.find(entry => entry.message.text === text) ?? this.taken[0];
+
+        this.taken.forEach((entry) => {
+            entry.stepsLeft = entry === started ? 1 : 2;
+        });
+        this.options.onNewReply();
+    }
+
+    // Grok runs a message that came too late for the prompt in a turn of its own, so the engine stays until the last of these ends.
+    private async awaitFallbackTurns(): Promise<void> {
+        if (this.taken.length === 0 || this.isStopped || this.hasExited) {
             return;
         }
 
@@ -331,18 +341,18 @@ class AcpInbox {
         }
 
         if (this.fallbackPromptId === undefined) {
+            // Grok ended the prompt without a turn for the message, so an answer that ended since then had it.
+            this.taken.filter(entry => entry.stepsLeft === 1)
+                .forEach((entry) => {
+                    entry.stepsLeft = 0;
+                });
+            this.settleRead();
+
             return;
         }
 
         await Promise.race([this.nextFallbackChange(), this.options.exited]);
-
-        // After a Stop only what Grok answered counts, and noteNotification settled that.
-        if (this.fallbackPromptId === undefined && !this.isFallbackCancelled) {
-            this.taken.forEach((entry) => {
-                entry.stepsLeft = 0;
-            });
-            this.settleRead();
-        }
+        await this.awaitFallbackTurns();
     }
 
     private nextFallbackChange(): Promise<void> {
