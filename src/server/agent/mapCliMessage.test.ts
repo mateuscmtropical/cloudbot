@@ -63,6 +63,39 @@ describe('mapCliMessage activity and text', () => {
     });
 });
 
+describe('mapCliMessage progress updates', () => {
+    const thinkingMessage = (thinking: string, extra: Record<string, unknown>): CliMessage =>
+        ({ type: 'assistant', message: { content: [{ type: 'thinking', thinking, signature: 'c2ln' }] }, parent_tool_use_id: null, ...extra }) as unknown as CliMessage;
+
+    it('maps an answer written before a tool call to text', () => {
+        const update = thinkingMessage('Not ready yet. Two checks are left.\n\n', { thinking_display: 'updates' });
+
+        expect(mapCliMessage(update))
+            .toEqual([{ type: 'text', text: 'Not ready yet. Two checks are left.' }]);
+    });
+
+    it('shows nothing for the empty block of the reasoning', () => {
+        const reasoning = thinkingMessage('', { thinking_display: 'updates' });
+
+        expect(mapCliMessage(reasoning))
+            .toEqual([]);
+    });
+
+    it.each([undefined, null, 'summarized', 'omitted', 'titles'])('keeps thinking hidden with the display %s', (display) => {
+        const reasoning = thinkingMessage('The owner may mean the other file.', { thinking_display: display });
+
+        expect(mapCliMessage(reasoning))
+            .toEqual([]);
+    });
+
+    it('keeps the updates of a subagent for the main agent', () => {
+        const update = thinkingMessage('Reading the notes.', { thinking_display: 'updates', parent_tool_use_id: 'tool-1' });
+
+        expect(mapCliMessage(update))
+            .toEqual([]);
+    });
+});
+
 describe('mapCliMessage results and limits', () => {
     it('maps a successful result to turn_finished with its cost and duration', () => {
         const success = { type: 'result', subtype: 'success', is_error: false, result: 'Done', total_cost_usd: 0.02, duration_ms: 900 } as unknown as CliMessage;
