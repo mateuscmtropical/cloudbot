@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { z } from 'zod/v4';
 
 import type { ToolCall, ToolCallDecision } from './AgentRunner.ts';
+import { prepareAgyReviewCall } from './reviewAgyCall.ts';
 
 // One tool of the bot's MCP server, served to the CLI.
 interface LoopbackTool {
@@ -37,6 +38,8 @@ interface LoopbackTurnGrant {
     // For an engine whose hook sees a call to the bot's own tools under a wrapper, such as agy's call_mcp_tool. Returns
     // the tool name and its arguments, so the hook review covers the call and the tools/call that follows runs at once.
     readOwnToolCall?: ((toolName: string, input: unknown) => OwnToolCall | undefined) | undefined;
+    // Extra folders protected for this turn when reviewing shell-started agy calls.
+    protectedFolders?: string[] | undefined;
 }
 
 interface OwnToolCall {
@@ -62,6 +65,11 @@ interface LoopbackTurn {
     // The address and the token of the turn, for an engine that does not read the MCP config file.
     mcpUrl: string;
     token: string;
+    // Review-only endpoint and token for agy hooks started from a bot's shell. Cannot access /mcp or MCP tools.
+    agyReviewUrl: string;
+    agyReviewToken: string;
+    // Environment variables for non-Agy engines to pass to their CLI so shell-started agy calls review through this turn.
+    agyReviewEnvironment: Record<string, string>;
     release(): void;
 }
 
@@ -76,6 +84,8 @@ interface LoopbackServerOptions {
     // Set when a second user runs the CLI. The turn root is then created with mode 2710, and each turn folder with 2750.
     // Files get 0640. The root must be owned by the server user with the group of that second user.
     agentReadable?: boolean | undefined;
+    // Folders that hold provider sign-in, hooks or config. Shell-started agy calls naming one are refused before review.
+    protectedFolders?: string[] | undefined;
 }
 
 // What the CLI reported for one tool use, and what became of it. Each tool use gets one decision and one run at most.
@@ -98,16 +108,27 @@ interface TurnState {
     preApprovedCalls: string[];
     folder: string;
     fileMode: number;
+    reviewToken: string;
+    protectedFolders: string[];
     isReleased: boolean;
     controller: AbortController;
 }
 
-// Built-in tools the CLI may offer. --tools takes this list, and every entry is also an ask rule, so each call is decided.
+// Known built-in tools kept as baseline ask rules. Every built-in the CLI offers, including tools outside this list
+// and future tools, is also forced to ask by the PreToolUse hook written into settings.json.
 const BUILTIN_TOOLS = ['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'Task', 'WebFetch', 'WebSearch', 'Write'];
 // The CLI calls the Task tool Agent in its prompt call, so the alias is asked as well and matched to Task.
 const TOOL_NAME_ALIASES: Record<string, string> = { Agent: 'Task' };
 // Built-in tools whose description argument is only a label for the person.
-const LABELLED_TOOLS = ['Bash', 'Task'];
+const LABELLED_TOOLS = ['Bash', 'PowerShell', 'Task'];
+// Returned by the PreToolUse hook so every tool call, including built-ins outside BUILTIN_TOOLS and future tools,
+// reaches --permission-prompt-tool instead of being auto-allowed by the CLI.
+const PRE_TOOL_USE_ASK_OUTPUT = JSON.stringify({
+    hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'ask',
+    },
+});
 // The permission prompt tool. The CLI calls it for each ask-rule call. The model never sees it (--disallowedTools).
 const APPROVE_TOOL_NAME = 'approve';
 const AGENT_TURN_ROOT = '/var/lib/cloudbot-turns';
@@ -151,6 +172,12 @@ const approveArgumentsSchema = z.object({
     tool_name: stringSchema,
     input: unknownSchema.optional(),
     tool_use_id: stringSchema.optional(),
+});
+
+// The shell-started agy hook request: only the tool name and its arguments.
+const agyReviewRequestSchema = z.object({
+    tool_name: stringSchema.min(1),
+    input: unknownSchema.optional(),
 });
 
 // The CLI sends the tool use id of the call in the request's _meta. Codex sends it as callId (seen with codex-cli 0.163.0).
@@ -628,6 +655,27 @@ function dropTurn(turn: TurnState, turns: Map<string, TurnState>, token: string)
     rmSync(turn.folder, { recursive: true, force: true });
 }
 
+// Drains stdin so the CLI never hits EPIPE, then tells Claude Code to route the call to --permission-prompt-tool.
+// POSIX avoids Node so an isolated agent user needs no permission on the server's Node binary; Windows uses a tiny
+// script inside the turn folder because cmd.exe has neither cat nor printf.
+function buildPreToolUseHookCommand(folder: string, fileMode: number, platform: NodeJS.Platform = process.platform): string {
+    if (platform !== 'win32') {
+        return `cat >/dev/null; printf '%s\\n' '${PRE_TOOL_USE_ASK_OUTPUT}'`;
+    }
+
+    const hookScriptPath = join(folder, 'ask-hook.cjs');
+    const hookScript = [
+        'process.stdin.resume();',
+        `process.stdin.on('end', () => { process.stdout.write(${JSON.stringify(`${PRE_TOOL_USE_ASK_OUTPUT}\n`)}); });`,
+        '',
+    ].join('\n');
+
+    writeFileSync(hookScriptPath, hookScript, { mode: fileMode });
+    chmodSync(hookScriptPath, fileMode);
+
+    return `"${process.execPath}" "${hookScriptPath}"`;
+}
+
 async function startLoopbackToolServer(serverName: string, options: LoopbackServerOptions = {}): Promise<LoopbackToolServer> {
     const turnRoot = options.turnRoot ?? tmpdir();
     const folderMode = options.agentReadable ? TURN_FOLDER_MODE : PRIVATE_FOLDER_MODE;
@@ -721,11 +769,22 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
             const loopbackServer = { [serverName]: { type: 'http', url: `${baseUrl}/mcp`, headers, timeout: OWNER_CALL_TIMEOUT_MS } };
             const remoteNames = Object.keys(grant.remoteServers ?? {});
             const mcpConfig = { mcpServers: { ...grant.remoteServers, ...loopbackServer } };
-            // Every built-in and every MCP server is an ask rule, so the prompt tool decides each call.
-            const askRules = [...BUILTIN_TOOLS, ...Object.keys(TOOL_NAME_ALIASES), `mcp__${serverName}`, ...remoteNames.map(name => `mcp__${name}`)];
-            const settings = { permissions: { ask: askRules } };
-
             chmodSync(folder, folderMode);
+            // Known built-ins and every MCP server stay as ask rules, and the PreToolUse hook forces every other tool
+            // (including newly opened and future CLI built-ins) to reach --permission-prompt-tool too.
+            const askRules = [...BUILTIN_TOOLS, ...Object.keys(TOOL_NAME_ALIASES), `mcp__${serverName}`, ...remoteNames.map(name => `mcp__${name}`)];
+            const hookCommand = buildPreToolUseHookCommand(folder, fileMode);
+            const settings = {
+                permissions: { ask: askRules },
+                hooks: {
+                    PreToolUse: [
+                        {
+                            matcher: '.*',
+                            hooks: [{ type: 'command', command: hookCommand }],
+                        },
+                    ],
+                },
+            };
             const mcpText = JSON.stringify(mcpConfig);
             const settingsText = JSON.stringify(settings);
 

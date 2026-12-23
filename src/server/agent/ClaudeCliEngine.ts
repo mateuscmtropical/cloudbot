@@ -10,7 +10,7 @@ import { CliWork } from './CliWork.ts';
 import { validateAgentIsolation } from './buildClaudeCommand.ts';
 import { buildCliDisallowedTools } from './buildCliDisallowedTools.ts';
 import { buildAgentEnvironment, validateAgentUser } from './createAgentUserSpawn.ts';
-import { APPROVE_TOOL_NAME, BUILTIN_TOOLS } from './createLoopbackToolServer.ts';
+import { APPROVE_TOOL_NAME } from './createLoopbackToolServer.ts';
 import type { LoopbackToolServer, LoopbackTurn, LoopbackTurnGrant } from './createLoopbackToolServer.ts';
 import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 import { prepareAgentWorkspace } from './prepareAgentWorkspace.ts';
@@ -134,8 +134,9 @@ function isLimitEvent(agentEvent: AgentEvent): boolean {
     return agentEvent.type === 'turn_limit' || (agentEvent.type === 'turn_error' && agentEvent.isUsageLimit);
 }
 
-// Every built-in tool is listed in --tools and as an ask rule, so no other built-in exists for the model.
-// The prompt tool is hidden from the model with --disallowedTools; the CLI still calls it as the permission tool.
+// --tools is omitted so every built-in the installed CLI offers is available; settings.json forces every call through
+// --permission-prompt-tool via its PreToolUse hook and ask rules.
+// The prompt tool stays hidden from the model with --disallowedTools; the CLI still calls it as the permission tool.
 // --setting-sources '' keeps the user, project and local settings out, so nothing bot-writable can add rules.
 // The variadic --disallowedTools and --add-dir come last, so the next flag ends their values.
 function buildCliArguments(request: TurnRequest, files: CliTurnFiles): string[] {
@@ -163,7 +164,6 @@ function buildCliArguments(request: TurnRequest, files: CliTurnFiles): string[] 
         '--settings', files.settingsPath,
         '--permission-prompt-tool', APPROVE_TOOL_FULL_NAME,
         ...permissionArgs,
-        '--tools', BUILTIN_TOOLS.join(','),
         ...resumeArgs,
         ...modelArgs,
         ...effortArgs,

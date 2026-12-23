@@ -139,6 +139,10 @@ const ALWAYS_ASK_TOOL_NAMES = new Set([
     'mcp__cloudbot__limits_set',
     // A new provider gets the bot's next messages and files, so the owner approves the switch.
     'mcp__cloudbot__provider_use',
+    // Sends a notification outside CloudBot's own notification flow, so the owner approves it unless requested.
+    'PushNotification',
+    // Starts a remote cloud agent outside the VPS, so the owner approves it unless requested.
+    'RemoteTrigger',
 ]);
 
 // The tools of the bot itself have fixed names. Any other tool is an outside connector.
@@ -180,6 +184,12 @@ const CURL_COMMAND_PATTERN = /\bcurl\b/i;
 const CURL_BODY_FLAG_PATTERN = /\s-[a-zA-Z]*[dFTX]|\s--(data|form|upload-file|json|request)/;
 const WGET_COMMAND_PATTERN = /\bwget\b/i;
 const WGET_POST_FLAG_PATTERN = /\s--(post|method)/;
+// PowerShell cmdlets that send HTTP bodies or mail out of the host.
+const POWERSHELL_WEB_COMMAND_PATTERN = /\b(invoke-restmethod|invoke-webrequest)\b/i;
+const POWERSHELL_BODY_FLAG_PATTERN = /\s-(body|infile|method|form)\b/i;
+const POWERSHELL_MAIL_COMMAND_PATTERN = /\bsend-mailmessage\b/i;
+// Built-in shell tools that execute a command string from input.command.
+const SHELL_TOOL_NAMES = new Set(['Bash', 'PowerShell']);
 // The patterns above are linear, but a very long command is not worth scanning and goes to the owner.
 const MAX_SCANNED_COMMAND_LENGTH = 10_000;
 
@@ -192,7 +202,9 @@ function isOutboundCommand(command: string): boolean {
 
     const isWgetPost = WGET_COMMAND_PATTERN.test(command) && WGET_POST_FLAG_PATTERN.test(command);
 
-    return isCurlWithBody || isWgetPost || MAIL_COMMAND_PATTERN.test(command);
+    const isPowerShellWeb = POWERSHELL_WEB_COMMAND_PATTERN.test(command) && POWERSHELL_BODY_FLAG_PATTERN.test(command);
+
+    return isCurlWithBody || isWgetPost || isPowerShellWeb || MAIL_COMMAND_PATTERN.test(command) || POWERSHELL_MAIL_COMMAND_PATTERN.test(command);
 }
 
 function splitIntoWords(toolName: string): string[] {
@@ -251,7 +263,7 @@ function classifyToolCall(call: ToolCall): ToolCallClass {
         return 'always-ask';
     }
 
-    if (call.toolName === 'Bash' && isOutboundCommand(command)) {
+    if (SHELL_TOOL_NAMES.has(call.toolName) && isOutboundCommand(command)) {
         return 'always-ask';
     }
 
