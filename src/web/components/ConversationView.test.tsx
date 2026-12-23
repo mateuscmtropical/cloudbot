@@ -90,6 +90,8 @@ vi.mock('../apiClient.ts', async importOriginal => ({
         effortOptions: [],
     })),
     listProviders: vi.fn(() => Promise.resolve([])),
+    getProviderUsage: vi.fn(() => Promise.resolve([])),
+    getBotUsage: vi.fn(() => Promise.resolve({ provider: 'claude', label: 'Claude', hasSource: true, windows: [{ label: 'Session', usedPercent: 25, resetsAt: null, resetsText: null }] })),
     getScreenHolder: vi.fn(() => Promise.resolve('bot')),
     takeScreen: vi.fn(() => Promise.resolve('person')),
     releaseScreen: vi.fn(() => Promise.resolve('bot')),
@@ -572,6 +574,19 @@ describe('ConversationView header', () => {
 
         expect(screen.getByRole('group', { name: 'Model and provider' }))
             .toBeTruthy();
+    });
+
+    it('opens the More menu from the plan usage under the message box', async () => {
+        render(historyElement([], {}, ana, undefined, undefined, vi.fn()));
+        const strip = await screen.findByRole('button', { name: 'Claude Session 25%' });
+        const menuButton = screen.getByRole('button', { name: 'More options' });
+
+        expect(menuButton.getAttribute('aria-expanded'))
+            .toBe('false');
+        fireEvent.click(strip);
+
+        expect(menuButton.getAttribute('aria-expanded'))
+            .toBe('true');
     });
 
     it('opens the Screen panel when the bot asks for the screen, and Close hides it', async () => {

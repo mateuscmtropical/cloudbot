@@ -10,9 +10,12 @@
     --color-text: #f5f5f7;
     --color-text-muted: #8e8e93;
     --color-accent: #2f80ed;
+    /* The accent, lighter, so a / command in the message box is easy to read on a control. */
+    --color-command: #62a8ff;
     --color-switch-on: #d51f78;
     --color-danger: #e5484d;
     --color-success: #3fb27f;
+    --color-warning: #e2a336;
     /* A veil of the text color. It lightens a dark control and darkens a light one, on any background. */
     --color-hover: color-mix(in srgb, var(--color-text) 12%, transparent);
     /* The spacing scale. See Layout in docs/CODING_STANDARDS.md. */
@@ -467,14 +470,56 @@ svg {
     white-space: nowrap;
 }
 
-.connect-app-installed-count {
+.connect-app-connected-count {
+    display: flex;
     flex: none;
-    padding: var(--space-2) var(--space-3);
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 40px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--color-surface-border);
     border-radius: var(--radius-control);
-    background: var(--color-surface-raised);
-    color: var(--color-text-muted);
+    background: var(--color-surface-control);
+    color: var(--color-text);
+    cursor: pointer;
+    font: inherit;
     font-size: 0.875rem;
     white-space: nowrap;
+}
+
+.connect-app-connected-count svg {
+    width: 16px;
+    height: 16px;
+}
+
+.connect-app-connected-count:hover {
+    background: var(--color-hover);
+}
+
+.connect-app-connected-count:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+/* The connected filter works together with a category, so it lights up in its own way next to the chosen category. */
+.connect-app-connected-count[aria-pressed='true'],
+.connect-app-chip.connect-app-chip-connected[aria-pressed='true'] {
+    border-color: var(--color-accent);
+    background: color-mix(in srgb, var(--color-accent) 24%, var(--color-surface-control));
+    color: var(--color-text);
+}
+
+.connect-app-broken-count {
+    display: grid;
+    place-items: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 10px;
+    background: var(--color-warning);
+    color: #1c1c1e;
+    font-size: 0.75rem;
+    font-weight: 600;
 }
 
 .connect-app-search-row {
@@ -542,6 +587,19 @@ svg {
     border-color: var(--color-accent);
     background: var(--color-accent);
     color: #fff;
+}
+
+.connect-app-chip:disabled {
+    cursor: default;
+    opacity: 0.5;
+}
+
+.connect-app-chip-divider {
+    flex: none;
+    align-self: center;
+    width: 1px;
+    height: 20px;
+    background: var(--color-surface-border);
 }
 
 .connect-app-chip:focus-visible {
@@ -639,6 +697,10 @@ svg {
     line-height: 1.3;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
+}
+
+.connect-app-card-description.is-attention {
+    color: var(--color-warning);
 }
 
 .connect-app-card > .choice-button {
@@ -760,8 +822,9 @@ svg {
     }
 
     .connect-app-card {
+        grid-template-rows: auto 1fr auto;
         grid-template-columns: minmax(0, 1fr);
-        align-content: start;
+        align-items: start;
         justify-items: center;
         gap: var(--space-2);
         padding: var(--space-3) var(--space-2);
@@ -778,8 +841,19 @@ svg {
         -webkit-line-clamp: 2;
     }
 
-    .connect-app-card-description {
+    /* A narrow phone keeps the title readable. */
+    @media (max-width: 380px) {
+        .connect-app-connected-count svg {
+            display: none;
+        }
+    }
+
+    .connect-app-card-description:not(.is-attention) {
         display: none;
+    }
+
+    .connect-app-card-description.is-attention {
+        font-size: 0.75rem;
     }
 
     .connect-app-card > .choice-button {
@@ -903,6 +977,7 @@ svg {
     padding: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+    scrollbar-color: var(--color-surface-border) transparent;
     scrollbar-width: thin;
     color: var(--color-text);
 }
@@ -961,11 +1036,6 @@ svg {
 
     .popover-menu-anchor.is-panel .popover-menu-popover[hidden] {
         transition-duration: 180ms;
-    }
-
-    /* iOS zooms the page when a smaller control takes focus. */
-    .select {
-        font-size: 1rem;
     }
 }
 
@@ -1228,6 +1298,11 @@ button.list-row {
     font-weight: 500;
 }
 
+/* The filled selects of two rows would nearly touch. */
+.field.is-inline + .field.is-inline {
+    margin-top: var(--space-1);
+}
+
 .field.is-inline .field-label {
     color: var(--color-text);
     font-weight: 400;
@@ -1236,18 +1311,41 @@ button.list-row {
 .select {
     min-width: 0;
     max-width: 100%;
-    padding: 6px 30px 6px var(--space-3);
+    min-height: 36px;
+    padding: var(--space-1) 32px var(--space-1) var(--space-3);
     overflow: hidden;
-    border: 1px solid var(--color-surface-border);
-    border-radius: var(--radius-control);
-    background: var(--color-surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5l3-3' fill='none' stroke='%238e8e93' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center / 12px;
+    border: 1px solid transparent;
+    border-radius: var(--space-3);
+    background: var(--color-hover) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 16'%3E%3Cpath d='M3 6l3-3 3 3M3 10l3 3 3-3' fill='none' stroke='%238e8e93' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center / 12px 16px;
     color: var(--color-text);
     font: inherit;
-    font-size: 0.8125rem;
+    font-size: 0.875rem;
+    line-height: 26px;
     text-overflow: ellipsis;
     white-space: nowrap;
     cursor: pointer;
     appearance: none;
+    transition: border-color 120ms ease-out;
+}
+
+.select:disabled {
+    cursor: default;
+    opacity: 0.5;
+}
+
+@media (hover: hover) {
+    .select:not(:disabled):hover {
+        border-color: var(--color-surface-border);
+    }
+}
+
+@media (max-width: 720px) {
+    /* iOS zooms the page when a smaller control takes focus. */
+    .select {
+        min-height: 40px;
+        font-size: 1rem;
+        line-height: 30px;
+    }
 }
 
 /* Same width on each row, or each select would be as wide as its longest option. */
@@ -1259,6 +1357,123 @@ button.list-row {
 .select option {
     background: var(--color-surface-raised);
     color: var(--color-text);
+}
+
+/* The list of a customizable select, in the style of the other menus. A browser without it keeps its own list. */
+@supports (appearance: base-select) {
+    .select,
+    .select::picker(select) {
+        appearance: base-select;
+    }
+
+    /* The text of this select takes no ellipsis, so a long name is cut before the chevrons. */
+    .select {
+        display: inline-flex;
+        align-items: center;
+        overflow: clip;
+        overflow-clip-margin: content-box;
+    }
+
+    /* A long name fades out there, since a hard cut splits a letter. The text is painted by its background, which forced colors do not keep. */
+    @media (forced-colors: none) {
+        .select {
+            background:
+                linear-gradient(to right, var(--color-text) calc(100% - var(--space-2)), transparent) no-repeat content-box text,
+                url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 16'%3E%3Cpath d='M3 6l3-3 3 3M3 10l3 3 3-3' fill='none' stroke='%238e8e93' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 10px center / 12px 16px,
+                var(--color-hover);
+            -webkit-text-fill-color: transparent;
+        }
+
+        .select::picker(select) {
+            -webkit-text-fill-color: currentcolor;
+        }
+    }
+
+    /* The chevrons of the closed select are its background. */
+    .select::picker-icon {
+        display: none;
+    }
+
+    .select:open {
+        border-color: var(--color-accent);
+    }
+
+    /* A list wider than its select grows to the left, since most selects sit at the right edge. */
+    .select::picker(select) {
+        position-area: block-end span-inline-start;
+        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+        min-width: anchor-size(width);
+        max-width: min(320px, calc(100vw - 2 * var(--space-4)));
+        max-height: min(360px, 60dvh);
+        margin: var(--space-1) 0;
+        padding: var(--space-1);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-color: var(--color-surface-border) transparent;
+        scrollbar-width: thin;
+        border: 1px solid var(--color-surface-border);
+        border-radius: var(--space-4);
+        background: var(--color-surface-raised);
+        box-shadow: 0 12px 36px rgb(0 0 0 / 0.4);
+        color: var(--color-text);
+        opacity: 0;
+        transition: opacity 140ms ease-out, display 140ms allow-discrete, overlay 140ms allow-discrete;
+    }
+
+    .select:open::picker(select) {
+        opacity: 1;
+    }
+
+    @starting-style {
+        .select:open::picker(select) {
+            opacity: 0;
+        }
+    }
+
+    .select option {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-3);
+        min-height: 36px;
+        padding: var(--space-1) var(--space-3);
+        border-radius: var(--space-3);
+        background: transparent;
+        font-size: 0.875rem;
+        line-height: 1.3;
+        white-space: normal;
+        cursor: pointer;
+    }
+
+    .select option:hover,
+    .select option:focus-visible {
+        outline: none;
+        background: var(--color-hover);
+    }
+
+    .select option:checked {
+        font-weight: 600;
+    }
+
+    .select option::checkmark {
+        order: 1;
+        content: '';
+        flex: none;
+        width: 6px;
+        height: 11px;
+        margin: 0 3px 3px;
+        border: solid var(--color-accent);
+        border-width: 0 2px 2px 0;
+        transform: rotate(45deg);
+    }
+
+    /* A finger needs a taller row. */
+    @media (pointer: coarse) {
+        .select option {
+            min-height: 44px;
+            font-size: 1rem;
+        }
+    }
 }
 
 .choice-button:focus-visible,
@@ -1533,9 +1748,9 @@ button.list-row {
     font-weight: 600;
 }
 
+/* The name keeps its width, so a long model name is the one that shortens. */
 .provider-row-name {
-    flex: 1;
-    min-width: 0;
+    flex: 1 0 auto;
 }
 
 .provider-row-model {
@@ -1548,37 +1763,119 @@ button.list-row {
     white-space: nowrap;
 }
 
+/* Each provider is a card, like the grouped rows of the settings. */
 .usage-provider {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
-    padding: var(--space-1) var(--space-2);
-    font-size: 0.875rem;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border-radius: var(--space-3);
+    background: var(--color-surface);
+}
+
+.usage-provider + .usage-provider {
+    margin-top: var(--space-1);
+}
+
+.usage-provider.is-empty {
+    flex-flow: row wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-3);
 }
 
 .usage-provider-name {
+    margin: 0;
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.usage-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.usage-group + .usage-group {
+    margin-top: var(--space-1);
+}
+
+.usage-group-title {
+    color: var(--color-text-muted);
+    font-size: 0.75rem;
     font-weight: 600;
 }
 
 .usage-window {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: 6px;
+}
+
+.usage-window,
+.usage-strip-limit {
+    --usage-color: var(--color-accent);
+}
+
+.usage-window[data-level='high'],
+.usage-strip-limit[data-level='high'] {
+    --usage-color: var(--color-warning);
+}
+
+.usage-window[data-level='critical'],
+.usage-strip-limit[data-level='critical'] {
+    --usage-color: var(--color-danger);
+}
+
+.usage-window-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+    font-size: 0.8125rem;
+}
+
+.usage-window-percent {
+    flex: none;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
 }
 
 .usage-note {
     color: var(--color-text-muted);
-    font-size: 0.8125rem;
+    font-size: 0.75rem;
 }
 
+/* The native bar without its own look. Each browser names the parts in its own way, and one unknown name drops a whole
+   rule, so they cannot share one. */
 .usage-bar {
+    display: block;
     width: 100%;
-    height: var(--space-2);
-    accent-color: var(--color-accent);
+    height: 6px;
+    overflow: hidden;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: var(--color-hover);
+    appearance: none;
+}
+
+.usage-bar::-webkit-progress-bar {
+    background: transparent;
+}
+
+.usage-bar::-webkit-progress-value {
+    border-radius: var(--radius-control);
+    background: var(--usage-color);
+}
+
+.usage-bar::-moz-progress-bar {
+    border-radius: var(--radius-control);
+    background: var(--usage-color);
 }
 
 .work-row-summary {
     display: flex;
+    font-size: 0.875rem;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1) var(--space-3);
@@ -1597,6 +1894,11 @@ button.list-row {
     color: var(--color-text-muted);
     font-size: 0.75rem;
     overflow-wrap: anywhere;
+}
+
+/* The opened row is no flex column, so its selects get their distance here. */
+.work-row .work-row-summary ~ .field.is-inline {
+    margin-top: var(--space-2);
 }
 
 /* Only draws a radio. The row is a button with aria-pressed, so arrow keys do not switch providers by accident. */
@@ -1989,7 +2291,7 @@ button.list-row {
     flex-direction: column;
     gap: 2px;
     max-height: min(40vh, 320px);
-    margin: 0 24px 8px;
+    margin: 8px 24px;
     padding: 6px;
     overflow-y: auto;
     border: 1px solid var(--color-surface-border);
@@ -2045,17 +2347,22 @@ button.list-row {
     white-space: nowrap;
 }
 
-/* The work a bot does beside the chat, right above the message box. */
+/* The subagents of a bot and its other work beside the chat, right above the message box. */
 .background-work {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
     margin: 0 24px;
     padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
     border: 1px solid var(--color-surface-border);
-    border-radius: var(--radius-control);
+    /* Half the height of one line, so the closed bar is a pill and the open one a card. */
+    border-radius: 23px;
     background: var(--color-surface-control);
     font-size: 0.88em;
+}
+
+.background-work-line {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 36px;
 }
 
 .background-work-dot {
@@ -2067,16 +2374,77 @@ button.list-row {
 }
 
 .background-work-count {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .background-work-tasks {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--color-text-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.background-work-toggle {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--color-text-muted);
+}
+
+.background-work-toggle svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentcolor;
+    stroke-width: 2;
+    transform: rotate(90deg);
+}
+
+.background-work-toggle[aria-expanded="false"] svg {
+    transform: rotate(-90deg);
+}
+
+/* About five lines, so many subagents never push the chat away. */
+.background-work-list {
+    max-height: 132px;
+    margin: 0;
+    padding: 0 var(--space-3) var(--space-1) 16px;
+    overflow-y: auto;
+    list-style: none;
+}
+
+.background-work-list li {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-3);
+    padding: 3px 0;
+}
+
+.background-work-name {
     flex: 1;
     min-width: 0;
     overflow: hidden;
     color: var(--color-text-muted);
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.background-work-time {
+    flex: none;
+    color: var(--color-text-muted);
+    font-variant-numeric: tabular-nums;
 }
 
 .background-work-stop {
@@ -2126,6 +2494,71 @@ button.list-row {
     padding: 0;
 }
 
+/* The plan usage takes the place of the space under the message box. */
+.conversation:has(> .usage-strip) > .composer {
+    margin-bottom: var(--space-1);
+}
+
+/* One line on a phone too. A provider with long names wraps, so no limit is ever cut off. */
+.usage-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    align-self: center;
+    justify-content: center;
+    gap: var(--space-1) var(--space-4);
+    max-width: calc(100% - 2 * var(--space-3));
+    min-height: 32px;
+    margin: 0 var(--space-3) var(--space-2);
+    padding: var(--space-1) var(--space-3);
+    border: 0;
+    border-radius: var(--space-3);
+    background: transparent;
+    color: var(--color-text-muted);
+    font: inherit;
+    font-size: 0.75rem;
+    line-height: 1.3;
+    cursor: pointer;
+}
+
+@media (max-width: 360px) {
+    .usage-strip {
+        column-gap: var(--space-2);
+        padding-inline: var(--space-1);
+    }
+}
+
+@media (hover: hover) {
+    .usage-strip:hover {
+        background: var(--color-hover);
+    }
+}
+
+.usage-strip:focus-visible {
+    outline: 2px solid var(--color-accent);
+}
+
+.usage-strip-provider {
+    color: var(--color-text);
+    font-weight: 600;
+}
+
+.usage-strip-limit {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.usage-strip-percent {
+    color: var(--color-text);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.usage-strip .usage-bar {
+    height: 3px;
+}
+
 .composer-field {
     flex: 1;
     align-items: center;
@@ -2141,6 +2574,36 @@ button.list-row {
     outline-offset: 2px;
 }
 
+/* The message box and the colored copy over it. The two wrap a line at the same place, so their text rules match. */
+.composer-text {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+}
+
+.composer-input,
+.composer-highlight {
+    font: inherit;
+    line-height: 1.4;
+    letter-spacing: normal;
+    line-break: auto;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+
+.composer-highlight {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    user-select: none;
+}
+
+.composer-highlight-command {
+    color: var(--color-command);
+}
+
 .composer-input {
     flex: 1;
     min-width: 0;
@@ -2151,10 +2614,31 @@ button.list-row {
     outline: none;
     background: transparent;
     color: inherit;
-    font: inherit;
-    line-height: 1.4;
     resize: none;
     overflow-y: auto;
+}
+
+/* Only the fill goes, so the caret keeps its color. The copy sits over the selection, so selected
+   words keep their contrast. */
+.composer-input.has-commands {
+    -webkit-text-fill-color: transparent;
+}
+
+.composer-input.has-commands::selection {
+    background: color-mix(in srgb, var(--color-accent) 45%, transparent);
+    -webkit-text-fill-color: transparent;
+}
+
+/* A high contrast mode of the system picks its own colors, so the plain text comes back. */
+@media (forced-colors: active) {
+    .composer-highlight {
+        display: none;
+    }
+
+    .composer-input.has-commands,
+    .composer-input.has-commands::selection {
+        -webkit-text-fill-color: currentcolor;
+    }
 }
 
 .composer-mic {

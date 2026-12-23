@@ -13,12 +13,18 @@ interface CliToolUseBlock {
     input: unknown;
 }
 
-// Other block kinds, such as thinking, carry nothing the turn shows.
+// Reasoning, or a progress update: words for the person, which newer models put in front of a tool call.
+interface CliThinkingBlock {
+    type: 'thinking';
+    thinking: string;
+}
+
+// Other block kinds carry nothing the turn shows.
 interface CliOtherBlock {
     type: 'other';
 }
 
-type CliAssistantBlock = CliTextBlock | CliToolUseBlock | CliOtherBlock;
+type CliAssistantBlock = CliTextBlock | CliThinkingBlock | CliToolUseBlock | CliOtherBlock;
 
 interface CliToolResultPart {
     type: 'text';
@@ -59,12 +65,18 @@ interface CliSystemMessage {
     is_backgrounded?: boolean | undefined;
     owned_by_subagent?: boolean | undefined;
     parent_task_id?: string | undefined;
-    patch?: { is_backgrounded?: boolean | undefined } | undefined;
+    task_type?: string | undefined;
+    description?: string | undefined;
+    patch?: { is_backgrounded?: boolean | undefined; status?: string | undefined } | undefined;
 }
 
 interface CliBackgroundTask {
     task_id: string;
+    task_type?: string | undefined;
     description?: string | undefined;
+    // In epoch milliseconds.
+    start_time?: number | undefined;
+    parent_task_id?: string | undefined;
     // True for a task that is no activity, such as a watcher the CLI starts by itself.
     ambient?: boolean | undefined;
 }
@@ -92,6 +104,8 @@ interface CliAssistantMessage {
     error?: string | undefined;
     // Set on the messages of a helper agent. Only the main turn's messages size the main context.
     parent_tool_use_id?: string | null | undefined;
+    // How the CLI asked for the thinking blocks of this message. With 'updates' the reasoning comes back empty.
+    thinking_display?: string | null | undefined;
     message: { content: CliAssistantBlock[]; usage?: CliUsage | undefined };
 }
 
@@ -129,6 +143,11 @@ interface CliRateLimitMessage {
 }
 
 const MAX_TOOL_OUTPUT_LENGTH = 500;
+
+// With this display, every thinking block that has text is a progress update for the person, and never reasoning. With any other
+// display nothing tells the two apart, so the block stays hidden.
+// See https://platform.claude.com/docs/en/build-with-claude/thinking/progress-updates/reference
+const UPDATES_DISPLAY = 'updates';
 
 // The CLI's own list of usage limit messages. A new wording from Anthropic can slip past it.
 const USAGE_LIMIT_ERROR_PREFIXES: readonly string[] = [
@@ -186,16 +205,19 @@ function mapAssistantMessage(message: CliAssistantMessage): AgentEvent[] {
 
     // What a subagent writes is for the main agent, which reports it. Only its tools show, as signs of life.
     const isSubagent = (message.parent_tool_use_id ?? null) !== null;
+    const showsUpdates = !isSubagent && message.thinking_display === UPDATES_DISPLAY;
     const blocks = isSubagent ? message.message.content.filter(block => block.type !== 'text') : message.message.content;
-    const blockEvents = blocks.map(mapAssistantBlock);
+    const blockEvents = blocks.map(block => mapAssistantBlock(block, showsUpdates));
 
     return blockEvents.flat();
 }
 
-function mapAssistantBlock(block: CliAssistantBlock): AgentEvent[] {
+function mapAssistantBlock(block: CliAssistantBlock, showsUpdates: boolean): AgentEvent[] {
     switch (block.type) {
         case 'text':
             return [{ type: 'text', text: block.text }];
+        case 'thinking':
+            return showsUpdates && block.thinking.trim() !== '' ? [{ type: 'text', text: block.thinking.trim() }] : [];
         case 'tool_use':
             return [{ type: 'tool_started', toolUseId: block.id, toolName: block.name, input: block.input }];
         default:
@@ -332,4 +354,4 @@ function withResetsAt(agentEvent: AgentEvent, latestResetsAt: number | undefined
 }
 
 export { USAGE_LIMIT_ERROR_PREFIXES, contextTokensOf, mapCliMessage, rememberResetsAt, withContextTokens, withResetsAt };
-export type { CliMessage, CliSystemMessage };
+export type { CliBackgroundTask, CliMessage, CliSystemMessage };

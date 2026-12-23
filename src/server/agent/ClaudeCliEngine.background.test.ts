@@ -40,6 +40,7 @@ describe('ClaudeCliEngine background work', () => {
     let withdrawn: string[];
     let controller: AbortController;
     let turnEnd: Promise<void>;
+    let engine: ClaudeCliEngine;
 
     function say(message: object): void {
         child.stdout.write(`${JSON.stringify(message)}\n`);
@@ -65,15 +66,16 @@ describe('ClaudeCliEngine background work', () => {
         return inbox.deliver?.(message);
     }
 
-    beforeEach(async () => {
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-        folder = mkdtempSync(join(tmpdir(), 'cloudbot-background-test-'));
+    function startTurn(turnInbox: TurnInbox | undefined): void {
+        turnEnd = (async () => {
+            for await (const event of engine.runTurn({ botId: 'bot-1', workspaceDir: folder, prompt: 'go', abortSignal: controller.signal, ...(turnInbox === undefined ? {} : { inbox: turnInbox }) })) {
+                events.push(event);
+            }
+        })();
+    }
+
+    function connectChild(): void {
         child = new FakeChild();
-        inbox = {};
-        input = [];
-        events = [];
-        withdrawn = [];
-        controller = new AbortController();
         child.stdin.on('data', (chunk: Buffer) => {
             const lines = chunk.toString('utf8')
                 .split('\n')
@@ -87,6 +89,17 @@ describe('ClaudeCliEngine background work', () => {
             child.stdout.end();
             child.emit('exit', 0);
         });
+    }
+
+    beforeEach(async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        folder = mkdtempSync(join(tmpdir(), 'cloudbot-background-test-'));
+        inbox = {};
+        input = [];
+        events = [];
+        withdrawn = [];
+        controller = new AbortController();
+        connectChild();
         const loopback: LoopbackToolServer = {
             grantTurn: () => ({
                 folder, mcpConfigPath: '', settingsPath: '', mcpUrl: 'http://127.0.0.1:1/mcp', token: 'fake-token',
@@ -97,15 +110,12 @@ describe('ClaudeCliEngine background work', () => {
             }),
             close: () => Promise.resolve(),
         };
-        const engine = new ClaudeCliEngine({
+
+        engine = new ClaudeCliEngine({
             loopback, spawnFunction: () => child as unknown as ChildProcess, environment: {}, signalProcess: () => undefined, endLeftovers: () => undefined,
         });
 
-        turnEnd = (async () => {
-            for await (const event of engine.runTurn({ botId: 'bot-1', workspaceDir: folder, prompt: 'go', abortSignal: controller.signal, inbox })) {
-                events.push(event);
-            }
-        })();
+        startTurn(inbox);
         await sayAll([INIT]);
     });
 
@@ -124,8 +134,8 @@ describe('ClaudeCliEngine background work', () => {
             .toBe(false);
         expect(events.filter(event => event.type === 'background_work'))
             .toEqual([
-                { type: 'background_work', tasks: ['Build the app'], isReplying: true },
-                { type: 'background_work', tasks: ['Build the app'], isReplying: false },
+                { type: 'background_work', tasks: ['Build the app'], subagents: [], isReplying: true },
+                { type: 'background_work', tasks: ['Build the app'], subagents: [], isReplying: false },
             ]);
 
         const onRead = vi.fn();
@@ -156,6 +166,63 @@ describe('ClaudeCliEngine background work', () => {
         await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS);
         await turnEnd;
         expect(child.stdin.writableEnded)
+            .toBe(true);
+    });
+
+    // A closed input makes the CLI stop its subagents 10 minutes after the last reply. Checked with claude 2.1.356.
+    it('keeps the input open for background work in a turn that takes no message', async () => {
+        child.stdin.end();
+        await turnEnd;
+        connectChild();
+        startTurn(undefined);
+        await sayAll([INIT, { type: 'system', subtype: 'background_tasks_changed', tasks: [BUILD_TASK] }, RESULT]);
+        await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+
+        expect(child.stdin.writableEnded)
+            .toBe(false);
+        // The chat hears of the work, so its stall watch waits for it.
+        expect(events.at(-1))
+            .toEqual({ type: 'background_work', tasks: ['Build the app'], subagents: [], isReplying: false });
+
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [] }, INIT, RESULT]);
+        await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS);
+        await turnEnd;
+
+        expect(child.stdin.writableEnded)
+            .toBe(true);
+    });
+
+    it('ends a turn without background work at its result', async () => {
+        child.stdin.end();
+        await turnEnd;
+        connectChild();
+        startTurn(undefined);
+        await sayAll([INIT, RESULT]);
+        await turnEnd;
+
+        expect(child.stdin.writableEnded)
+            .toBe(true);
+    });
+
+    // The order of claude 2.1.356 in a session whose subagents a full stop or a restart cut off.
+    it('takes the result about cut off subagents, before the prompt is read, for no end of the turn', async () => {
+        const promptId = input[0]?.uuid;
+        const task = { task_id: 'agent-1', task_type: 'local_agent', description: 'Read the logs', start_time: 5 };
+
+        await sayAll([{ type: 'command_lifecycle', command_uuid: promptId, state: 'queued' }, INIT, { ...RESULT, result: '' }]);
+        expect(promptId)
+            .toBeDefined();
+        expect(child.stdin.writableEnded)
+            .toBe(false);
+        expect(events.some(event => event.type === 'turn_finished'))
+            .toBe(false);
+
+        await sayAll([{ type: 'command_lifecycle', command_uuid: promptId, state: 'started' }, INIT, { type: 'system', subtype: 'background_tasks_changed', tasks: [task] }, RESULT]);
+        expect(child.stdin.writableEnded)
+            .toBe(false);
+        expect(events.at(-1))
+            .toMatchObject({ type: 'background_work', isReplying: false });
+        expect(deliver({ text: 'Are you there?' }))
             .toBe(true);
     });
 
@@ -230,11 +297,41 @@ describe('ClaudeCliEngine background work', () => {
         expect(events.some(event => event.type === 'turn_error'))
             .toBe(false);
         expect(events.at(-1))
-            .toEqual({ type: 'background_work', tasks: ['Build the app'], isReplying: false });
+            .toEqual({ type: 'background_work', tasks: ['Build the app'], subagents: [], isReplying: false });
         expect(child.stdin.writableEnded)
             .toBe(false);
         expect(inbox.pauseReply?.())
             .toBe(false);
+    });
+
+    it('keeps the input open while only a subagent works in the background', async () => {
+        const task = { task_id: 'agent-1', task_type: 'local_agent', description: 'Read the logs', start_time: 5 };
+
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [task] }, RESULT]);
+        await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS * 2);
+
+        expect(child.stdin.writableEnded)
+            .toBe(false);
+        expect(events.at(-1))
+            .toEqual({ type: 'background_work', tasks: [], subagents: [{ id: 'agent-1', description: 'Read the logs', startedAt: 5, isInBackground: true }], isReplying: false });
+
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [] }]);
+        await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS);
+        await turnEnd;
+        expect(child.stdin.writableEnded)
+            .toBe(true);
+    });
+
+    it('reports a subagent the reply waits for and says nothing of the end of that reply', async () => {
+        const started = { type: 'system', subtype: 'task_started', task_id: 'agent-1', task_type: 'local_agent', tool_use_id: 'toolu_1', description: 'Read the logs', is_backgrounded: false };
+
+        await sayAll([started, { type: 'system', subtype: 'task_notification', task_id: 'agent-1' }, RESULT]);
+        await turnEnd;
+
+        const reports = events.flatMap(event => (event.type === 'background_work' ? [[event.subagents?.map(subagent => subagent.description), event.isReplying]] : []));
+
+        expect(reports)
+            .toEqual([[['Read the logs'], true], [[], true]]);
     });
 
     it('ends the whole turn on a stop while only background work goes on', async () => {

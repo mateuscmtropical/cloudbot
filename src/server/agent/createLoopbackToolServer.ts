@@ -112,6 +112,9 @@ const LABELLED_TOOLS = ['Bash', 'Task'];
 const APPROVE_TOOL_NAME = 'approve';
 const AGENT_TURN_ROOT = '/var/lib/cloudbot-turns';
 const MCP_PROTOCOL_VERSION = '2025-06-18';
+// The CLI ends a request to an HTTP server after 60 seconds, and the owner may take an hour to answer a card. This stays above
+// that hour, so the approval gate closes the question and not the CLI. Checked with claude 2.1.356.
+const OWNER_CALL_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 const SEEN_WAIT_MS = 2000;
 const SEEN_POLL_MS = 10;
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -715,7 +718,7 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
             const settingsPath = join(folder, 'settings.json');
             const state: TurnState = { grant, calls: new Map(), refusedCalls: new Set(), preApprovedCalls: [], folder, fileMode, isReleased: false, controller: new AbortController() };
             const headers = { Authorization: `Bearer ${token}` };
-            const loopbackServer = { [serverName]: { type: 'http', url: `${baseUrl}/mcp`, headers } };
+            const loopbackServer = { [serverName]: { type: 'http', url: `${baseUrl}/mcp`, headers, timeout: OWNER_CALL_TIMEOUT_MS } };
             const remoteNames = Object.keys(grant.remoteServers ?? {});
             const mcpConfig = { mcpServers: { ...grant.remoteServers, ...loopbackServer } };
             // Every built-in and every MCP server is an ask rule, so the prompt tool decides each call.

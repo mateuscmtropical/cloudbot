@@ -1,7 +1,7 @@
 import { Suspense, createElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 
-import type { BotSummary, ChatMessage, ChatPersonCredentialsEvent, ChatWebhookUrlEvent } from '../../shared/chatTypes.ts';
+import type { BotSummary, ChatMessage, ChatPersonCredentialsEvent, ChatWebhookUrlEvent, RunningSubagent } from '../../shared/chatTypes.ts';
 import type { SlashCommandSummary } from '../../shared/providerTypes.ts';
 import { nextTap } from '../doubleTap.ts';
 import type { Tap } from '../doubleTap.ts';
@@ -25,6 +25,7 @@ import { ProviderPicker } from './ProviderPicker.tsx';
 import { RoundButton } from './RoundButton.tsx';
 import { RenameField } from './RenameField.tsx';
 import { ThinkingBubble } from './ThinkingBubble.tsx';
+import { UsageStrip } from './UsageStrip.tsx';
 import { WebhookUrlNotice } from './WebhookUrlNotice.tsx';
 import { PersonCredentialsNotice } from './PersonCredentialsNotice.tsx';
 import { BackIcon, MoreIcon } from './icons.tsx';
@@ -70,7 +71,7 @@ interface ConversationViewProps {
     onOpenBotList: () => void;
     // Opens this bot's profile.
     onOpenProfile?: (() => void) | undefined;
-    // Opens the chat of the bot that holds a provider sign-in. Without it the header shows no provider picker.
+    // Opens the chat of the bot that holds a provider sign-in. Without it the chat shows no provider picker and no plan usage.
     onOpenSetupChat?: ((setupBotId: string) => void) | undefined;
     // Saves a new name for the bot, after a double tap on its name. It answers why the name was refused, or nothing. Without it the name cannot be changed here.
     onRenameBot?: ((botId: string, name: string) => Promise<string | undefined>) | undefined;
@@ -87,6 +88,8 @@ interface ConversationViewProps {
     onStop: () => void;
     // What the bot does in the background, and how to end it. The bot can be talked to meanwhile.
     backgroundTasks?: string[] | undefined;
+    // The subagents that work now, in the background or not.
+    subagents?: RunningSubagent[] | undefined;
     onStopBackgroundWork?: (() => void) | undefined;
     onAttach: (files: File[]) => void;
     // Webhook URLs the bot just made for this bot. Each is shown until the owner hides it.
@@ -157,6 +160,7 @@ function ConversationView({
     onSend,
     onStop,
     backgroundTasks = [],
+    subagents = [],
     onStopBackgroundWork,
     onAttach,
     webhookUrls = [],
@@ -194,6 +198,11 @@ function ConversationView({
 
     useBackButton(isDesktopOpen, closeDesktop);
 
+    const [isMenuOpen, setIsMenuOpen] = useState(false);
+    // Goes up when the owner taps the usage under the message box.
+    const [usageRequestId, setUsageRequestId] = useState(0);
+    // Goes up when the owner picks another provider in the menu.
+    const [pickedProviderCount, setPickedProviderCount] = useState(0);
     const [isRenaming, setIsRenaming] = useState(false);
     const lastNameTapRef = useRef<Tap | undefined>(undefined);
     const [shownBotId, setShownBotId] = useState(bot?.id);
@@ -480,12 +489,25 @@ function ConversationView({
                                 </span>
                             </button>
                         )}
-                <PopoverMenu label="Conversation options" triggerLabel="More options" triggerIcon={<MoreIcon />} placement="below-end" variant="panel">
+                <PopoverMenu label="Conversation options" triggerLabel="More options" triggerIcon={<MoreIcon />} placement="below-end" variant="panel" isOpen={isMenuOpen} onOpenChange={setIsMenuOpen}>
                     {(close, isOptionsOpen) => (
                         <>
                             {bot === undefined || onOpenSetupChat === undefined
                                 ? null
-                                : <ProviderPicker key={bot.id} botId={bot.id} isOpen={isOptionsOpen} changeCount={providerChangeCount} onOpenSetupChat={onOpenSetupChat} onClose={close} />}
+                                : (
+                                        <ProviderPicker
+                                            key={bot.id}
+                                            botId={bot.id}
+                                            isOpen={isOptionsOpen}
+                                            changeCount={providerChangeCount}
+                                            usageRequestId={usageRequestId}
+                                            onOpenSetupChat={onOpenSetupChat}
+                                            onProviderChanged={() => {
+                                                setPickedProviderCount(count => count + 1);
+                                            }}
+                                            onClose={close}
+                                        />
+                                    )}
                             {canReadAloud()
                                 ? (
                                         <PopoverMenuSection title="Voice">
@@ -560,7 +582,7 @@ function ConversationView({
                     ? <ThinkingBubble activeToolName={activeToolName} mascotColor={bot.mascotColor} mascotShape={bot.mascotShape} />
                     : null}
             </div>
-            {onStopBackgroundWork === undefined ? null : <BackgroundWorkBar tasks={backgroundTasks} onStop={onStopBackgroundWork} />}
+            {onStopBackgroundWork === undefined ? null : <BackgroundWorkBar tasks={backgroundTasks} subagents={subagents} onStop={onStopBackgroundWork} />}
             <Composer
                 botName={botName}
                 isRunning={isRunning}
@@ -575,6 +597,20 @@ function ConversationView({
                 onStop={onStop}
                 onAttach={onAttach}
             />
+            {bot === undefined || onOpenSetupChat === undefined
+                ? null
+                : (
+                        <UsageStrip
+                            key={bot.id}
+                            botId={bot.id}
+                            isRunning={isRunning}
+                            changeCount={providerChangeCount + pickedProviderCount}
+                            onOpen={() => {
+                                setIsMenuOpen(true);
+                                setUsageRequestId(requestId => requestId + 1);
+                            }}
+                        />
+                    )}
         </section>
     );
 }

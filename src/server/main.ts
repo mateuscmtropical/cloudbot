@@ -37,11 +37,11 @@ import { createClaudeReviewModel } from './approvals/createClaudeReviewModel.ts'
 import { createReviewChain } from './approvals/createReviewChain.ts';
 import { WorkSettings } from './providers/WorkSettings.ts';
 import { ConnectedProviders } from './providers/ConnectedProviders.ts';
-import { ProviderUsage, parseAgyUsage, parseClaudeUsage, parseCodexRateLimits, parseCopilotUsage, parseKimiUsage } from './providers/ProviderUsage.ts';
+import { ProviderUsage, parseAgyUsage, parseClaudeUsage, parseClaudeUsageData, parseCodexRateLimits, parseCopilotUsage, parseKimiUsage } from './providers/ProviderUsage.ts';
 import { readAgyCommands } from './providers/cliCommands.ts';
 import { getProviderUsageBody, runProviderAction } from './providers/getProviderUsageBody.ts';
 import type { ProviderUsageWindow } from '../shared/providerTypes.ts';
-import { getClaudeUsageText } from './claudeAuth/getClaudeUsage.ts';
+import { getClaudeUsageData, getClaudeUsageText } from './claudeAuth/getClaudeUsage.ts';
 import { getCodexUsage } from './codexAuth/getCodexUsage.ts';
 import { PROVIDER_AGENT_WRAPPER, codexAgentLaunch, wrapperAgentLaunch } from './agent/codexAgentLaunch.ts';
 import { createReviewContextReader } from './approvals/createReviewContextReader.ts';
@@ -221,6 +221,15 @@ const chatgptSignIn = codexAuthOptions === undefined ? undefined : createChatgpt
 // Claude, ChatGPT and Gemini (agy) are read through their CLIs. Copilot and Kimi are read with the call their own CLI
 // makes. All but Claude and ChatGPT need the Docker wrapper that holds the sign-in. Any other provider shows as not available.
 const readClaudeWindows = async (): Promise<ProviderUsageWindow[]> => {
+    const data = await getClaudeUsageData(authOptions)
+        .catch(() => ({}));
+    const windows = parseClaudeUsageData(data);
+
+    if (windows.length > 0) {
+        return windows;
+    }
+
+    // A CLI that does not know get_usage still has the text of its usage screen.
     const text = await getClaudeUsageText(authOptions);
 
     return parseClaudeUsage(text);
@@ -628,6 +637,11 @@ const providerTools: ProviderToolDependencies = {
         const connected = await connectedProviders.read();
 
         return providerUsage.read(connected);
+    },
+    usageOf: async (provider) => {
+        const [summary] = await providerUsage.read([provider]);
+
+        return summary;
     },
 };
 const actionLogPath = join(dataDir, 'actions.log');

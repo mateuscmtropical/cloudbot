@@ -1,0 +1,162 @@
+// @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { ProviderUsageSummary } from '../../shared/providerTypes.ts';
+import { getBotUsage } from '../apiClient.ts';
+import { UsageStrip } from './UsageStrip.tsx';
+
+vi.mock('../apiClient.ts', () => ({
+    getBotUsage: vi.fn(),
+}));
+
+const MINUTE_MS = 61_000;
+
+let visibilityState = 'visible';
+
+function claudeAt(usedPercent: number): ProviderUsageSummary {
+    return { provider: 'claude', label: 'Claude', hasSource: true, windows: [{ label: 'Week (all models)', usedPercent, resetsAt: null, resetsText: null }] };
+}
+
+function strip({ isRunning = false, changeCount = 0, onOpen = vi.fn() }: { isRunning?: boolean; changeCount?: number; onOpen?: () => void }): ReactElement {
+    return <UsageStrip botId="bot-1" isRunning={isRunning} changeCount={changeCount} onOpen={onOpen} />;
+}
+
+// Lets the answered request reach the page, with the clock moved by the given time.
+async function pass(milliseconds = 0): Promise<void> {
+    await act(async () => {
+        await vi.advanceTimersByTimeAsync(milliseconds);
+    });
+}
+
+function shownText(): string | null {
+    return screen.getByRole('button').textContent;
+}
+
+async function showPage(state: string): Promise<void> {
+    visibilityState = state;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await pass();
+}
+
+describe('UsageStrip', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        visibilityState = 'visible';
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibilityState });
+        vi.mocked(getBotUsage)
+            .mockResolvedValue(claudeAt(78));
+    });
+
+    afterEach(() => {
+        cleanup();
+        vi.resetAllMocks();
+        vi.useRealTimers();
+    });
+
+    it('names the provider with its limits, colors a high one and opens the details', async () => {
+        const onOpen = vi.fn();
+        const { container } = render(strip({ onOpen }));
+
+        expect(shownText())
+            .toBe('Reading the plan usage...');
+        await pass();
+
+        expect(shownText())
+            .toBe('ClaudeWeek 78%');
+        expect(container.querySelector('.usage-strip-limit')
+            ?.getAttribute('data-level'))
+            .toBe('high');
+
+        fireEvent.click(screen.getByRole('button'));
+        expect(onOpen)
+            .toHaveBeenCalledTimes(1);
+    });
+
+    it('says when the provider has no usage source and when it could not be read', async () => {
+        vi.mocked(getBotUsage)
+            .mockResolvedValueOnce({ provider: 'grok', label: 'Grok', hasSource: false, windows: [] })
+            .mockResolvedValueOnce({ provider: 'claude', label: 'Claude', hasSource: true, windows: [] })
+            .mockRejectedValueOnce(new Error('down'));
+        const { rerender } = render(strip({}));
+
+        await pass();
+        expect(shownText())
+            .toBe('Grok does not report its plan usage');
+
+        rerender(strip({ changeCount: 1 }));
+        await pass();
+        expect(shownText())
+            .toBe('Claude: the plan usage could not be read now');
+
+        rerender(strip({ changeCount: 2 }));
+        await pass();
+        expect(shownText())
+            .toBe('The plan usage could not be read');
+    });
+
+    it('never shows the numbers of the old provider after a change', async () => {
+        const { rerender } = render(strip({}));
+
+        await pass();
+        vi.mocked(getBotUsage)
+            .mockResolvedValue({ provider: 'chatgpt', label: 'ChatGPT', hasSource: true, windows: [{ label: '5 hour limit', usedPercent: 8, resetsAt: null, resetsText: null }] });
+        rerender(strip({ changeCount: 1 }));
+
+        expect(shownText())
+            .toBe('Reading the plan usage...');
+        await pass();
+        expect(shownText())
+            .toBe('ChatGPT5h 8%');
+    });
+
+    it('reads again each minute during a turn, when it ends and a minute later, and then rarely', async () => {
+        const { rerender } = render(strip({ isRunning: true }));
+
+        await pass();
+        await pass(2 * MINUTE_MS);
+        expect(getBotUsage)
+            .toHaveBeenCalledTimes(3);
+
+        vi.mocked(getBotUsage)
+            .mockResolvedValue(claudeAt(80));
+        rerender(strip({ isRunning: false }));
+        await pass();
+        expect(shownText())
+            .toBe('ClaudeWeek 80%');
+        expect(getBotUsage)
+            .toHaveBeenCalledTimes(4);
+
+        await pass(MINUTE_MS);
+        expect(getBotUsage)
+            .toHaveBeenCalledTimes(5);
+        await pass(MINUTE_MS);
+        expect(getBotUsage)
+            .toHaveBeenCalledTimes(5);
+    });
+
+    it('keeps the last numbers when a later read fails', async () => {
+        render(strip({ isRunning: true }));
+        await pass();
+        vi.mocked(getBotUsage)
+            .mockRejectedValue(new Error('down'));
+        await pass(MINUTE_MS);
+
+        expect(shownText())
+            .toBe('ClaudeWeek 78%');
+    });
+
+    it('asks for nothing while the page is hidden and reads at once when it is back', async () => {
+        render(strip({ isRunning: true }));
+        await pass();
+        await showPage('hidden');
+        await pass(10 * MINUTE_MS);
+        expect(getBotUsage)
+            .toHaveBeenCalledTimes(1);
+
+        await showPage('visible');
+        expect(getBotUsage)
+            .toHaveBeenCalledTimes(2);
+    });
+});

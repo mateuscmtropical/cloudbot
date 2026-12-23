@@ -1,7 +1,7 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
-import type { BotSummary, ChatEvent, ChatMessage, ChatPersonCredentialsEvent, ChatWebhookUrlEvent } from '../shared/chatTypes.ts';
+import type { BotSummary, ChatEvent, ChatMessage, ChatPersonCredentialsEvent, ChatWebhookUrlEvent, RunningSubagent } from '../shared/chatTypes.ts';
 import type { ChannelDetail, ChannelSettings, ChannelSummary } from '../shared/channelTypes.ts';
 import type { MascotLook } from '../shared/mascot.ts';
 import type { MessageSearchHit } from '../shared/searchTypes.ts';
@@ -81,10 +81,11 @@ interface FocusMessage {
     sequence?: number;
 }
 
-// The work a bot does beside its chat. The line above the message box names it.
+// The subagents of a bot and its other work beside the chat. The line above the message box names them.
 interface BackgroundWork {
     botId: string;
     tasks: string[];
+    subagents: RunningSubagent[];
 }
 
 // The tool a bot is using now. Only the thinking bubble reads it.
@@ -760,7 +761,7 @@ function App(): ReactElement {
                 return;
             }
 
-            setBackgroundWork(event.backgroundTasks === undefined ? undefined : { botId: event.botId, tasks: event.backgroundTasks });
+            setBackgroundWork({ botId: event.botId, tasks: event.backgroundTasks ?? [], subagents: event.subagents ?? [] });
 
             // Only the work beside the reply changed, so the draft and the running state stay.
             if (event.isSameReply === true) {
@@ -1765,6 +1766,7 @@ function App(): ReactElement {
                                     onSend={handleSend}
                                     onStop={handleStop}
                                     backgroundTasks={backgroundWork?.botId === chatId ? backgroundWork?.tasks : undefined}
+                                    subagents={backgroundWork?.botId === chatId ? backgroundWork?.subagents : undefined}
                                     onStopBackgroundWork={handleStopBackgroundWork}
                                     onAttach={handleAttach}
                                 />

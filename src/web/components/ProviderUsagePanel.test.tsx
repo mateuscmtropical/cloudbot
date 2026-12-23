@@ -18,13 +18,15 @@ describe('ProviderUsagePanel', () => {
     it('shows the limits of a provider and says when another one has no usage', async () => {
         vi.mocked(getProviderUsage)
             .mockResolvedValue([
-                { provider: 'claude', label: 'Claude', windows: [{ label: 'Session', usedPercent: 25, resetsAt: null, resetsText: 'Nov 7, 11pm (America/Sao_Paulo)' }] },
-                { provider: 'gemini', label: 'Gemini', windows: [] },
+                { provider: 'claude', label: 'Claude', hasSource: true, windows: [{ label: 'Session', usedPercent: 25, resetsAt: null, resetsText: 'Nov 7, 11pm (America/Sao_Paulo)' }] },
+                { provider: 'gemini', label: 'Gemini', hasSource: false, windows: [] },
             ]);
 
         render(<ProviderUsagePanel isOpen={true} />);
 
-        expect(await screen.findByText('Session: 25% used, resets Nov 7, 11pm (America/Sao_Paulo)'))
+        expect(await screen.findByText('Resets Nov 7, 11pm (America/Sao_Paulo)'))
+            .toBeTruthy();
+        expect(screen.getByText('25% used'))
             .toBeTruthy();
         expect(screen.getByText('Not available for this provider'))
             .toBeTruthy();
@@ -34,16 +36,45 @@ describe('ProviderUsagePanel', () => {
             .toBe('25');
     });
 
-    it('formats an epoch reset time in the browser', async () => {
+    it('tells a provider that could not be read now from one with no usage', async () => {
         vi.mocked(getProviderUsage)
-            .mockResolvedValue([{ provider: 'chatgpt', label: 'ChatGPT', windows: [{ label: 'Weekly limit', usedPercent: 40, resetsAt: Date.UTC(2027, 0, 1, 12), resetsText: null }] }]);
+            .mockResolvedValue([{ provider: 'claude', label: 'Claude', hasSource: true, windows: [] }]);
 
         render(<ProviderUsagePanel isOpen={true} />);
 
-        const resetDate = new Date(Date.UTC(2027, 0, 1, 12));
-        const resetText = resetDate.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        expect(await screen.findByText('Could not be read now'))
+            .toBeTruthy();
+    });
 
-        expect(await screen.findByText(`Weekly limit: 40% used, resets ${resetText}`))
+    it('puts the provider of the bot first', async () => {
+        const windows = [{ label: 'Weekly limit', usedPercent: 40, resetsAt: null, resetsText: null }];
+
+        vi.mocked(getProviderUsage)
+            .mockResolvedValue([{ provider: 'claude', label: 'Claude', hasSource: true, windows }, { provider: 'chatgpt', label: 'ChatGPT', hasSource: true, windows }]);
+
+        render(<ProviderUsagePanel isOpen={true} currentProvider="chatgpt" />);
+        await screen.findByText('Claude');
+
+        const names = screen.getAllByRole('heading', { level: 4 })
+            .map(heading => heading.textContent);
+
+        expect(names)
+            .toEqual(['ChatGPT', 'Claude']);
+    });
+
+    it('names a set of models once above its limits and keeps the full name for a screen reader', async () => {
+        const limit = { usedPercent: 12.5, resetsAt: null, resetsText: null };
+
+        vi.mocked(getProviderUsage)
+            .mockResolvedValue([{ provider: 'gemini', label: 'Gemini', hasSource: true, windows: [{ ...limit, label: 'Gemini 3 models: 5 hour limit' }, { ...limit, label: 'Gemini 3 models: Weekly limit' }] }]);
+
+        render(<ProviderUsagePanel isOpen={true} />);
+
+        expect(await screen.findAllByText('Gemini 3 models'))
+            .toHaveLength(1);
+        expect(screen.getByText('Weekly limit'))
+            .toBeTruthy();
+        expect(screen.getByRole('progressbar', { name: 'Gemini Gemini 3 models: Weekly limit' }))
             .toBeTruthy();
     });
 

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v4';
 
 import type { ToolCallDecision } from './AgentRunner.ts';
+import { DEFAULT_APPROVAL_TIMEOUT_MS } from '../approvals/ApprovalGate.ts';
 import type { LoopbackTool, LoopbackToolServer, LoopbackTurn, LoopbackTurnGrant } from './createLoopbackToolServer.ts';
 import { startLoopbackToolServer } from './createLoopbackToolServer.ts';
 
@@ -589,6 +590,18 @@ describe('loopback tool server', () => {
         expect(settings.permissions.ask)
             .toEqual(expect.arrayContaining(['Bash', 'Read', 'Task', 'Agent', 'mcp__cloudbot', 'mcp__linear']));
         expect(settings.hooks)
+            .toBeUndefined();
+        turn.release();
+    });
+
+    // Without a timeout of its own, the CLI ends the request of an open approval card after 60 seconds.
+    it('lets a call wait longer than an approval card stays open', () => {
+        const turn = server.grantTurn({ tools: [], reviewToolCall: allowingReview(), remoteServers: { linear: { type: 'http', url: 'https://mcp.example' } } });
+        const config = JSON.parse(readFileSync(turn.mcpConfigPath, 'utf8')) as { mcpServers: Record<string, { timeout?: number }> };
+
+        expect(config.mcpServers[SERVER_NAME]?.timeout)
+            .toBeGreaterThan(DEFAULT_APPROVAL_TIMEOUT_MS);
+        expect(config.mcpServers.linear?.timeout)
             .toBeUndefined();
         turn.release();
     });

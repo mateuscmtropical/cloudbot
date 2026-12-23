@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ProviderUsage, describeProviderUsage, parseAgyUsage, parseClaudeUsage, parseCodexRateLimits, parseCopilotUsage, parseKimiUsage } from './ProviderUsage.ts';
+import { ProviderUsage, describeProviderUsage, parseAgyUsage, parseClaudeUsage, parseClaudeUsageData, parseCodexRateLimits, parseCopilotUsage, parseKimiUsage } from './ProviderUsage.ts';
 
 // Taken from `claude -p "/usage"` (claude 2.1.319), cut down to the lines around the limits.
 const CLAUDE_USAGE_TEXT = [
@@ -34,6 +34,45 @@ describe('parseClaudeUsage', () => {
         expect(parseClaudeUsage('/usage is only available for subscription plans.'))
             .toEqual([]);
         expect(parseClaudeUsage(''))
+            .toEqual([]);
+    });
+});
+
+describe('parseClaudeUsageData', () => {
+    const resetsAt = '2026-11-12T07:00:00.123456+00:00';
+    const resetTime = Date.parse(resetsAt);
+
+    it('shows every limit the server reports, in its order, also when the older fields are empty', () => {
+        const limits = [
+            { kind: 'session', group: 'session', percent: 25, resets_at: null, scope: null },
+            { kind: 'weekly_all', group: 'weekly', percent: 41, resets_at: resetsAt, scope: null },
+            { kind: 'weekly_scoped', group: 'weekly', percent: 2, resets_at: resetsAt, scope: { model: { display_name: 'Fable' }, surface: null } },
+            { kind: 'monthly_spend', group: 'monthly', percent: 7, resets_at: resetsAt },
+        ];
+
+        expect(parseClaudeUsageData({ rate_limits: { five_hour: null, seven_day: null, limits, extra_usage: { is_enabled: true, utilization: 24 } } }))
+            .toEqual([
+                { label: 'Session', usedPercent: 25, resetsAt: null, resetsText: null },
+                { label: 'Week (all models)', usedPercent: 41, resetsAt: resetTime, resetsText: null },
+                { label: 'Week (Fable)', usedPercent: 2, resetsAt: resetTime, resetsText: null },
+                { label: 'Monthly spend', usedPercent: 7, resetsAt: resetTime, resetsText: null },
+                { label: 'Extra usage', usedPercent: 24, resetsAt: null, resetsText: null },
+            ]);
+    });
+
+    it('reads the older fields when the answer has no list of limits', () => {
+        const window = { utilization: 12, resets_at: resetsAt };
+        const rateLimits = { five_hour: window, seven_day: window, seven_day_opus: null, limits: null, model_scoped: [{ display_name: 'Fable', ...window }], extra_usage: { is_enabled: false, utilization: 50 } };
+
+        expect(parseClaudeUsageData({ rate_limits: rateLimits })
+            .map(shown => shown.label))
+            .toEqual(['Session', 'Week (all models)', 'Week (Fable)']);
+    });
+
+    it('finds nothing without a plan', () => {
+        expect(parseClaudeUsageData({ rate_limits_available: false, rate_limits: null }))
+            .toEqual([]);
+        expect(parseClaudeUsageData({}))
             .toEqual([]);
     });
 });
@@ -181,8 +220,8 @@ describe('ProviderUsage', () => {
 
         expect(await usage.read(['claude', 'gemini']))
             .toEqual([
-                { provider: 'claude', label: 'Claude', windows: [window] },
-                { provider: 'gemini', label: 'Gemini', windows: [] },
+                { provider: 'claude', label: 'Claude', hasSource: true, windows: [window] },
+                { provider: 'gemini', label: 'Gemini', hasSource: false, windows: [] },
             ]);
     });
 
@@ -208,8 +247,8 @@ describe('ProviderUsage', () => {
             .mockResolvedValueOnce([window]);
         const usage = new ProviderUsage({ claude });
 
-        expect((await usage.read(['claude']))[0]?.windows)
-            .toEqual([]);
+        expect((await usage.read(['claude']))[0])
+            .toEqual({ provider: 'claude', label: 'Claude', hasSource: true, windows: [] });
         expect((await usage.read(['claude']))[0]?.windows)
             .toEqual([window]);
     });
@@ -218,9 +257,10 @@ describe('ProviderUsage', () => {
 describe('describeProviderUsage', () => {
     it('lists the limits and says when a provider has no usage', () => {
         const text = describeProviderUsage([
-            { provider: 'claude', label: 'Claude', windows: [{ label: 'Session', usedPercent: 25, resetsAt: null, resetsText: 'Nov 7, 11pm' }] },
-            { provider: 'chatgpt', label: 'ChatGPT', windows: [{ label: 'Weekly limit', usedPercent: 40, resetsAt: Date.UTC(2027, 0, 1), resetsText: null }] },
-            { provider: 'gemini', label: 'Gemini', windows: [] },
+            { provider: 'claude', label: 'Claude', hasSource: true, windows: [{ label: 'Session', usedPercent: 25, resetsAt: null, resetsText: 'Nov 7, 11pm' }] },
+            { provider: 'chatgpt', label: 'ChatGPT', hasSource: true, windows: [{ label: 'Weekly limit', usedPercent: 40, resetsAt: Date.UTC(2027, 0, 1), resetsText: null }] },
+            { provider: 'gemini', label: 'Gemini', hasSource: false, windows: [] },
+            { provider: 'kimi', label: 'Kimi', hasSource: true, windows: [] },
         ]);
 
         expect(text)
@@ -228,6 +268,7 @@ describe('describeProviderUsage', () => {
                 'Claude: Session 25% used, resets Nov 7, 11pm.',
                 'ChatGPT: Weekly limit 40% used, resets 2027-01-01T00:00:00.000Z.',
                 'Gemini: not available for this provider.',
+                'Kimi: could not be read now.',
             ].join('\n'));
     });
 

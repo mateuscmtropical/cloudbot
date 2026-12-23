@@ -37,6 +37,7 @@ interface ProviderRoutesOptions {
 }
 
 const BOT_NOT_FOUND: ProviderErrorResponse = { error: 'No bot has this id.' };
+const USAGE_NOT_READ: ProviderErrorResponse = { error: 'The plan usage could not be read.' };
 const INVALID_BODY: ProviderErrorResponse = { error: 'Send a JSON body with a provider.' };
 const UNKNOWN_PROVIDER: ProviderErrorResponse = { error: 'This server does not run that provider.' };
 const NOT_CONNECTED: ProviderErrorResponse = { error: 'That provider is not connected. Connect it first.' };
@@ -163,7 +164,26 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
 
             return context.json(usage);
         } catch {
-            return context.json({ error: 'The plan usage could not be read.' }, 500);
+            return context.json(USAGE_NOT_READ, 500);
+        }
+    });
+
+    // The plan usage of the provider the bot runs on now, for the line under the message box.
+    routes.get('/api/bots/:id/usage', async (context) => {
+        const botId = context.req.param('id');
+        const isKnownBot = await options.hasBot(botId);
+
+        if (!isKnownBot) {
+            return context.json(BOT_NOT_FOUND, 404);
+        }
+
+        try {
+            const provider = await options.providers.providerFor(botId);
+            const summary = await options.providers.usageOf?.(provider);
+
+            return context.json(summary ?? { provider, label: PROVIDER_LABELS[provider], hasSource: false, windows: [] });
+        } catch {
+            return context.json(USAGE_NOT_READ, 500);
         }
     });
 

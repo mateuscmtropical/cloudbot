@@ -551,14 +551,36 @@ together in the next turn.
 The input of the Claude CLI stays open after a result while a message is unread
 or work goes on in the background, such as a subagent or a command
 (`background_tasks_changed`). `CliWork` follows this from the CLI's own
-messages. Closing the input there would make the CLI hold every new message until
-that work ends. While only such work goes on, the bot shows as free and the chat
+messages. A session whose subagents were cut off starts with an empty result about
+them, before the CLI reads the prompt (`command_lifecycle`), and that one ends
+nothing. Closing the input there would make the CLI hold every new message until
+that work ends, and stop every subagent that still runs 10 minutes after the last
+reply (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` of the CLI, checked with 2.1.356).
+So this also holds for a turn that takes no message, such as a hand-off, a
+channel turn or a check-in, and that turn stays busy until the work ends. The
+variable is left at its default: with an open input it never applies, and it
+bounds the wait where the input is closed early, such as at a usage limit. While only such work goes on, the bot shows as free and the chat
 names the work above the message box. A command or subagent that blocks the main
 agent for 15 seconds (`BACKGROUND_AFTER_MS`), or while a message waits, is moved
 to the background with the `background_tasks` control request. Stop during a
 reply sends an `interrupt` with `spare_background_tasks`, so the reply ends and
 the work goes on. `POST /api/bots/:id/stop?scope=all`, the Stop beside the named
-work, ends the whole turn. When the
+work, ends the whole turn.
+
+The chat also shows the subagents that work now, from the `subagents` of the turn
+event. `CliWork` counts the tasks of type `local_agent`: they start with
+`task_started`, end with `task_notification` or a final state in `task_updated`,
+and `background_tasks_changed` lists the ones in the background. So a subagent
+the reply waits for and a subagent of a subagent count too. The list lives in
+memory with the turn, and the first event of each new connection carries it, so
+a reload shows it and a restart of the server clears it. A helper of `helper_run`
+is added by the chat service itself, on any provider. No other CLI reports its
+own subagents to CloudBot: Codex runs with `features.multi_agent=false`, since its
+helper agents have no approval for each call. The engine of the Antigravity CLI
+refuses its subagents. Version 1 of the Agent Client Protocol has no message for a
+subagent, so one that such a CLI starts is not counted.
+
+When the
 runner reports a rejected usage limit, the turn waits until the reset time, or
 5 minutes when the runner gives none. Then it runs again: the same message if
 no session event came, otherwise a short "Continue." turn in the same session.
@@ -1187,7 +1209,10 @@ it in the chat. The watch counts it as proof that the turn is alive. Time the
 owner is asked does not count. `reportOwnerWait` holds the
 watch while an approval card or a screen handoff waits on the owner, and the
 count starts again when the wait ends. The watch also holds while only background
-work goes on, since a long command may send nothing. When the watch fires, `stopTurnWithReason`
+work goes on (`setBackgroundWork`), since a subagent that waits for a long command
+sends nothing. It counts again when the last of that work ends or the next reply
+starts, so a turn that hangs there still ends. A time limit of the owner counts
+background work too, so it is the way to bound such a turn. When the watch fires, `stopTurnWithReason`
 aborts the turn, and the chat says that it sent nothing for 10 minutes. A turn
 that already stopped, by Stop or by a limit, gets no second message. The watch
 stops when the turn finishes, so no timer is left behind.
@@ -1580,6 +1605,9 @@ Deny (`isApproval` on the body) and waits. The owner answers through the same
 route as the setup choices, `POST /api/bots/:id/messages/:mid/choice`. Stop, a
 timeout of one hour or a failing reviewer never lets the call through. Stop and
 the timeout close the question as Deny, and a failing reviewer asks the owner.
+The Claude CLI ends a request to an HTTP server after 60 seconds by default, so
+the loopback server has a `timeout` of 2 hours (`OWNER_CALL_TIMEOUT_MS`) in the
+MCP config of the turn. A card then stays open for its whole hour.
 
 Open questions live in memory. `ChatService.resumeQueue` closes any that a
 restart left open. Without a `toolCallReviewer` option the gate does not exist
@@ -2038,8 +2066,11 @@ setup list again with `provider_connect`.
 
 `provider_usage` and the provider menu show the plan usage of the connected
 providers through `ProviderUsage`, which keeps each answer for a minute. Claude
-is read with `claude -p "/usage"`, a local command that sends no prompt to a
-model. Its text lines are parsed by `parseClaudeUsage`. ChatGPT is read with
+is read with the `get_usage` control request, which starts no turn.
+`parseClaudeUsageData` takes the rows of `limits`, the ones the server reports:
+the session, the week for all models and the week of a model with its own limit.
+The text of `claude -p "/usage"` leaves some rows out, so `parseClaudeUsage`
+reads it only when the CLI does not know the request. ChatGPT is read with
 `account/rateLimits/read` of the Codex app server. GitHub Copilot and Kimi are
 read in Docker with `getProviderUsageBody`, which runs `cloudbot-provider <provider> usage`
 as the bot user. That runs `docker/provider-usage.js`, which makes the call the
@@ -2054,7 +2085,15 @@ expired token shows as not available until the next Kimi turn. These are
 internal endpoints of the CLIs, checked in the installed Copilot CLI and in
 Kimi Code 2.5.2, and they may change. Local mode has no wrapper, so these two
 stay not available there. Any other provider, or one that fails, shows as not
-available. The usage is never guessed. A Gemini subscription runs on the
+available. The usage is never guessed. `hasSource` tells a provider without a
+usage call from one that could not be read now.
+
+The line under the message box (`UsageStrip`) reads `GET /api/bots/:id/usage`,
+which answers for the provider the bot runs on at that moment and runs no other
+CLI. The page asks when the chat opens, when a turn starts or ends, each minute
+during a turn, a minute after it and then every five minutes. It asks for
+nothing while it is hidden. The one minute that `ProviderUsage` keeps an answer
+is also the limit on how often a CLI runs, however many pages are open. A Gemini subscription runs on the
 Antigravity CLI, and `cloudbot-provider gemini usage` runs
 `agy -p /usage --output-format json`. That is a read-only command of print
 mode, with no model turn and no tokens. `parseAgyUsage` reads the

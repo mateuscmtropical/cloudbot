@@ -17,7 +17,6 @@ import { ListRow } from './ListRow.tsx';
 import { PanelHeader } from './PanelHeader.tsx';
 import { FilterIcon, SearchIcon } from './icons.tsx';
 import { PillField } from './PillField.tsx';
-import { RoundButton } from './RoundButton.tsx';
 
 interface ConnectAppsPanelProps {
     onClose: () => void;
@@ -41,6 +40,8 @@ interface AppIconStyle extends CSSProperties {
 interface CardState {
     description: string;
     isConnected: boolean;
+    // True for an app the person added that does not work now, such as one that asks for a new sign-in.
+    needsAttention: boolean;
 }
 
 const ALL_CATEGORIES: CategoryFilter = 'All';
@@ -75,7 +76,22 @@ function findCardConnections(catalogApp: CatalogApp, apps: ConnectedAppSummary[]
 function describeCard(catalogApp: CatalogApp, connections: ConnectedAppSummary[]): CardState {
     const [firstConnection] = connections;
 
-    return { description: firstConnection === undefined ? catalogApp.description : getStatusLabel(firstConnection.status), isConnected: firstConnection?.status === 'connected' };
+    if (firstConnection === undefined) {
+        return { description: catalogApp.description, isConnected: false, needsAttention: false };
+    }
+
+    const isConnected = firstConnection.status === 'connected';
+
+    return { description: getStatusLabel(firstConnection.status), isConnected, needsAttention: !isConnected };
+}
+
+// What the group of cards shows, from the two filters.
+function getGroupLabel(category: CategoryFilter, isConnectedOnly: boolean): string {
+    if (isConnectedOnly) {
+        return category === ALL_CATEGORIES ? 'Connected apps' : `Connected in ${category}`;
+    }
+
+    return category === ALL_CATEGORIES ? 'All apps' : category;
 }
 
 function getCustomAppName(address: string): string | undefined {
@@ -170,7 +186,7 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
     const [searchQuery, setSearchQuery] = useState('');
     const [startingAppName, setStartingAppName] = useState<string | undefined>(undefined);
     const [removingIds, setRemovingIds] = useState<string[]>([]);
-    const [isShowingInstalledOnly, setIsShowingInstalledOnly] = useState(false);
+    const [isShowingConnectedOnly, setIsShowingConnectedOnly] = useState(false);
     const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>(ALL_CATEGORIES);
     const [isCustomFormOpen, setIsCustomFormOpen] = useState(false);
     // The name of the app whose sign-in window is open, and what the window held back from this one.
@@ -403,11 +419,11 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
     const filteredCatalogApps = SORTED_CATALOG.filter((catalogApp) => {
         const cardConnections = findCardConnections(catalogApp, apps);
         const matchesCategory = selectedCategory === ALL_CATEGORIES || catalogApp.category === selectedCategory;
-        const matchesInstalledFilter = !isShowingInstalledOnly || cardConnections.length > 0;
+        const matchesConnectedFilter = !isShowingConnectedOnly || cardConnections.length > 0;
         const searchableText = `${catalogApp.displayName} ${catalogApp.description} ${catalogApp.category}`.toLowerCase();
         const matchesSearch = searchTerm.length === 0 || searchableText.includes(searchTerm);
 
-        return matchesCategory && matchesInstalledFilter && matchesSearch;
+        return matchesCategory && matchesConnectedFilter && matchesSearch;
     });
     const filteredCustomApps = customApps.filter((app) => {
         const displayName = getCustomDisplayName(app);
@@ -416,19 +432,50 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
         return searchTerm.length === 0 || normalizedDisplayName.includes(searchTerm);
     });
     const hasMatchingApps = filteredCatalogApps.length > 0 || filteredCustomApps.length > 0;
-    const installedCards = SORTED_CATALOG.filter(catalogApp => findCardConnections(catalogApp, apps).length > 0);
-    const installedCount = (installedCards.length + customApps.length).toString();
-    const installedCountAccessibleLabel = `${installedCount} installed apps`;
-    const installedCountLabel = `${installedCount} installed`;
-    const groupLabel = selectedCategory === ALL_CATEGORIES ? 'All apps' : selectedCategory;
+    // The apps the person added: one for each card with a connection, and the custom ones.
+    const addedApps = [...SORTED_CATALOG.flatMap(catalogApp => findCardConnections(catalogApp, apps)
+        .slice(0, 1)), ...customApps];
+    const connectedCount = addedApps.filter(app => app.status === 'connected').length.toString();
+    const brokenCount = addedApps.length - Number(connectedCount);
+    const brokenLabel = `${brokenCount.toString()} ${brokenCount === 1 ? 'needs' : 'need'} attention`;
+    const connectedCountLabel = `${connectedCount} connected`;
+    const connectedButtonLabel = brokenCount === 0 ? connectedCountLabel : `${connectedCountLabel}, ${brokenLabel}`;
+    const groupLabel = getGroupLabel(selectedCategory, isShowingConnectedOnly);
+    const emptyLabel = isShowingConnectedOnly && searchTerm.length === 0 ? 'No connected apps here yet.' : 'No apps match your search.';
+    // The filter leaves only what the person added, so an empty group goes, and so does the row that adds a custom app.
+    const showsCatalogGroup = !isShowingConnectedOnly || filteredCatalogApps.length > 0;
+    const showsCustomGroup = !isShowingConnectedOnly || filteredCustomApps.length > 0;
     const startingLabel = signInLabel === undefined ? 'Starting...' : 'Waiting...';
+
+    function toggleConnectedOnly(): void {
+        setIsShowingConnectedOnly(currentValue => !currentValue);
+    }
+
+    function showAllApps(): void {
+        setIsShowingConnectedOnly(false);
+        setSelectedCategory(ALL_CATEGORIES);
+        setSearchQuery('');
+    }
 
     return (
         <section aria-label="Connect apps" className="connect-apps-panel">
             <PanelHeader className="connect-apps-header" closeLabel="Close connect apps" onClose={onClose} title="Connect apps">
-                <span className="connect-app-installed-count" aria-label={installedCountAccessibleLabel}>
-                    {installedCountLabel}
-                </span>
+                {loadState === 'ready'
+                    ? (
+                            <button
+                                type="button"
+                                className="connect-app-connected-count"
+                                aria-label={connectedButtonLabel}
+                                aria-pressed={isShowingConnectedOnly}
+                                title={isShowingConnectedOnly ? 'Show all apps' : 'Show only connected apps'}
+                                onClick={toggleConnectedOnly}
+                            >
+                                <FilterIcon />
+                                <span>{connectedCountLabel}</span>
+                                {brokenCount === 0 ? null : <span className="connect-app-broken-count" title={brokenLabel}>{brokenCount}</span>}
+                            </button>
+                        )
+                    : null}
             </PanelHeader>
             <div className="connect-app-search-row">
                 <PillField leftIcon={<SearchIcon />} className="connect-app-search-field">
@@ -442,17 +489,18 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
                         }}
                     />
                 </PillField>
-                <RoundButton
-                    label={isShowingInstalledOnly ? 'Show all apps' : 'Show installed apps'}
-                    tone={isShowingInstalledOnly ? 'accent' : 'default'}
-                    onClick={() => {
-                        setIsShowingInstalledOnly(currentValue => !currentValue);
-                    }}
-                >
-                    <FilterIcon />
-                </RoundButton>
             </div>
-            <div className="connect-app-chips" role="group" aria-label="App categories">
+            <div className="connect-app-chips" role="group" aria-label="App filters">
+                <button
+                    type="button"
+                    className="connect-app-chip connect-app-chip-connected"
+                    aria-pressed={isShowingConnectedOnly}
+                    disabled={loadState !== 'ready'}
+                    onClick={toggleConnectedOnly}
+                >
+                    Connected
+                </button>
+                <span className="connect-app-chip-divider" aria-hidden="true" />
                 {CATEGORY_FILTERS.map(category => (
                     <button
                         key={category}
@@ -493,147 +541,164 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
             {loadState === 'failed' ? <p className="connect-app-problem">The connected apps could not be loaded.</p> : null}
             {problem === undefined ? null : <p className="connect-app-problem" role="alert">{problem}</p>}
             {!hasMatchingApps && loadState === 'ready'
-                ? <p className="connect-app-message">No apps match your search.</p>
+                ? (
+                        <p className="connect-app-message">
+                            {emptyLabel}
+                            {isShowingConnectedOnly ? <Button tone="compact" onClick={showAllApps}>Show all apps</Button> : null}
+                        </p>
+                    )
                 : null}
             <div className="connect-app-sections">
-                <div className="connect-app-section">
-                    <ListGroup label={groupLabel} className="connect-app-group">
-                        <div className="connect-app-grid">
-                            {filteredCatalogApps.map((catalogApp) => {
-                                const cardConnections = findCardConnections(catalogApp, apps);
-                                const isStarting = startingAppName === catalogApp.serverName;
-                                const { description, isConnected } = describeCard(catalogApp, cardConnections);
-                                const cardIds = cardConnections.map(connection => connection.id);
-                                const setUpButton = (
-                                    <Button
-                                        tone="compact"
-                                        disabled={selectedBotId === undefined}
-                                        aria-label={`Set up ${catalogApp.displayName}`}
-                                        onClick={() => {
-                                            setIsBitwardenSetupOpen(true);
-                                        }}
-                                    >
-                                        Set up
-                                    </Button>
-                                );
-                                const connectOrRemoveButton = !isConnected
-                                    ? (
+                {showsCatalogGroup
+                    ? (
+                            <div className="connect-app-section">
+                                <ListGroup label={groupLabel} className="connect-app-group">
+                                    <div className="connect-app-grid">
+                                        {filteredCatalogApps.map((catalogApp) => {
+                                            const cardConnections = findCardConnections(catalogApp, apps);
+                                            const isStarting = startingAppName === catalogApp.serverName;
+                                            const { description, isConnected, needsAttention } = describeCard(catalogApp, cardConnections);
+                                            const cardIds = cardConnections.map(connection => connection.id);
+                                            const setUpButton = (
+                                                <Button
+                                                    tone="compact"
+                                                    disabled={selectedBotId === undefined}
+                                                    aria-label={`Set up ${catalogApp.displayName}`}
+                                                    onClick={() => {
+                                                        setIsBitwardenSetupOpen(true);
+                                                    }}
+                                                >
+                                                    Set up
+                                                </Button>
+                                            );
+                                            const connectOrRemoveButton = !isConnected
+                                                ? (
+                                                        <Button
+                                                            tone="compact"
+                                                            disabled={selectedBotId === undefined || startingAppName !== undefined}
+                                                            aria-label={`Connect ${catalogApp.displayName}`}
+                                                            onClick={() => {
+                                                                handleConnect(catalogApp.serverName, catalogApp.url);
+                                                            }}
+                                                        >
+                                                            {isStarting ? startingLabel : 'Connect'}
+                                                        </Button>
+                                                    )
+                                                : (
+                                                        <Button
+                                                            tone="compact"
+                                                            disabled={cardIds.some(cardId => removingIds.includes(cardId))}
+                                                            aria-label={`Remove ${catalogApp.displayName}`}
+                                                            onClick={() => {
+                                                                handleRemove(cardIds);
+                                                            }}
+                                                        >
+                                                            Remove
+                                                        </Button>
+                                                    );
+                                            // Bitwarden is no connection. Its button opens the setup form, which also forgets the account.
+                                            const actionButton = catalogApp.serverName === BITWARDEN_SERVER_NAME ? setUpButton : connectOrRemoveButton;
+
+                                            return (
+                                                <div key={catalogApp.serverName} className="connect-app-card">
+                                                    <AppIcon app={catalogApp} />
+                                                    <div className="connect-app-card-copy">
+                                                        <span className="connect-app-card-title">{catalogApp.displayName}</span>
+                                                        <span className={needsAttention ? 'connect-app-card-description is-attention' : 'connect-app-card-description'}>{description}</span>
+                                                    </div>
+                                                    {actionButton}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </ListGroup>
+                            </div>
+                        )
+                    : null}
+                {showsCustomGroup
+                    ? (
+                            <div className="connect-app-section">
+                                <ListGroup label="Custom" className="connect-app-group">
+                                    {filteredCustomApps.map((app) => {
+                                        const displayName = getCustomDisplayName(app);
+                                        const removeButton = (
                                             <Button
                                                 tone="compact"
-                                                disabled={selectedBotId === undefined || startingAppName !== undefined}
-                                                aria-label={`Connect ${catalogApp.displayName}`}
+                                                disabled={removingIds.includes(app.id)}
+                                                aria-label={`Remove ${displayName}`}
                                                 onClick={() => {
-                                                    handleConnect(catalogApp.serverName, catalogApp.url);
-                                                }}
-                                            >
-                                                {isStarting ? startingLabel : 'Connect'}
-                                            </Button>
-                                        )
-                                    : (
-                                            <Button
-                                                tone="compact"
-                                                disabled={cardIds.some(cardId => removingIds.includes(cardId))}
-                                                aria-label={`Remove ${catalogApp.displayName}`}
-                                                onClick={() => {
-                                                    handleRemove(cardIds);
+                                                    handleRemove([app.id]);
                                                 }}
                                             >
                                                 Remove
                                             </Button>
                                         );
-                                // Bitwarden is no connection. Its button opens the setup form, which also forgets the account.
-                                const actionButton = catalogApp.serverName === BITWARDEN_SERVER_NAME ? setUpButton : connectOrRemoveButton;
 
-                                return (
-                                    <div key={catalogApp.serverName} className="connect-app-card">
-                                        <AppIcon app={catalogApp} />
-                                        <div className="connect-app-card-copy">
-                                            <span className="connect-app-card-title">{catalogApp.displayName}</span>
-                                            <span className="connect-app-card-description">{description}</span>
-                                        </div>
-                                        {actionButton}
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </ListGroup>
-                </div>
-                <div className="connect-app-section">
-                    <ListGroup label="Custom" className="connect-app-group">
-                        {filteredCustomApps.map((app) => {
-                            const displayName = getCustomDisplayName(app);
-                            const removeButton = (
-                                <Button
-                                    tone="compact"
-                                    disabled={removingIds.includes(app.id)}
-                                    aria-label={`Remove ${displayName}`}
-                                    onClick={() => {
-                                        handleRemove([app.id]);
-                                    }}
-                                >
-                                    Remove
-                                </Button>
-                            );
-
-                            return (
-                                <ListRow
-                                    key={app.id}
-                                    className="connect-app-row"
-                                    title={displayName}
-                                    description={getStatusLabel(app.status)}
-                                    leadingIcon={<CustomAppIcon />}
-                                    trailingControl={removeButton}
-                                />
-                            );
-                        })}
-                        <ListRow
-                            className="connect-app-row connect-app-add-row"
-                            title="Add custom app"
-                            description="Connect any app by its address."
-                            leadingIcon={<CustomAppIcon />}
-                            trailingControl={(
-                                <Button
-                                    tone="compact"
-                                    aria-label="Add custom app"
-                                    aria-expanded={isCustomFormOpen}
-                                    onClick={() => {
-                                        setIsCustomFormOpen(currentValue => !currentValue);
-                                    }}
-                                >
-                                    {isCustomFormOpen ? 'Cancel' : 'Add'}
-                                </Button>
-                            )}
-                        />
-                        {isCustomFormOpen
-                            ? (
-                                    <form className="connect-app-custom-form" onSubmit={handleCustomSubmit}>
-                                        <CustomAppIcon />
-                                        <div className="connect-app-custom-copy">
-                                            <strong>Custom app</strong>
-                                            <Field label="Connect any app by its address.">
-                                                <input
-                                                    type="url"
-                                                    placeholder="https://example.com/mcp"
-                                                    value={customAddress}
-                                                    onChange={(event) => {
-                                                        setCustomAddress(event.currentTarget.value);
-                                                    }}
+                                        return (
+                                            <ListRow
+                                                key={app.id}
+                                                className="connect-app-row"
+                                                title={displayName}
+                                                description={getStatusLabel(app.status)}
+                                                leadingIcon={<CustomAppIcon />}
+                                                trailingControl={removeButton}
+                                            />
+                                        );
+                                    })}
+                                    {isShowingConnectedOnly
+                                        ? null
+                                        : (
+                                                <ListRow
+                                                    className="connect-app-row connect-app-add-row"
+                                                    title="Add custom app"
+                                                    description="Connect any app by its address."
+                                                    leadingIcon={<CustomAppIcon />}
+                                                    trailingControl={(
+                                                        <Button
+                                                            tone="compact"
+                                                            aria-label="Add custom app"
+                                                            aria-expanded={isCustomFormOpen}
+                                                            onClick={() => {
+                                                                setIsCustomFormOpen(currentValue => !currentValue);
+                                                            }}
+                                                        >
+                                                            {isCustomFormOpen ? 'Cancel' : 'Add'}
+                                                        </Button>
+                                                    )}
                                                 />
-                                            </Field>
-                                        </div>
-                                        <Button
-                                            type="submit"
-                                            tone="compact"
-                                            aria-label="Connect custom app"
-                                            disabled={selectedBotId === undefined || startingAppName !== undefined}
-                                        >
-                                            {startingAppName?.startsWith('custom-') ? startingLabel : 'Connect'}
-                                        </Button>
-                                    </form>
-                                )
-                            : null}
-                    </ListGroup>
-                </div>
+                                            )}
+                                    {isCustomFormOpen && !isShowingConnectedOnly
+                                        ? (
+                                                <form className="connect-app-custom-form" onSubmit={handleCustomSubmit}>
+                                                    <CustomAppIcon />
+                                                    <div className="connect-app-custom-copy">
+                                                        <strong>Custom app</strong>
+                                                        <Field label="Connect any app by its address.">
+                                                            <input
+                                                                type="url"
+                                                                placeholder="https://example.com/mcp"
+                                                                value={customAddress}
+                                                                onChange={(event) => {
+                                                                    setCustomAddress(event.currentTarget.value);
+                                                                }}
+                                                            />
+                                                        </Field>
+                                                    </div>
+                                                    <Button
+                                                        type="submit"
+                                                        tone="compact"
+                                                        aria-label="Connect custom app"
+                                                        disabled={selectedBotId === undefined || startingAppName !== undefined}
+                                                    >
+                                                        {startingAppName?.startsWith('custom-') ? startingLabel : 'Connect'}
+                                                    </Button>
+                                                </form>
+                                            )
+                                        : null}
+                                </ListGroup>
+                            </div>
+                        )
+                    : null}
             </div>
         </section>
     );

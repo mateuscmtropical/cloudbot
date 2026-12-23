@@ -1,10 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import type { ChangeEvent, KeyboardEvent, ReactElement } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ChangeEvent, KeyboardEvent, ReactElement, SyntheticEvent } from 'react';
 
 import type { SlashCommandSummary } from '../../shared/providerTypes.ts';
 import { stepBack, stepForward } from '../sentHistory.ts';
+import { findCommandMatches, findSlashQuery, hasSlashWord, insertCommand, splitCommandText } from '../slashCommands.ts';
+import type { SlashQuery } from '../slashCommands.ts';
 import { joinVoiceText, useVoiceInput } from '../voiceInput.ts';
 import { AttachmentTray } from './AttachmentTray.tsx';
+import { ComposerHighlight } from './ComposerHighlight.tsx';
 import { PillField } from './PillField.tsx';
 import { PopoverMenu, PopoverMenuItem } from './PopoverMenu.tsx';
 import { CameraIcon, FolderIcon, ImageIcon, MicIcon, PlusIcon, SendArrowIcon, WaveformIcon } from './icons.tsx';
@@ -34,7 +37,7 @@ interface ComposerProps {
     canAttach?: boolean;
     // The names a message can start with, as @name. Typing @ shows the ones that match.
     mentionNames?: string[] | undefined;
-    // Reads the skills and commands a message can start with, as /name. It is read again each time the person starts one.
+    // Reads the skills and commands the person can write as /name. It is read again each time the person starts the first one.
     loadCommands?: (() => Promise<SlashCommandSummary[]>) | undefined;
 }
 
@@ -42,18 +45,6 @@ const NO_HISTORY: string[] = [];
 const NO_NAMES: string[] = [];
 const NO_COMMANDS: SlashCommandSummary[] = [];
 const MAX_MENTIONS_SHOWN = 6;
-
-// The commands that match what follows a / at the start of the draft. Nothing once a space ends the name.
-function findCommandMatches(draft: string, commands: SlashCommandSummary[]): SlashCommandSummary[] {
-    const typed = /^\/(\S*)$/.exec(draft)?.[1]?.toLowerCase();
-
-    if (typed === undefined) {
-        return NO_COMMANDS;
-    }
-
-    return commands.filter(command => command.name.toLowerCase()
-        .includes(typed));
-}
 
 // The names that match what follows an @ at the start of the draft. Nothing once the draft goes past a name.
 function findMentionMatches(draft: string, names: string[]): string[] {
@@ -84,7 +75,7 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
     const [historyIndex, setHistoryIndex] = useState<number | undefined>(undefined);
     // The text that was in the box before the arrow keys started, so arrow down can bring it back.
     const draftBeforeHistoryRef = useRef('');
-    const caretAfterWalkRef = useRef<'start' | 'end' | undefined>(undefined);
+    const nextCaretRef = useRef<'start' | 'end' | number | undefined>(undefined);
     const activeHistoryIndex = historyIndex !== undefined && historyIndex < sentHistory.length ? historyIndex : undefined;
     const fileInputRef = useRef<HTMLInputElement>(null);
     const textAreaRef = useRef<HTMLTextAreaElement>(null);
@@ -118,14 +109,16 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
 
     const [commands, setCommands] = useState(NO_COMMANDS);
     const [commandIndex, setCommandIndex] = useState(0);
-    // Escape closes the list until the person starts another command.
-    const [isCommandListClosed, setIsCommandListClosed] = useState(false);
+    // The / word under the caret, set while the person types. It counts only for the text it was read from.
+    const [slashQuery, setSlashQuery] = useState<SlashQuery | undefined>(undefined);
+    // Where the word sits whose list Escape closed. Another word opens the list again.
+    const [closedListStart, setClosedListStart] = useState<number | undefined>(undefined);
     const commandOptionRef = useRef<HTMLButtonElement>(null);
     const commandListId = useId();
-    const startsCommand = draft.startsWith('/');
+    const namesCommand = hasSlashWord(draft);
 
     useEffect(() => {
-        if (!startsCommand || loadCommands === undefined) {
+        if (!namesCommand || loadCommands === undefined) {
             return;
         }
 
@@ -142,10 +135,8 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
         return () => {
             isCurrent = false;
             setCommands(NO_COMMANDS);
-            setCommandIndex(0);
-            setIsCommandListClosed(false);
         };
-    }, [startsCommand, loadCommands]);
+    }, [namesCommand, loadCommands]);
 
     // A file dropped anywhere on the page goes to this chat, like the attach button. The page always takes the drop, so the
     // browser never opens the file in place of the app. While attaching is off, the drop does nothing.
@@ -225,8 +216,11 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
     const showStop = isRunning && trimmedDraft.length === 0;
     const mentionMatches = findMentionMatches(draft, mentionNames);
     // A sent command that the arrow keys brought back opens no list, so the keys keep walking the history.
-    const commandMatches = isCommandListClosed || activeHistoryIndex !== undefined ? NO_COMMANDS : findCommandMatches(draft, commands);
+    const openQuery = activeHistoryIndex === undefined && slashQuery?.text === draft && slashQuery.start !== closedListStart ? slashQuery : undefined;
+    const commandMatches = openQuery === undefined ? NO_COMMANDS : findCommandMatches(openQuery.typed, commands);
     const activeCommand = commandMatches[Math.min(commandIndex, commandMatches.length - 1)];
+    const textParts = useMemo(() => splitCommandText(draft, commands), [draft, commands]);
+    const hasCommands = textParts.some(part => part.isCommand);
 
     useEffect(() => {
         commandOptionRef.current?.scrollIntoView({ block: 'nearest' });
@@ -245,21 +239,27 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
         textArea.style.height = `${nextHeight.toString()}px`;
     }, [draft]);
 
-    // Puts the caret where the last walk through the history asked, once the message is in the box.
+    // Puts the caret where a picked entry or a walk through the history asked, once the text is in the box.
     useLayoutEffect(() => {
         const textArea = textAreaRef.current;
-        const caretAfterWalk = caretAfterWalkRef.current;
+        const nextCaret = nextCaretRef.current;
 
-        if (textArea === null || caretAfterWalk === undefined) {
+        if (textArea === null || nextCaret === undefined) {
             return;
         }
 
-        caretAfterWalkRef.current = undefined;
+        nextCaretRef.current = undefined;
 
-        const caret = caretAfterWalk === 'start' ? 0 : textArea.value.length;
+        if (typeof nextCaret === 'number') {
+            textArea.setSelectionRange(nextCaret, nextCaret);
+
+            return;
+        }
+
+        const caret = nextCaret === 'start' ? 0 : textArea.value.length;
 
         textArea.setSelectionRange(caret, caret);
-        textArea.scrollTop = caretAfterWalk === 'start' ? 0 : textArea.scrollHeight;
+        textArea.scrollTop = nextCaret === 'start' ? 0 : textArea.scrollHeight;
     });
 
     function sendDraft(): void {
@@ -277,20 +277,33 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
     }
 
     function chooseMention(name: string): void {
-        caretAfterWalkRef.current = 'end';
+        nextCaretRef.current = 'end';
         showDraft(`@${name} `);
         textAreaRef.current?.focus();
     }
 
-    function chooseCommand(name: string): void {
-        caretAfterWalkRef.current = 'end';
-        showDraft(`/${name} `);
+    function chooseCommand(query: SlashQuery, name: string): void {
+        const inserted = insertCommand(query, name);
+
+        nextCaretRef.current = inserted.caret;
+        showDraft(inserted.text);
         textAreaRef.current?.focus();
+    }
+
+    // The list belongs to the word that is being typed, so it closes when the caret leaves that word.
+    function handleSelect(event: SyntheticEvent<HTMLTextAreaElement>): void {
+        const { selectionStart, selectionEnd } = event.currentTarget;
+
+        setSlashQuery((query) => {
+            const isInWord = query !== undefined && selectionStart === selectionEnd && selectionStart > query.start && selectionStart <= query.end;
+
+            return isInWord ? query : undefined;
+        });
     }
 
     // The keys of the open command list. True when the list took the key.
     function handleCommandKey(key: string): boolean {
-        if (activeCommand === undefined) {
+        if (activeCommand === undefined || openQuery === undefined) {
             return false;
         }
 
@@ -304,13 +317,13 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
         }
 
         if (key === 'Enter' || key === 'Tab') {
-            chooseCommand(activeCommand.name);
+            chooseCommand(openQuery, activeCommand.name);
 
             return true;
         }
 
         if (key === 'Escape') {
-            setIsCommandListClosed(true);
+            setClosedListStart(openQuery.start);
 
             return true;
         }
@@ -344,7 +357,7 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
                 draftBeforeHistoryRef.current = draft;
             }
 
-            caretAfterWalkRef.current = 'start';
+            nextCaretRef.current = 'start';
             setHistoryIndex(olderIndex);
             showDraft(sentHistory[olderIndex] ?? '');
 
@@ -357,7 +370,7 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
 
         const newerIndex = stepForward(sentHistory.length, activeHistoryIndex);
 
-        caretAfterWalkRef.current = 'end';
+        nextCaretRef.current = 'end';
         setHistoryIndex(newerIndex);
         showDraft(newerIndex === undefined ? draftBeforeHistoryRef.current : (sentHistory[newerIndex] ?? ''));
     }
@@ -483,7 +496,7 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
                             ))}
                         </div>
                     )}
-            {activeCommand === undefined
+            {activeCommand === undefined || openQuery === undefined
                 ? null
                 : (
                         <div className="composer-commands" id={commandListId} role="listbox" aria-label="Skills and commands">
@@ -502,7 +515,7 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
                                         event.preventDefault();
                                     }}
                                     onClick={() => {
-                                        chooseCommand(command.name);
+                                        chooseCommand(openQuery, command.name);
                                     }}
                                 >
                                     <span className="composer-command-name">{`/${command.name}`}</span>
@@ -533,25 +546,34 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
                     : null}
                 <input ref={fileInputRef} className="composer-file-input" type="file" multiple hidden onChange={handleFilesChosen} />
                 <PillField className="composer-field">
-                    <textarea
-                        ref={textAreaRef}
-                        className="composer-input"
-                        rows={1}
-                        enterKeyHint={isTouchKeyboard ? 'enter' : 'send'}
-                        placeholder={`Ask ${botName}...`}
-                        value={draft}
-                        aria-controls={activeCommand === undefined ? undefined : commandListId}
-                        aria-activedescendant={activeCommand === undefined ? undefined : `${commandListId}-active`}
-                        onChange={(event) => {
-                            // Typing takes over from voice input, so listening stops before the typed text is kept.
-                            stopListening();
-                            setHistoryIndex(undefined);
-                            setCommandIndex(0);
-                            setDraft(event.target.value);
-                            onTypingChange?.(event.target.value.trim().length > 0);
-                        }}
-                        onKeyDown={handleKeyDown}
-                    />
+                    <div className="composer-text">
+                        {hasCommands ? <ComposerHighlight parts={textParts} textAreaRef={textAreaRef} /> : null}
+                        <textarea
+                            ref={textAreaRef}
+                            className={hasCommands ? 'composer-input has-commands' : 'composer-input'}
+                            rows={1}
+                            enterKeyHint={isTouchKeyboard ? 'enter' : 'send'}
+                            placeholder={`Ask ${botName}...`}
+                            value={draft}
+                            aria-controls={activeCommand === undefined ? undefined : commandListId}
+                            aria-activedescendant={activeCommand === undefined ? undefined : `${commandListId}-active`}
+                            onChange={(event) => {
+                                const { value, selectionEnd } = event.target;
+                                const nextQuery = findSlashQuery(value, selectionEnd);
+
+                                // Typing takes over from voice input, so listening stops before the typed text is kept.
+                                stopListening();
+                                setHistoryIndex(undefined);
+                                setCommandIndex(0);
+                                setSlashQuery(nextQuery);
+                                setClosedListStart(current => (nextQuery?.start === current ? current : undefined));
+                                setDraft(value);
+                                onTypingChange?.(value.trim().length > 0);
+                            }}
+                            onSelect={handleSelect}
+                            onKeyDown={handleKeyDown}
+                        />
+                    </div>
                     {trimmedDraft.length === 0
                         ? null
                         : (
