@@ -1992,7 +1992,7 @@ button.list-row {
     padding: 6px;
     overflow-y: auto;
     border: 1px solid var(--color-surface-border);
-    border-radius: var(--radius-control);
+    border-radius: 16px;
     background: var(--color-surface-control);
 }
 
@@ -2003,7 +2003,7 @@ button.list-row {
     gap: 2px 12px;
     padding: 8px 10px;
     border: 0;
-    border-radius: var(--radius-control);
+    border-radius: 10px;
     background: none;
     color: var(--color-text);
     font: inherit;
