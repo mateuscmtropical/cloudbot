@@ -47,7 +47,7 @@ function UsageStrip({ botId, isRunning, changeCount, onOpen }: UsageStripProps):
                                     <span key={limit.label} className="usage-strip-limit" data-level={usageLevel(limit.usedPercent)}>
                                         <span>
                                             {`${limit.label} `}
-                                            <span className="usage-strip-percent">{`${String(Math.round(limit.usedPercent))}%`}</span>
+                                            <span className="usage-strip-percent">{`${limit.usedPercent.toFixed(0)}%`}</span>
                                         </span>
                                         <progress className="usage-bar" max={100} value={Math.min(100, limit.usedPercent)} aria-hidden="true" />
                                     </span>
