@@ -42,6 +42,7 @@ function makeEngine(catalog?: ProviderModelCatalog): Fixture {
 
             return {
                 folder: '/tmp', mcpConfigPath: '', settingsPath: '', mcpUrl: 'http://127.0.0.1:4100/mcp', token: 'a'.repeat(64),
+                agyReviewUrl: 'http://127.0.0.1:4100/agy-review', agyReviewToken: 'b'.repeat(64), agyReviewEnvironment: {},
                 noteToolUse: () => undefined, withdrawCall: () => undefined, forgetRefusals: () => undefined, writeFile: () => '', allowCall: () => undefined, release: () => undefined,
             };
         },

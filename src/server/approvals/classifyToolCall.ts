@@ -1,3 +1,4 @@
+import { AI_MEMORY_AUTO_ALLOWED_FULL_NAMES } from '../../shared/aiMemory.ts';
 import type { ToolCall } from '../agent/AgentRunner.ts';
 import { EMAIL_SEND_TOOL_FULL_NAME, EMAIL_SETUP_TOOL_FULL_NAME } from '../email/emailToolNames.ts';
 
@@ -91,11 +92,7 @@ const SKIP_TOOL_NAMES = new Set([
     'mcp__cloudbot__meeting_record_stop',
     // The memory server runs inside the container and keeps its data there, so these need no review. Other tools of that
     // server are reviewed like any connector. A saved app cannot take the name, see ConnectedApps.
-    'mcp__memory__memory_query',
-    'mcp__memory__memory_read_page',
-    'mcp__memory__memory_write_page',
-    'mcp__memory__memory_handoff_begin',
-    'mcp__memory__memory_handoff_accept',
+    ...AI_MEMORY_AUTO_ALLOWED_FULL_NAMES,
 ]);
 
 // Letting the browser reach a private host always needs the owner's approval, whatever the rules say.

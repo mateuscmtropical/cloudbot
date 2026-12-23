@@ -644,7 +644,78 @@ async function answerMcp(serverName: string, turn: TurnState, body: string, resp
     writeJson(response, 200, { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found.' } });
 }
 
-function dropTurn(turn: TurnState, turns: Map<string, TurnState>, token: string): void {
+async function answerAgyReview(turn: TurnState, body: string, response: ServerResponse): Promise<void> {
+    const parsedJson = parseJson(body);
+    const parsedBody = agyReviewRequestSchema.safeParse(parsedJson);
+
+    if (!parsedBody.success || isApproveTool(parsedBody.data.tool_name)) {
+        writeJson(response, 400, { behavior: 'deny', message: REVIEW_FAILED_REASON, decision: 'deny', reason: REVIEW_FAILED_REASON });
+
+        return;
+    }
+
+    const prepared = prepareAgyReviewCall(parsedBody.data.tool_name, parsedBody.data.input ?? {}, turn.protectedFolders);
+
+    if ('refusal' in prepared) {
+        writeJson(response, 200, { behavior: 'deny', message: prepared.refusal, decision: 'deny', reason: prepared.refusal });
+
+        return;
+    }
+
+    const call = prepared.call;
+
+    if (turn.grant.disallowedTools?.includes(call.toolName) === true || turn.grant.disallowedTools?.includes(parsedBody.data.tool_name) === true) {
+        writeJson(response, 200, { behavior: 'deny', message: BLOCKED_REASON, decision: 'deny', reason: BLOCKED_REASON });
+
+        return;
+    }
+
+    const refusalKey = refusalKeyOf(call.toolName, call.input);
+
+    if (turn.refusedCalls.has(refusalKey)) {
+        writeJson(response, 200, { behavior: 'deny', message: REPEATED_REFUSAL_REASON, decision: 'deny', reason: REPEATED_REFUSAL_REASON });
+
+        return;
+    }
+
+    const disconnectController = new AbortController();
+    const onClose = (): void => {
+        if (!response.writableEnded) {
+            disconnectController.abort();
+        }
+    };
+
+    response.once('close', onClose);
+
+    const reviewSignal = AbortSignal.any([turn.controller.signal, disconnectController.signal]);
+    const decision = await decideCall(turn.grant.reviewToolCall, call, reviewSignal);
+
+    response.off('close', onClose);
+
+    if (disconnectController.signal.aborted || response.socket?.destroyed !== false) {
+        return;
+    }
+
+    if (isReleasedNow(turn)) {
+        writeJson(response, 200, { behavior: 'deny', message: TURN_ENDED_REASON, decision: 'deny', reason: TURN_ENDED_REASON });
+
+        return;
+    }
+
+    if (!decision.isAllowed && decision.isOwnerDenial === true) {
+        turn.refusedCalls.add(refusalKey);
+    }
+
+    if (!decision.isAllowed) {
+        writeJson(response, 200, { behavior: 'deny', message: decision.reason, decision: 'deny', reason: decision.reason });
+
+        return;
+    }
+
+    writeJson(response, 200, { behavior: 'allow', decision: 'auto_approve' });
+}
+
+function dropTurn(turn: TurnState, turns: Map<string, TurnState>, reviewTurns: Map<string, TurnState>, token: string): void {
     if (turn.isReleased) {
         return;
     }
@@ -652,6 +723,7 @@ function dropTurn(turn: TurnState, turns: Map<string, TurnState>, token: string)
     turn.isReleased = true;
     turn.controller.abort();
     turns.delete(token);
+    reviewTurns.delete(turn.reviewToken);
     rmSync(turn.folder, { recursive: true, force: true });
 }
 
@@ -681,6 +753,7 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
     const folderMode = options.agentReadable ? TURN_FOLDER_MODE : PRIVATE_FOLDER_MODE;
     const fileMode = options.agentReadable ? AGENT_FILE_MODE : PRIVATE_FILE_MODE;
     const turns = new Map<string, TurnState>();
+    const reviewTurns = new Map<string, TurnState>();
     // Set once the server listens. A request whose Host is another name is a page in the owner's browser, so it is refused.
     let expectedHost = '';
 
@@ -694,7 +767,7 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
         // Only the path is matched, as a string. Parsing the raw target with URL throws on paths such as //, which would kill the server.
         const [path = ''] = (request.url ?? '/').split('?');
 
-        if (path !== '/mcp') {
+        if (path !== '/mcp' && path !== '/agy-review') {
             writeJson(response, 404, { error: 'Not found.' });
 
             return;
@@ -718,6 +791,35 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
 
         const authorization = request.headers.authorization ?? '';
         const token = authorization.replace(/^Bearer /, '');
+
+        if (path === '/agy-review') {
+            const reviewToken = authorization.startsWith('Bearer ') ? authorization.slice('Bearer '.length) : '';
+
+            readBody(request)
+                .then(async (body) => {
+                    // The turn is looked up after the body is read, so a turn released during the upload is refused.
+                    const turn = reviewTurns.get(reviewToken);
+
+                    if (turn === undefined || turn.isReleased) {
+                        writeJson(response, 401, { behavior: 'deny', message: TURN_ENDED_REASON, decision: 'deny', reason: TURN_ENDED_REASON });
+
+                        return;
+                    }
+
+                    await answerAgyReview(turn, body, response);
+                })
+                .catch((error: unknown) => {
+                    if (error instanceof BodyTooLargeError) {
+                        writeJson(response, 413, { error: 'The request body is too large.' });
+
+                        return;
+                    }
+
+                    writeJson(response, 500, { error: 'The request could not be read.' });
+                });
+
+            return;
+        }
 
         readBody(request)
             .then(async (body) => {
@@ -760,15 +862,19 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
         grantTurn(grant: LoopbackTurnGrant): LoopbackTurn {
             const token = randomBytes(32)
                 .toString('hex');
+            const reviewToken = randomBytes(32)
+                .toString('hex');
             const folderPrefix = join(turnRoot, 'cloudbot-turn-');
             const folder = mkdtempSync(folderPrefix);
             const mcpConfigPath = join(folder, 'mcp.json');
             const settingsPath = join(folder, 'settings.json');
-            const state: TurnState = { grant, calls: new Map(), refusedCalls: new Set(), preApprovedCalls: [], folder, fileMode, isReleased: false, controller: new AbortController() };
+            const protectedFolders = [...(options.protectedFolders ?? []), ...(grant.protectedFolders ?? []), folder];
+            const state: TurnState = { grant, calls: new Map(), refusedCalls: new Set(), preApprovedCalls: [], folder, fileMode, reviewToken, protectedFolders, isReleased: false, controller: new AbortController() };
             const headers = { Authorization: `Bearer ${token}` };
             const loopbackServer = { [serverName]: { type: 'http', url: `${baseUrl}/mcp`, headers, timeout: OWNER_CALL_TIMEOUT_MS } };
             const remoteNames = Object.keys(grant.remoteServers ?? {});
             const mcpConfig = { mcpServers: { ...grant.remoteServers, ...loopbackServer } };
+
             chmodSync(folder, folderMode);
             // Known built-ins and every MCP server stay as ask rules, and the PreToolUse hook forces every other tool
             // (including newly opened and future CLI built-ins) to reach --permission-prompt-tool too.
@@ -787,12 +893,14 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
             };
             const mcpText = JSON.stringify(mcpConfig);
             const settingsText = JSON.stringify(settings);
+            const agyReviewUrl = `${baseUrl}/agy-review`;
 
             writeFileSync(mcpConfigPath, mcpText, { mode: fileMode });
             writeFileSync(settingsPath, settingsText, { mode: fileMode });
             chmodSync(mcpConfigPath, fileMode);
             chmodSync(settingsPath, fileMode);
             turns.set(token, state);
+            reviewTurns.set(reviewToken, state);
 
             return {
                 folder,
@@ -832,14 +940,20 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
                 },
                 mcpUrl: `${baseUrl}/mcp`,
                 token,
+                agyReviewUrl,
+                agyReviewToken: reviewToken,
+                agyReviewEnvironment: {
+                    CLOUDBOT_AGY_REVIEW_URL: agyReviewUrl,
+                    CLOUDBOT_AGY_REVIEW_TOKEN: reviewToken,
+                },
                 release(): void {
-                    dropTurn(state, turns, token);
+                    dropTurn(state, turns, reviewTurns, token);
                 },
             };
         },
         close(): Promise<void> {
             turns.forEach((state, token) => {
-                dropTurn(state, turns, token);
+                dropTurn(state, turns, reviewTurns, token);
             });
 
             return new Promise((resolve, reject) => {

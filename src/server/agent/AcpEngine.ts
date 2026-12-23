@@ -12,6 +12,7 @@ import type { AgentRunner, ToolCall, ToolCallDecision, TurnRequest } from './Age
 import { signalProcessTree } from './ClaudeCliEngine.ts';
 import type { SignalAction, SpawnFunction } from './ClaudeCliEngine.ts';
 import type { LoopbackToolServer, LoopbackTurn } from './createLoopbackToolServer.ts';
+import { AI_MEMORY_SERVER_NAME, normalizeAiMemoryToolCall } from '../../shared/aiMemory.ts';
 import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 import { prepareAgentWorkspace } from './prepareAgentWorkspace.ts';
 import { readAcpModelCatalog } from './readAcpModelCatalog.ts';
@@ -187,6 +188,18 @@ function isOwnToolCall(toolCall: AcpToolCall, ownToolNames: string[]): boolean {
         .replaceAll(/[^a-z0-9]+/g, '_'));
 
     return ownToolNames.some(ownName => shownNames.some(shown => shown.includes(`cloudbot_${ownName}`)));
+}
+
+// Normalizes an ACP MCP call targeting the memory server to mcp__memory__<tool> so classifyToolCall applies the same
+// five-tool skip list on ACP providers as on Claude, Codex and agy.
+function readAcpMemoryToolCall(toolCall: AcpToolCall): ToolCall | undefined {
+    const candidate = toolCall.name !== undefined && toolCall.name.trim() !== '' ? toolCall.name : toolCall.title;
+
+    if (candidate === undefined || candidate.trim() === '') {
+        return undefined;
+    }
+
+    return normalizeAiMemoryToolCall(candidate.trim(), readRecord(toolCall.rawInput));
 }
 
 // Some agents send an unset field as null, which must not replace what an earlier update said.
@@ -460,6 +473,8 @@ class AcpEngine implements AgentRunner {
         let isSendingRules = false;
         // A command such as compact can end without a word. The chat then says that it ran.
         let hasOutput = false;
+        // True only after the session attaches the local memory MCP server over HTTP.
+        let hasMemoryServer = false;
         // Takes the messages the owner sends while the prompt runs. Unset when the agent has no way for that.
         let midTurn: AcpInbox | undefined;
         const commandsListed = Promise.withResolvers<true>();
@@ -535,7 +550,11 @@ class AcpEngine implements AgentRunner {
 
             const isOverLimit = request.maxSteps !== undefined && permissionCount > request.maxSteps;
             const isProtected = namesProtectedFolder(toolCall, this.options.protectedFolders ?? []);
-            const reviewed = toReviewedCall(toolCall);
+            const baseReviewed = toReviewedCall(toolCall);
+            const memoryCall = hasMemoryServer && baseReviewed.toolName.startsWith('acp__')
+                ? readAcpMemoryToolCall(toolCall)
+                : undefined;
+            const reviewed = memoryCall ?? baseReviewed;
             const review = (): Promise<ToolCallDecision> => {
                 const reviewing = reviewToolCall(reviewed, reviewController.signal)
                     .catch(() => ({ isAllowed: false as const, reason: REVIEW_FAILED_REASON }));
@@ -609,7 +628,9 @@ class AcpEngine implements AgentRunner {
 
                 remember(toolCall);
                 hasOutput = true;
-                const reviewed = toReviewedCall(toolCall);
+                const merged = toolCall.toolCallId === undefined ? toolCall : (knownCalls.get(toolCall.toolCallId) ?? toolCall);
+                const baseReviewed = toReviewedCall(merged);
+                const reviewed = (hasMemoryServer && baseReviewed.toolName.startsWith('acp__') ? readAcpMemoryToolCall(merged) : undefined) ?? baseReviewed;
 
                 push({ type: 'tool_started', toolUseId: toolCall.toolCallId ?? '', toolName: reviewed.toolName, input: reviewed.input });
 
@@ -745,9 +766,24 @@ class AcpEngine implements AgentRunner {
             const canLoad = capabilities.loadSession === true;
             const canHttpMcp = readRecord(capabilities.mcpCapabilities).http === true;
             const canImage = readRecord(capabilities.promptCapabilities).image === true;
-            const mcpServers = toolTurn !== undefined && canHttpMcp
-                ? [{ type: 'http', name: PROFILE_SERVER_NAME, url: toolTurn.mcpUrl, headers: [{ name: 'Authorization', value: `Bearer ${toolTurn.token}` }] }]
+            const memoryServerConfig = request.mcpServers?.[AI_MEMORY_SERVER_NAME];
+            const memoryMcpServer = purpose === 'turn' && canHttpMcp && memoryServerConfig?.type === 'http'
+                ? [{
+                        type: 'http',
+                        name: AI_MEMORY_SERVER_NAME,
+                        url: memoryServerConfig.url,
+                        headers: Object.entries(memoryServerConfig.headers ?? {})
+                            .map(([name, value]) => ({ name, value })),
+                    }]
                 : [];
+
+            hasMemoryServer = memoryMcpServer.length > 0;
+            const mcpServers = [
+                ...(toolTurn !== undefined && canHttpMcp
+                    ? [{ type: 'http', name: PROFILE_SERVER_NAME, url: toolTurn.mcpUrl, headers: [{ name: 'Authorization', value: `Bearer ${toolTurn.token}` }] }]
+                    : []),
+                ...memoryMcpServer,
+            ];
             const sessionParams = { cwd: request.workspaceDir, mcpServers };
             let sessionId = canLoad ? request.sessionId : undefined;
             let startMode: string | undefined;
@@ -1028,5 +1064,5 @@ class AcpEngine implements AgentRunner {
     }
 }
 
-export { AcpEngine, namesProtectedFolder, toReviewedCall };
+export { AcpEngine, namesProtectedFolder, readAcpMemoryToolCall, toReviewedCall };
 export type { AcpEngineOptions, AcpLaunch };

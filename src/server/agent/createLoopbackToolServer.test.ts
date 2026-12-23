@@ -580,17 +580,26 @@ describe('loopback tool server', () => {
         turn.release();
     });
 
-    it('writes the permission rules with every built-in and the MCP servers, and no hook', () => {
+    it('writes the permission rules with every built-in and the MCP servers, and the PreToolUse ask hook', () => {
         const turn = server.grantTurn({ tools: [], reviewToolCall: allowingReview(), remoteServers: { linear: { type: 'http', url: 'https://mcp.example' } } });
         const config = JSON.parse(readFileSync(turn.mcpConfigPath, 'utf8')) as { mcpServers: Record<string, unknown> };
-        const settings = JSON.parse(readFileSync(turn.settingsPath, 'utf8')) as { permissions: { ask: string[] }; hooks?: unknown };
+        const settings = JSON.parse(readFileSync(turn.settingsPath, 'utf8')) as {
+            permissions: { ask: string[] };
+            hooks?: { PreToolUse?: Array<{ matcher: string; hooks: Array<{ type: string; command: string }> }> };
+        };
 
         expect(Object.keys(config.mcpServers))
             .toEqual(['linear', SERVER_NAME]);
         expect(settings.permissions.ask)
             .toEqual(expect.arrayContaining(['Bash', 'Read', 'Task', 'Agent', 'mcp__cloudbot', 'mcp__linear']));
-        expect(settings.hooks)
-            .toBeUndefined();
+        expect(settings.hooks?.PreToolUse)
+            .toHaveLength(1);
+        expect(settings.hooks?.PreToolUse?.[0]?.matcher)
+            .toBe('.*');
+        expect(settings.hooks?.PreToolUse?.[0]?.hooks[0]?.type)
+            .toBe('command');
+        expect(settings.hooks?.PreToolUse?.[0]?.hooks[0]?.command)
+            .toBeTruthy();
         turn.release();
     });
 

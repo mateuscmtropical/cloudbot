@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildCliArguments } from './ClaudeCliEngine.ts';
-import type { TurnRequest } from './AgentRunner.ts';
+import type { ToolCallDecision, TurnRequest } from './AgentRunner.ts';
 import { APPROVE_TOOL_NAME, startLoopbackToolServer } from './createLoopbackToolServer.ts';
 import type { LoopbackToolServer } from './createLoopbackToolServer.ts';
 import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
@@ -21,8 +21,9 @@ interface SettingsJson {
     };
 }
 
-function minimalRequest(overrides: Partial<TurnRequest> = {}): TurnRequest {
+function minimalRequest(overrides: { disallowedTools?: string[] } = {}): TurnRequest {
     return {
+        botId: 'bot-1',
         prompt: 'hello',
         workspaceDir: '/tmp/workspace',
         abortSignal: new AbortController().signal,
@@ -89,7 +90,7 @@ describe('Claude open built-in tools', () => {
 
     it('writes a PreToolUse ask hook for all tools and reviews newly opened and future built-ins', async () => {
         loopback = await startLoopbackToolServer(PROFILE_SERVER_NAME);
-        const reviewToolCall = vi.fn(async () => ({ isAllowed: true }));
+        const reviewToolCall = vi.fn((): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: true }));
         const turn = loopback.grantTurn({
             tools: [],
             reviewToolCall,

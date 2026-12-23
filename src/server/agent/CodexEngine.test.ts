@@ -680,6 +680,9 @@ describe('CodexEngine', () => {
                     allowCall: () => undefined,
                     mcpUrl: 'http://127.0.0.1:5555/mcp',
                     token: 'fake-loopback-token',
+                    agyReviewUrl: 'http://127.0.0.1:5555/agy-review',
+                    agyReviewToken: 'fake-review-token',
+                    agyReviewEnvironment: {},
                     release: () => {
                         releases += 1;
                     },
@@ -727,6 +730,9 @@ describe('CodexEngine', () => {
                     allowCall: () => undefined,
                     mcpUrl: 'http://127.0.0.1:5555/mcp',
                     token: 'fake-loopback-token',
+                    agyReviewUrl: 'http://127.0.0.1:5555/agy-review',
+                    agyReviewToken: 'fake-review-token',
+                    agyReviewEnvironment: {},
                     release: () => undefined,
                 };
             },

@@ -9,6 +9,7 @@ import type { AgentEvent } from './AgentEvent.ts';
 import { childPath } from '../childEnvironment.ts';
 import type { AgentRunner, ToolCall, ToolCallDecision, TurnRequest } from './AgentRunner.ts';
 import type { LoopbackTool, LoopbackToolServer, OwnToolCall } from './createLoopbackToolServer.ts';
+import { AI_MEMORY_SERVER_NAME, AI_MEMORY_URL_ENV, normalizeAiMemoryToolCall } from '../../shared/aiMemory.ts';
 import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 import { prepareAgentWorkspace } from './prepareAgentWorkspace.ts';
 import { toAgyModel } from './readAgyModelCatalog.ts';
@@ -72,10 +73,12 @@ const REFUSED_TOOLS = new Set([
     'define_subagent', 'invoke_subagent', 'manage_subagents', 'browser_subagent', 'delete_knowledge',
 ]);
 const REFUSED_REASON = 'CloudBot does not allow this agy service. Use CloudBot routines and tools instead.';
+const MEMORY_UNAVAILABLE_REASON = 'The memory server is not enabled for this turn.';
 const REVIEW_FAILED_REASON = 'CloudBot could not review this call, so it was refused.';
 // agy prints this to stderr when it has no saved sign-in.
 const NOT_SIGNED_IN = /authentication required|not signed in|log in/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const LOOPBACK_MEMORY_URL = /^http:\/\/127\.0\.0\.1:\d+(?:\/mcp)?$/;
 const AGY_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
 // A call to the bot's own tools goes through call_mcp_tool. The loopback server reviews it when it runs.
@@ -95,6 +98,33 @@ function readOwnToolCall(name: string, args: unknown): OwnToolCall | undefined {
     const toolName = readString(input, 'ToolName', 'toolName', 'tool_name', 'Tool');
 
     return toolName === undefined ? undefined : { name: toolName, input: input.Arguments ?? input.arguments ?? {} };
+}
+
+function isMemoryServerCall(name: string, args: unknown): boolean {
+    const input = readRecord(args);
+
+    return name === 'call_mcp_tool' && readString(input, 'ServerName', 'serverName', 'server_name', 'Server') === AI_MEMORY_SERVER_NAME;
+}
+
+// agy invokes external MCP servers via call_mcp_tool. Unwrap calls targeting the memory server to
+// mcp__memory__<tool> so classifyToolCall skips only the five known tools and keeps all others reviewed.
+function readMemoryToolCall(name: string, args: unknown): ToolCall | undefined {
+    if (name !== 'call_mcp_tool') {
+        return undefined;
+    }
+
+    return normalizeAiMemoryToolCall(name, args);
+}
+
+// Reads the local loopback memory server URL from the turn's MCP config. Helper turns omit it.
+function readMemoryServerUrl(request: TurnRequest): string | undefined {
+    const server = request.mcpServers?.[AI_MEMORY_SERVER_NAME];
+
+    if (server === undefined || server.type !== 'http') {
+        return undefined;
+    }
+
+    return LOOPBACK_MEMORY_URL.test(server.url) ? server.url : undefined;
 }
 
 // Reads the flag at call time. A check after an await is not narrowed to the value read before it.
@@ -159,6 +189,15 @@ function describeTools(tools: LoopbackTool[]): string {
     return `Your CloudBot tools run through call_mcp_tool with ServerName ${PROFILE_SERVER_NAME}, the tool name as ToolName and an Arguments object. These are the tools and their arguments, where ? marks an optional one:\n${lines.join('\n')}\n\n`;
 }
 
+// Tell agy which ServerName to pass to call_mcp_tool when the memory server is attached to this turn.
+function describeMemoryServer(hasMemoryServer: boolean): string {
+    if (!hasMemoryServer) {
+        return '';
+    }
+
+    return `Your memory server tools run through call_mcp_tool with ServerName ${AI_MEMORY_SERVER_NAME}, the tool name as ToolName and an Arguments object.\n\n`;
+}
+
 // Runs a turn on the Antigravity CLI (agy), which Google points Gemini subscriptions to. agy runs headless with
 // stream-json, and a PreToolUse hook (docker/agy-hook.js) sends each tool call to the same review as a Claude call
 // before it runs. The hook answer is the only way a call runs, since headless agy refuses calls it cannot ask about.
@@ -201,10 +240,12 @@ class AgyEngine implements AgentRunner {
             return;
         }
 
+        const memoryServerUrl = readMemoryServerUrl(request);
+        const hasMemoryServer = memoryServerUrl !== undefined;
         const review = request.reviewToolCall ?? ((): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: false, reason: REVIEW_FAILED_REASON }));
         const toolTurn = this.options.loopback.grantTurn({
             tools: request.tools ?? [],
-            reviewToolCall: (call, signal) => this.reviewCall(call, review, signal),
+            reviewToolCall: (call, signal) => this.reviewCall(call, review, signal, hasMemoryServer),
             disallowedTools: request.disallowedTools,
             offersPromptTool: false,
             reviewsEachCall: true,
@@ -213,12 +254,17 @@ class AgyEngine implements AgentRunner {
         const sessionId = request.sessionId !== undefined && UUID.test(request.sessionId) ? request.sessionId : undefined;
         // A model slug holds its level, so the effort goes alone only when agy picks the model.
         const effort = model === undefined && request.effort !== undefined && request.effort !== null && AGY_EFFORTS.has(request.effort) ? request.effort : undefined;
+        const extraEnvironment = Object.fromEntries(
+            Object.entries(request.extraEnvironment ?? {})
+                .filter(([key]) => key !== AI_MEMORY_URL_ENV),
+        );
         const environment: Record<string, string> = {
             PATH: childPath(),
-            ...request.extraEnvironment,
+            ...extraEnvironment,
             CLOUDBOT_TOOLS_TOKEN: toolTurn.token,
             CLOUDBOT_AGY_REVIEW_URL: toolTurn.mcpUrl,
             CLOUDBOT_PERMISSION_MODE: request.permissionMode ?? 'ask',
+            ...(memoryServerUrl === undefined ? {} : { [AI_MEMORY_URL_ENV]: memoryServerUrl }),
             ...(sessionId === undefined ? {} : { CLOUDBOT_AGY_CONVERSATION: sessionId }),
             ...(model === undefined ? {} : { CLOUDBOT_AGY_MODEL: model }),
             ...(effort === undefined ? {} : { CLOUDBOT_AGY_EFFORT: effort }),
@@ -257,7 +303,8 @@ class AgyEngine implements AgentRunner {
 
         const instructions = request.systemPrompt === undefined ? '' : `${request.systemPrompt}\n\n`;
         const toolNote = describeTools(request.tools ?? []);
-        const message = { event: 'user', message: { content: [{ type: 'text', text: `${instructions}${toolNote}${request.prompt}` }] } };
+        const memoryNote = describeMemoryServer(hasMemoryServer);
+        const message = { event: 'user', message: { content: [{ type: 'text', text: `${instructions}${toolNote}${memoryNote}${request.prompt}` }] } };
 
         child.stdin?.end(`${JSON.stringify(message)}\n`);
 
@@ -293,7 +340,12 @@ class AgyEngine implements AgentRunner {
         this.options.launch.signalProcess(child, 'KILL');
     }
 
-    private async reviewCall(call: ToolCall, review: NonNullable<TurnRequest['reviewToolCall']>, signal: AbortSignal): Promise<ToolCallDecision> {
+    private async reviewCall(
+        call: ToolCall,
+        review: NonNullable<TurnRequest['reviewToolCall']>,
+        signal: AbortSignal,
+        hasMemoryServer: boolean,
+    ): Promise<ToolCallDecision> {
         // The bot's own tools come from the loopback server under their full MCP name.
         if (call.toolName.startsWith('mcp__')) {
             return review(call, signal);
@@ -311,6 +363,18 @@ class AgyEngine implements AgentRunner {
 
         if (namesProtectedFolder(agyCall, this.options.protectedFolders)) {
             return { isAllowed: false, reason: AGY_PROTECTED_REASON };
+        }
+
+        if (isMemoryServerCall(call.toolName, call.input)) {
+            if (!hasMemoryServer) {
+                return { isAllowed: false, reason: MEMORY_UNAVAILABLE_REASON };
+            }
+
+            const memoryCall = readMemoryToolCall(call.toolName, call.input);
+
+            if (memoryCall !== undefined) {
+                return review(memoryCall, signal);
+            }
         }
 
         const reviewed = toReviewedCall(agyCall);
@@ -383,5 +447,5 @@ class AgyEngine implements AgentRunner {
     }
 }
 
-export { AgyEngine, toAgyCall };
+export { AgyEngine, readMemoryToolCall, toAgyCall };
 export type { AgyEngineOptions };
