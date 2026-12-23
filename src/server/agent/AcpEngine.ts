@@ -5,6 +5,8 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { PassThrough } from 'node:stream';
 
+import { AcpInbox } from './AcpInbox.ts';
+import type { AcpMidTurnMethod } from './AcpInbox.ts';
 import type { AgentEvent } from './AgentEvent.ts';
 import type { AgentRunner, ToolCall, ToolCallDecision, TurnRequest } from './AgentRunner.ts';
 import { signalProcessTree } from './ClaudeCliEngine.ts';
@@ -33,6 +35,9 @@ interface AcpEngineOptions {
     askModeId?: string | undefined;
     // The session modes of the owner's other choices, for a CLI that takes them over ACP. Others read CLOUDBOT_PERMISSION_MODE in docker/cloudbot-provider.
     runModeIds?: Partial<Record<PermissionMode, string>> | undefined;
+    // How the agent takes a message while its prompt runs, for one that does not say so when it starts. Unset and not said means
+    // that it takes none, so the messages wait and run together in the next turn.
+    midTurnMethod?: AcpMidTurnMethod | undefined;
     // The provider whose catalog this agent reports after creating or loading a session.
     provider?: ProviderId | undefined;
     modelCatalogs?: ProviderModelCatalogs | undefined;
@@ -418,6 +423,8 @@ class AcpEngine implements AgentRunner {
         let currentSessionId = '';
         // A loaded session replays its history as updates. Those were shown before, so they are dropped.
         let isLoading = false;
+        // Takes the messages the owner sends while the prompt runs. Unset when the agent has no way for that.
+        let midTurn: AcpInbox | undefined;
         const knownCalls = new Map<string, AcpToolCall>();
         const remember = (toolCall: AcpToolCall): void => {
             if (toolCall.toolCallId !== undefined) {
@@ -585,17 +592,28 @@ class AcpEngine implements AgentRunner {
             const params = message.params ?? {};
 
             if (message.method === 'session/update') {
+                midTurn?.noteUpdate(readRecord(params.update));
                 handleUpdate(params);
 
                 return;
             }
 
             if (message.id === undefined) {
+                midTurn?.noteNotification(message.method ?? '', params);
+
                 return;
             }
 
             if (message.method === 'session/request_permission') {
                 void answerPermission(message.id, params);
+
+                return;
+            }
+
+            const waitingMessages = midTurn?.answerRequest(message.method ?? '', params);
+
+            if (waitingMessages !== undefined) {
+                send({ id: message.id, result: waitingMessages });
 
                 return;
             }
@@ -842,7 +860,20 @@ class AcpEngine implements AgentRunner {
                 return;
             }
 
-            const prompted = await call('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${instructions}${request.prompt}` }, ...images] }, 0);
+            const saysSteering = readRecord(readRecord(initialized.result?._meta).steering).supported === true
+                || readRecord(readRecord(capabilities._meta).steering).supported === true;
+            const midTurnMethod = saysSteering ? 'steering' : this.options.midTurnMethod;
+
+            if (request.inbox !== undefined && midTurnMethod !== undefined) {
+                midTurn = new AcpInbox({ method: midTurnMethod, sessionId, inbox: request.inbox, canImage, call: (method, params) => call(method, params), exited });
+            }
+
+            const prompting = call('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${instructions}${request.prompt}` }, ...images] }, 0);
+
+            midTurn?.open();
+            const prompted = await prompting;
+
+            await midTurn?.close(prompted.error !== undefined || prompted.result?.stopReason === 'cancelled' || request.abortSignal.aborted);
 
             if (prompted.error !== undefined) {
                 const reason = prompted.error.message ?? '';
