@@ -33,16 +33,28 @@ interface RpcReply {
 interface RpcMessage {
     id: unknown;
     result: unknown;
+    error: unknown;
 }
 
+// How long one request may take and how large its answer may be.
+interface RequestLimits {
+    timeoutMs: number;
+    maxReplyBytes: number;
+}
+
+interface AppSession {
+    kind: 'open';
+    request: (method: string, params: Record<string, unknown>, limits?: RequestLimits) => Promise<RpcMessage | undefined>;
+}
+
+type SessionStart = AppSession | { kind: 'refused'; status: number } | { kind: 'not_mcp' };
+
 const PROTOCOL_VERSION = '2025-06-18';
-const PROBE_TIMEOUT_MS = 15 * 1000;
 // A reply larger than this is refused, so a server cannot make the probe hold a large body in memory.
-const MAX_REPLY_BYTES = 1024 * 1024;
+const PROBE_LIMITS: RequestLimits = { timeoutMs: 15 * 1000, maxReplyBytes: 1024 * 1024 };
 const MCP_ACCEPT = 'application/json, text/event-stream';
 const UNAUTHORIZED_STATUSES = [401, 403];
 const INITIALIZE_ID = 1;
-const LIST_TOOLS_ID = 2;
 const SSE_DATA_PREFIX = 'data:';
 const NOT_MCP_PROBLEM = 'The server did not answer like an MCP server.';
 
@@ -59,7 +71,7 @@ function readMessage(value: unknown): RpcMessage | undefined {
         return undefined;
     }
 
-    return { id: Reflect.get(value, 'id'), result: Reflect.get(value, 'result') };
+    return { id: Reflect.get(value, 'id'), result: Reflect.get(value, 'result'), error: Reflect.get(value, 'error') };
 }
 
 function readStreamPayloads(text: string): unknown[] {
@@ -84,13 +96,13 @@ function readMessages(contentType: string, text: string): RpcMessage[] {
     });
 }
 
-async function readReplyText(response: Response): Promise<string> {
+async function readReplyText(response: Response, maxBytes: number): Promise<string> {
     if (response.body === null) {
         return '';
     }
 
     const replyStream = Readable.fromWeb(response.body);
-    const bytes = await readCapped(replyStream, MAX_REPLY_BYTES);
+    const bytes = await readCapped(replyStream, maxBytes);
 
     return bytes.toString('utf8');
 }
@@ -100,25 +112,24 @@ async function postMessage(
     body: Record<string, unknown>,
     headers: Record<string, string>,
     fetchFunction: FetchFunction,
+    limits: RequestLimits = PROBE_LIMITS,
 ): Promise<RpcReply> {
     const response = await fetchFunction(url, {
         method: 'POST',
         headers: { ...headers, 'content-type': 'application/json', 'accept': MCP_ACCEPT },
         body: JSON.stringify(body),
         redirect: 'manual',
-        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        signal: AbortSignal.timeout(limits.timeoutMs),
     });
-    const text = await readReplyText(response);
+    const text = await readReplyText(response, limits.maxReplyBytes);
     const contentType = response.headers.get('content-type') ?? '';
     const sessionId = response.headers.get('mcp-session-id') ?? undefined;
 
     return { status: response.status, sessionId, messages: response.ok ? readMessages(contentType, text) : [] };
 }
 
-function findReply(reply: RpcReply, id: number): unknown {
-    const message = reply.messages.find(candidate => candidate.id === id);
-
-    return message?.result;
+function findReply(reply: RpcReply, id: number): RpcMessage | undefined {
+    return reply.messages.find(candidate => candidate.id === id);
 }
 
 function countTools(result: unknown): number | undefined {
@@ -131,40 +142,61 @@ function countTools(result: unknown): number | undefined {
     return Array.isArray(tools) ? tools.length : undefined;
 }
 
-async function probeAppServer(url: string, token: string | undefined, fetchFunction: FetchFunction): Promise<ProbeResult> {
+// Runs the MCP handshake. An open session sends one request at a time and gives back its answer.
+async function openAppSession(url: string, token: string | undefined, fetchFunction: FetchFunction): Promise<SessionStart> {
     const authHeaders: Record<string, string> = token === undefined ? {} : { authorization: `Bearer ${token}` };
+    const initialize = await postMessage(url, {
+        jsonrpc: '2.0',
+        id: INITIALIZE_ID,
+        method: 'initialize',
+        params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'cloudbot', version: '1.0.0' } },
+    }, authHeaders, fetchFunction);
 
+    if (initialize.status < 200 || initialize.status >= 300) {
+        return { kind: 'refused', status: initialize.status };
+    }
+
+    if (findReply(initialize, INITIALIZE_ID)?.result === undefined) {
+        return { kind: 'not_mcp' };
+    }
+
+    const sessionHeaders = initialize.sessionId === undefined
+        ? authHeaders
+        : { ...authHeaders, 'mcp-session-id': initialize.sessionId };
+
+    await postMessage(url, { jsonrpc: '2.0', method: 'notifications/initialized' }, sessionHeaders, fetchFunction);
+
+    let nextId = INITIALIZE_ID;
+
+    return {
+        kind: 'open',
+        request: async (method, params, limits) => {
+            nextId += 1;
+            const reply = await postMessage(url, { jsonrpc: '2.0', id: nextId, method, params }, sessionHeaders, fetchFunction, limits);
+
+            return findReply(reply, nextId);
+        },
+    };
+}
+
+async function probeAppServer(url: string, token: string | undefined, fetchFunction: FetchFunction): Promise<ProbeResult> {
     try {
-        const initialize = await postMessage(url, {
-            jsonrpc: '2.0',
-            id: INITIALIZE_ID,
-            method: 'initialize',
-            params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'cloudbot', version: '1.0.0' } },
-        }, authHeaders, fetchFunction);
+        const session = await openAppSession(url, token, fetchFunction);
 
-        if (UNAUTHORIZED_STATUSES.includes(initialize.status)) {
+        if (session.kind === 'refused' && UNAUTHORIZED_STATUSES.includes(session.status)) {
             return token === undefined ? { status: 'needs_token' } : { status: 'failed', problem: 'The server refused the token.' };
         }
 
-        if (initialize.status < 200 || initialize.status >= 300) {
-            return { status: 'failed', problem: `The server answered with status ${String(initialize.status)}.` };
+        if (session.kind === 'refused') {
+            return { status: 'failed', problem: `The server answered with status ${String(session.status)}.` };
         }
 
-        const initialized = findReply(initialize, INITIALIZE_ID);
-
-        if (initialized === undefined) {
+        if (session.kind === 'not_mcp') {
             return { status: 'failed', problem: NOT_MCP_PROBLEM };
         }
 
-        const sessionHeaders = initialize.sessionId === undefined
-            ? authHeaders
-            : { ...authHeaders, 'mcp-session-id': initialize.sessionId };
-
-        await postMessage(url, { jsonrpc: '2.0', method: 'notifications/initialized' }, sessionHeaders, fetchFunction);
-
-        const listed = await postMessage(url, { jsonrpc: '2.0', id: LIST_TOOLS_ID, method: 'tools/list', params: {} }, sessionHeaders, fetchFunction);
-        const listedTools = findReply(listed, LIST_TOOLS_ID);
-        const toolCount = countTools(listedTools);
+        const listed = await session.request('tools/list', {});
+        const toolCount = countTools(listed?.result);
 
         if (toolCount === undefined) {
             return { status: 'failed', problem: NOT_MCP_PROBLEM };
@@ -176,5 +208,5 @@ async function probeAppServer(url: string, token: string | undefined, fetchFunct
     }
 }
 
-export { probeAppServer };
-export type { FetchFunction, ProbeResult };
+export { openAppSession, probeAppServer };
+export type { AppSession, FetchFunction, ProbeResult };

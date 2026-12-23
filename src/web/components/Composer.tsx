@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent, ReactElement } from 'react';
 
+import type { SlashCommandSummary } from '../../shared/providerTypes.ts';
 import { stepBack, stepForward } from '../sentHistory.ts';
 import { joinVoiceText, useVoiceInput } from '../voiceInput.ts';
 import { AttachmentTray } from './AttachmentTray.tsx';
@@ -33,11 +34,26 @@ interface ComposerProps {
     canAttach?: boolean;
     // The names a message can start with, as @name. Typing @ shows the ones that match.
     mentionNames?: string[] | undefined;
+    // Reads the skills and commands a message can start with, as /name. It is read again each time the person starts one.
+    loadCommands?: (() => Promise<SlashCommandSummary[]>) | undefined;
 }
 
 const NO_HISTORY: string[] = [];
 const NO_NAMES: string[] = [];
+const NO_COMMANDS: SlashCommandSummary[] = [];
 const MAX_MENTIONS_SHOWN = 6;
+
+// The commands that match what follows a / at the start of the draft. Nothing once a space ends the name.
+function findCommandMatches(draft: string, commands: SlashCommandSummary[]): SlashCommandSummary[] {
+    const typed = /^\/(\S*)$/.exec(draft)?.[1]?.toLowerCase();
+
+    if (typed === undefined) {
+        return NO_COMMANDS;
+    }
+
+    return commands.filter(command => command.name.toLowerCase()
+        .includes(typed));
+}
 
 // The names that match what follows an @ at the start of the draft. Nothing once the draft goes past a name.
 function findMentionMatches(draft: string, names: string[]): string[] {
@@ -61,7 +77,7 @@ function readIsTouchKeyboard(): boolean {
     return typeof window.matchMedia === 'function' && window.matchMedia(TOUCH_KEYBOARD_QUERY).matches;
 }
 
-function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop, onAttach, onRemoveAttachment, onTypingChange, sentHistory = NO_HISTORY, canAttach = true, mentionNames = NO_NAMES }: ComposerProps): ReactElement {
+function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop, onAttach, onRemoveAttachment, onTypingChange, sentHistory = NO_HISTORY, canAttach = true, mentionNames = NO_NAMES, loadCommands }: ComposerProps): ReactElement {
     const [draft, setDraft] = useState('');
     const [isTouchKeyboard] = useState(readIsTouchKeyboard);
     // The message the arrow keys show, counted in sentHistory. Undefined while the person types their own text.
@@ -99,6 +115,37 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
             stopListening();
         };
     }, [botName, stopListening]);
+
+    const [commands, setCommands] = useState(NO_COMMANDS);
+    const [commandIndex, setCommandIndex] = useState(0);
+    // Escape closes the list until the person starts another command.
+    const [isCommandListClosed, setIsCommandListClosed] = useState(false);
+    const commandOptionRef = useRef<HTMLButtonElement>(null);
+    const commandListId = useId();
+    const startsCommand = draft.startsWith('/');
+
+    useEffect(() => {
+        if (!startsCommand || loadCommands === undefined) {
+            return;
+        }
+
+        let isCurrent = true;
+
+        loadCommands()
+            .then((loaded) => {
+                if (isCurrent) {
+                    setCommands(loaded);
+                }
+            })
+            .catch(() => undefined);
+
+        return () => {
+            isCurrent = false;
+            setCommands(NO_COMMANDS);
+            setCommandIndex(0);
+            setIsCommandListClosed(false);
+        };
+    }, [startsCommand, loadCommands]);
 
     // A file dropped anywhere on the page goes to this chat, like the attach button. The page always takes the drop, so the
     // browser never opens the file in place of the app. While attaching is off, the drop does nothing.
@@ -179,6 +226,13 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
     // A message sent during a turn is queued. Stop shows only while the draft is empty.
     const showStop = isRunning && trimmedDraft.length === 0;
     const mentionMatches = findMentionMatches(draft, mentionNames);
+    // A sent command that the arrow keys brought back opens no list, so the keys keep walking the history.
+    const commandMatches = isCommandListClosed || activeHistoryIndex !== undefined ? NO_COMMANDS : findCommandMatches(draft, commands);
+    const activeCommand = commandMatches[Math.min(commandIndex, commandMatches.length - 1)];
+
+    useEffect(() => {
+        commandOptionRef.current?.scrollIntoView({ block: 'nearest' });
+    }, [activeCommand]);
 
     useLayoutEffect(() => {
         const textArea = textAreaRef.current;
@@ -228,6 +282,42 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
         caretAfterWalkRef.current = 'end';
         showDraft(`@${name} `);
         textAreaRef.current?.focus();
+    }
+
+    function chooseCommand(name: string): void {
+        caretAfterWalkRef.current = 'end';
+        showDraft(`/${name} `);
+        textAreaRef.current?.focus();
+    }
+
+    // The keys of the open command list. True when the list took the key.
+    function handleCommandKey(key: string): boolean {
+        if (activeCommand === undefined) {
+            return false;
+        }
+
+        if (key === 'ArrowUp' || key === 'ArrowDown') {
+            const step = key === 'ArrowDown' ? 1 : -1;
+            const current = commandMatches.indexOf(activeCommand);
+
+            setCommandIndex((current + step + commandMatches.length) % commandMatches.length);
+
+            return true;
+        }
+
+        if (key === 'Enter' || key === 'Tab') {
+            chooseCommand(activeCommand.name);
+
+            return true;
+        }
+
+        if (key === 'Escape') {
+            setIsCommandListClosed(true);
+
+            return true;
+        }
+
+        return false;
     }
 
     function stopTurn(): void {
@@ -310,6 +400,12 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
         const isArrow = event.key === 'ArrowUp' || event.key === 'ArrowDown';
         const hasModifier = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey;
 
+        if (!hasModifier && !event.nativeEvent.isComposing && handleCommandKey(event.key)) {
+            event.preventDefault();
+
+            return;
+        }
+
         if (isArrow && !hasModifier && !event.nativeEvent.isComposing) {
             handleArrowKey(event.key === 'ArrowUp', event.currentTarget);
 
@@ -389,6 +485,35 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
                             ))}
                         </div>
                     )}
+            {activeCommand === undefined
+                ? null
+                : (
+                        <div className="composer-commands" id={commandListId} role="listbox" aria-label="Skills and commands">
+                            {commandMatches.map(command => (
+                                <button
+                                    key={`${command.kind}-${command.name}`}
+                                    ref={command === activeCommand ? commandOptionRef : undefined}
+                                    id={command === activeCommand ? `${commandListId}-active` : undefined}
+                                    type="button"
+                                    role="option"
+                                    tabIndex={-1}
+                                    aria-selected={command === activeCommand}
+                                    className="composer-command"
+                                    // The message box keeps the focus, so a phone keeps its keyboard open.
+                                    onMouseDown={(event) => {
+                                        event.preventDefault();
+                                    }}
+                                    onClick={() => {
+                                        chooseCommand(command.name);
+                                    }}
+                                >
+                                    <span className="composer-command-name">{`/${command.name}`}</span>
+                                    <span className="composer-command-kind">{command.kind === 'skill' ? 'Bot skill' : 'CLI'}</span>
+                                    <span className="composer-command-description">{command.description}</span>
+                                </button>
+                            ))}
+                        </div>
+                    )}
             <div className="composer">
                 {canAttach
                     ? (
@@ -418,10 +543,13 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
                         enterKeyHint={isTouchKeyboard ? 'enter' : 'send'}
                         placeholder={`Ask ${botName}...`}
                         value={draft}
+                        aria-controls={activeCommand === undefined ? undefined : commandListId}
+                        aria-activedescendant={activeCommand === undefined ? undefined : `${commandListId}-active`}
                         onChange={(event) => {
                             // Typing takes over from voice input, so listening stops before the typed text is kept.
                             stopListening();
                             setHistoryIndex(undefined);
+                            setCommandIndex(0);
                             setDraft(event.target.value);
                             onTypingChange?.(event.target.value.trim().length > 0);
                         }}

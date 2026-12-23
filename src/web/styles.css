@@ -1984,6 +1984,55 @@ button.list-row {
     cursor: pointer;
 }
 
+.composer-commands {
+    display: flex;
+    flex-direction: column;
+    max-height: 40vh;
+    margin: 0 24px;
+    padding: 6px;
+    overflow-y: auto;
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--radius-control);
+    background: var(--color-surface-control);
+}
+
+.composer-command {
+    display: grid;
+    flex-shrink: 0;
+    grid-template-columns: 1fr auto;
+    gap: 2px 12px;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    color: var(--color-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.composer-command:hover,
+.composer-command[aria-selected='true'] {
+    background: var(--color-surface-border);
+}
+
+.composer-command-name {
+    overflow-wrap: anywhere;
+}
+
+.composer-command-kind,
+.composer-command-description {
+    font-size: 0.85em;
+    opacity: 0.75;
+}
+
+.composer-command-description {
+    grid-column: 1 / -1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 /* Shows while files are dragged over the page. It never takes the pointer, so the drop still reaches the page. */
 .drop-target {
     position: fixed;

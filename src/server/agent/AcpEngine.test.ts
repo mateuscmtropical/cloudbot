@@ -611,6 +611,38 @@ describe('AcpEngine', () => {
             .toBe(false);
     });
 
+    it('keeps the slash commands the agent lists, and puts nothing in front of a command', async () => {
+        const modelCatalogs = new ProviderModelCatalogs();
+        const { engine, agents } = makeEngine({
+            modelCatalogs,
+            provider: 'copilot',
+            capabilities: { loadSession: true },
+            onPrompt: (agent, promptId) => {
+                agent.update({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'plan', description: 'Plan first' }, { name: 'logout', description: 'Sign out' }] });
+                agent.say({ id: promptId, result: { stopReason: 'end_turn' } });
+            },
+        });
+
+        await collect(engine.runTurn(makeRequest({ prompt: '/plan a', isCommand: true, sessionId: 'session-1', systemPrompt: 'You are Ana.' })));
+
+        const prompt = agents[0]?.sent.find(message => message.method === 'session/prompt');
+
+        expect(prompt?.params)
+            .toMatchObject({ prompt: [{ type: 'text', text: '/plan a' }] });
+        expect(modelCatalogs.getCommands('copilot'))
+            .toEqual([{ name: 'plan', description: 'Plan first' }]);
+    });
+
+    it('runs no command in a new session and does not report it, so the next message starts one with the rules', async () => {
+        const { engine, agents } = makeEngine();
+        const events = await collect(engine.runTurn(makeRequest({ prompt: '/plan a', isCommand: true, systemPrompt: 'You are Ana.' })));
+
+        expect(events)
+            .toEqual([{ type: 'turn_error', message: 'Gemini can run a command only after the first message of a chat. Send a normal message first.', isUsageLimit: false }]);
+        expect(agents[0]?.sent.some(message => message.method === 'session/prompt'))
+            .toBe(false);
+    });
+
     it('stops a turn when the agent switches to a mode that approves calls by itself', async () => {
         const { engine } = makeEngine({
             onPrompt: (agent) => {

@@ -1,3 +1,4 @@
+import type { CliCommand } from './cliCommands.ts';
 import type { ProviderId } from './providerIds.ts';
 
 interface ProviderModelOption {
@@ -16,10 +17,13 @@ interface ProviderModelCatalog {
     modelConfigId?: string | undefined;
     effortConfigId?: string | undefined;
     usesLegacySetModel?: boolean | undefined;
+    // The slash commands the CLI listed in the same answer. They are kept apart from the models, see setCommands.
+    commands?: CliCommand[] | undefined;
 }
 
 class ProviderModelCatalogs {
     private readonly catalogs = new Map<ProviderId, ProviderModelCatalog>();
+    private readonly commands = new Map<ProviderId, CliCommand[]>();
     private readonly methods = new Map<ProviderId, string | undefined>();
     private readonly revisions = new Map<ProviderId, number>();
 
@@ -27,8 +31,20 @@ class ProviderModelCatalogs {
         return this.catalogs.get(provider);
     }
 
+    // The slash commands the CLI of the provider last reported, without the ones CloudBot leaves out.
+    getCommands(provider: ProviderId): CliCommand[] {
+        return this.commands.get(provider) ?? [];
+    }
+
+    setCommands(provider: ProviderId, commands: CliCommand[], revision: number): void {
+        if (revision === this.revision(provider)) {
+            this.commands.set(provider, commands);
+        }
+    }
+
     clear(provider: ProviderId): void {
         this.catalogs.delete(provider);
+        this.commands.delete(provider);
         this.revisions.set(provider, this.revision(provider) + 1);
     }
 

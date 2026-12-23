@@ -28,6 +28,7 @@ describe('getClaudeModelCatalog', () => {
                 ],
                 defaultModel: null,
                 defaultEffort: null,
+                commands: [],
             });
         expect(runCommand)
             .toHaveBeenCalledWith('claude', expect.arrayContaining(['--input-format', 'stream-json']), expect.objectContaining({ CLAUDE_CONFIG_DIR: '/data/claude-config' }), '{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}\n');

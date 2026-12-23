@@ -1800,6 +1800,35 @@ describe('ChatService', () => {
             .rejects.toThrow('already answered');
     });
 
+    it('reviews app_call as the tool of the app, and refuses one the owner blocked', async () => {
+        const runner = new FakeAgentRunner([{ event: { type: 'text', text: 'Hello' } }]);
+        const ruleStore = new RuleStore(opened.db);
+        const toolCallReviewer = vi.fn((_botId: string, call: { toolName: string }) => Promise.resolve(call.toolName === 'mcp__drive__search' ? { decision: 'allow' as const } : { decision: 'ask' as const, summary: 'Other' }));
+        const service = new ChatService({ botStore, messageStore, runner, dataDir, ruleStore, toolCallReviewer });
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const finished = waitForTurnFinish(service, bot.id);
+
+        await ruleStore.add(bot.id, { kind: 'block', text: 'Never delete files.', blockedTools: ['mcp__drive__delete'] });
+        await service.sendMessage(bot.id, 'Hi');
+        await finished;
+
+        const review = runner.receivedRequests[0]?.reviewToolCall;
+        const signal = new AbortController().signal;
+        const callOf = (app: string, tool: string): { toolName: string; input: unknown } => ({ toolName: 'mcp__cloudbot__app_call', input: { app, tool } });
+        const searchCall = callOf('drive', 'search');
+        const deleteCall = callOf('drive', 'delete');
+        const ownCall = callOf('cloudbot', 'app_list');
+
+        expect(await review?.(searchCall, signal))
+            .toEqual({ isAllowed: true });
+        expect(await review?.(deleteCall, signal))
+            .toEqual({ isAllowed: false, reason: 'The owner blocked this tool.' });
+        expect(await review?.(ownCall, signal))
+            .toMatchObject({ isAllowed: false });
+        expect(toolCallReviewer)
+            .toHaveBeenCalledTimes(1);
+    });
+
     it('gives the turn a review that allows only the bot tools without an approval channel', async () => {
         const runner = new FakeAgentRunner([{ event: { type: 'text', text: 'Hello' } }]);
         const service = new ChatService({ botStore, messageStore, runner, dataDir });

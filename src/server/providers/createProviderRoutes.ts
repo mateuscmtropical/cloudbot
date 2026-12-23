@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 
 import { isPermissionMode } from '../../shared/permissionModes.ts';
 import type { PermissionMode } from '../../shared/permissionModes.ts';
-import type { BotProviderSummary, ProviderChoiceSummary, ProviderConnectResponse } from '../../shared/providerTypes.ts';
+import type { BotProviderSummary, ProviderChoiceSummary, ProviderConnectResponse, SlashCommandSummary } from '../../shared/providerTypes.ts';
 import { EFFORT_LEVELS, isClaudeModel, isEffortLevel } from '../models/modelChoices.ts';
 import type { ModelStore } from '../store/ModelStore.ts';
 import { ConnectedProviders } from './ConnectedProviders.ts';
@@ -23,6 +23,8 @@ interface ProviderRoutesOptions {
     modelStore: Pick<ModelStore, 'get' | 'set' | 'getEfforts' | 'setEfforts' | 'getProviderChoice' | 'setProviderChoice'>;
     modelCatalogs?: ProviderModelCatalogs | undefined;
     hasBot: (botId: string) => Promise<boolean>;
+    // What typing / in the chat of the bot offers.
+    listSlashCommands?: (botId: string) => Promise<SlashCommandSummary[]>;
     // Only the owner changes the mode, here behind the session check. No bot tool reaches it, so a page cannot talk a bot into YOLO.
     permissionModes: {
         get: (botId: string) => Promise<PermissionMode>;
@@ -163,6 +165,20 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
         } catch {
             return context.json({ error: 'The plan usage could not be read.' }, 500);
         }
+    });
+
+    // What typing / in the message box shows. The CLI commands follow the provider the bot uses now.
+    routes.get('/api/bots/:id/commands', async (context) => {
+        const botId = context.req.param('id');
+        const isKnownBot = await options.hasBot(botId);
+
+        if (!isKnownBot) {
+            return context.json(BOT_NOT_FOUND, 404);
+        }
+
+        const commands = await options.listSlashCommands?.(botId) ?? [];
+
+        return context.json(commands);
     });
 
     routes.get('/api/bots/:id/provider', async (context) => {

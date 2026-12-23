@@ -644,6 +644,20 @@ whose modification time is older than `CLOUDBOT_UPLOAD_RETENTION_DAYS`. The age
 counts from the copy. A download after that gets 404. If the file message cannot
 be saved, `shareFile` removes the copy before it rethrows the error.
 
+## Slash commands
+
+`GET /api/bots/:id/commands` gives the message box what `/` offers: the skills of the bot, then the commands of the CLI
+of its provider. `ProviderModelCatalogs` keeps the last list of each CLI. Claude sends it in the `initialize` answer that
+also holds the models. ACP agents send `available_commands_update` when a session opens. Codex answers `skills/list`, and
+only the skills that ship with it are offered. Those two are known after the first turn. `agy` has no way to list them.
+`cliCommands.ts` leaves out the commands that CloudBot has its own controls for.
+
+A CLI runs a command only when the message starts with it. So an owner message that starts with an offered command goes
+without its label line, and on an ACP agent without the system prompt. An ACP agent refuses it as the first message of a
+session, since the session would miss the rules of the bot. Any other text that starts with `/` is a normal message, and a
+skill name tells the bot to read and follow that skill. During a turn such a message waits in the queue. In a shared
+group only skills are offered, since the messages of members keep their label.
+
 ## Connected apps
 
 `app_connect`, `app_list` and `app_remove` in `src/server/apps/` let the bot connect a remote MCP
@@ -660,6 +674,15 @@ and forwards each request to the server with the token read from the vault. Each
 key in the proxy address. The proxy checks the address again on every request, so a DNS answer that
 changes cannot reach a private host. The address of a connected server is kept in memory, and
 `ConnectedApps.start` registers the stored servers again after a restart. `AppProxy.openCallGate` gives one turn a gated address, the plain address with a random gate key after it. It refuses every `resources/*` request and sends a `tools/call` only when the engine allowed that exact call first. The Codex engine uses it, see the Codex engine section.
+
+Claude and Codex get the connected servers in their own config when a turn starts. `agy` and the ACP agents do not. So
+every bot also has `app_tools` and `app_call`, which work the same on each provider. `app_tools` lists the tools of an
+app and shows the schema of one. `app_call` runs one. Both read the connected apps when they are called, so an app
+connected in the middle of a turn works at once. `ConnectedApps` sends them through a gated proxy address that closes
+after the use (`useAppServer.ts`). Each use opens a new MCP session. `ChatService.createToolCallReview` reads the call
+inside `app_call` with `readAppCall` and reviews it as `mcp__<name>__<tool>`, so blocked tools, cards and the audit log
+are the same as for the app's own tool. The names of CloudBot's own servers are refused there. `agy` ends a call after
+3 minutes.
 
 The tools of a connected server are named `mcp__<name>__<tool>`, so they go through the approval
 path like other outside connectors. `app_connect` always asks the owner. The Connect apps panel

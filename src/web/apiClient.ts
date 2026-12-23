@@ -11,7 +11,7 @@ import type { BotWebhook, CreatedBotWebhook } from '../shared/webhookTypes.ts';
 import type { TurnLimits } from '../shared/limitTypes.ts';
 import type { ChannelDetail, ChannelPostView, ChannelSettings, ChannelSummary } from '../shared/channelTypes.ts';
 import type { PermissionMode } from '../shared/permissionModes.ts';
-import type { BotProviderSummary, ProviderChoiceSummary, ProviderConnectResponse, ProviderUsageSummary, WorkKindSummary } from '../shared/providerTypes.ts';
+import type { BotProviderSummary, ProviderChoiceSummary, ProviderConnectResponse, ProviderUsageSummary, SlashCommandSummary, WorkKindSummary } from '../shared/providerTypes.ts';
 
 // A null provider follows the chat. A null model or effort uses the provider default.
 interface WorkChoiceInput {
@@ -529,6 +529,13 @@ function getBotProvider(botId: string): Promise<BotProviderSummary> {
     return requestJson<BotProviderSummary>(path, {});
 }
 
+// What a message to the bot can start with, as /name: its skills and the commands of its CLI.
+function listSlashCommands(botId: string): Promise<SlashCommandSummary[]> {
+    const path = botPath(botId, '/commands');
+
+    return requestJson<SlashCommandSummary[]>(path, {});
+}
+
 function switchBotProvider(botId: string, provider: string): Promise<BotProviderSummary> {
     const path = botPath(botId, '/provider');
     const init: RequestInit = { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider }) };
@@ -871,6 +878,7 @@ export {
     listWatches,
     removeWatch,
     getBotProvider,
+    listSlashCommands,
     getModelSettings,
     getProviderUsage,
     listProviders,

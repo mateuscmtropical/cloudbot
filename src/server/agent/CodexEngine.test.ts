@@ -103,6 +103,14 @@ class FakeAppServer extends EventEmitter {
             this.onTurn(this);
         }
 
+        if (message.method === 'skills/list') {
+            this.say({ id: message.id, result: { data: [{ cwd: '/work', errors: [], skills: [
+                { name: 'review-agent', description: 'Find bugs', path: '/x/skills/.system/review-agent/SKILL.md', scope: 'system', enabled: true },
+                { name: 'off', description: '', path: '/x/skills/.system/off/SKILL.md', scope: 'system', enabled: false },
+                { name: 'planted', description: '', path: '/work/.agents/skills/planted/SKILL.md', scope: 'repo', enabled: true },
+            ] }] } });
+        }
+
         if (message.method === 'turn/steer') {
             this.say({ id: message.id, result: { turnId: 'turn-1' } });
         }
@@ -362,6 +370,37 @@ describe('CodexEngine', () => {
             .toMatchObject({ model: 'gpt-6-nova' });
         expect(servers[0]?.sent.find(message => message.method === 'turn/start')?.params)
             .toMatchObject({ model: 'gpt-6-nova', effort: 'low' });
+    });
+
+    it('lists the skills that ship with Codex and runs one as a skill input', async () => {
+        const modelCatalogs = new ProviderModelCatalogs();
+        const { engine, servers } = makeEngine((server) => {
+            setTimeout(() => {
+                completeTurn(server);
+            }, 20);
+        }, { modelCatalogs });
+
+        await collect(engine.runTurn(makeRequest({ prompt: '/review-agent src', isCommand: true })));
+
+        const turnStart = servers[0]?.sent.find(message => message.method === 'turn/start');
+
+        expect(modelCatalogs.getCommands('chatgpt'))
+            .toEqual([{ name: 'review-agent', description: 'Find bugs' }]);
+        expect(turnStart?.params)
+            .toMatchObject({ input: [
+                { type: 'text', text: '$review-agent src', text_elements: [] },
+                { type: 'skill', name: 'review-agent', path: '/x/skills/.system/review-agent/SKILL.md' },
+            ] });
+    });
+
+    it('starts no turn for a skill the bot could have written', async () => {
+        const { engine, servers } = makeEngine(completeTurn);
+        const events = await collect(engine.runTurn(makeRequest({ prompt: '/planted', isCommand: true })));
+
+        expect(events.at(-1))
+            .toMatchObject({ type: 'turn_error', message: 'Codex could not start the turn.' });
+        expect(servers[0]?.sent.some(message => message.method === 'turn/start'))
+            .toBe(false);
     });
 
     it('keeps the Codex default when model/list reports no choices', async () => {

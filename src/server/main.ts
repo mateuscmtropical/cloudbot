@@ -298,7 +298,10 @@ async function offerClaudeModels(): Promise<void> {
     const catalog = await claudeModels.read();
 
     if (catalog !== undefined) {
+        const revision = providerModelCatalogs.revision('claude');
+
         providerModelCatalogs.set('claude', catalog);
+        providerModelCatalogs.setCommands('claude', catalog.commands ?? [], revision);
     }
 }
 // The provider list is built below. It is read only when an owner saves a choice.

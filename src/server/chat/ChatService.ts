@@ -11,7 +11,7 @@ import type { BotDeleteCheck } from '../approvals/createToolCallReviewer.ts';
 import type { AgentEvent } from '../agent/AgentEvent.ts';
 import type { AgentRunner, TurnImage, TurnInbox, TurnRequest } from '../agent/AgentRunner.ts';
 import { buildSystemPrompt } from '../agent/buildSystemPrompt.ts';
-import { labelTurnText } from './messageProvenance.ts';
+import { labelTurnText, readOwnerText } from './messageProvenance.ts';
 import type { MessageSource } from './messageProvenance.ts';
 import { MEMORY_FILE_MODE, MEMORY_FILE_NAME, MEMORY_MAX_BYTES, MEMORY_TRUNCATED_NOTE, readWorkspaceMemoryBlock, readWorkspaceMemoryText, writeWorkspaceMemory } from '../agent/readWorkspaceMemory.ts';
 import { AGENT_TOOL_NAME, SEARCH_TOOL_NAMES, buildHelperAgents, helperTurnParts } from '../agent/buildHelperAgents.ts';
@@ -98,7 +98,7 @@ import type { PeopleAdmin } from '../people/PeopleAdmin.ts';
 import type { PushNoticeKind } from '../../shared/pushTypes.ts';
 import { REQUEST_SECRET_TOOL_FULL_NAME, createRequestSecretTool } from '../secrets/createSecretTools.ts';
 import type { ConnectedApps } from '../apps/ConnectedApps.ts';
-import { APP_TOOL_FULL_NAMES, createAppTools } from '../apps/createAppTools.ts';
+import { APP_TOOL_FULL_NAMES, createAppTools, isAppCallBlocked, readAppCall } from '../apps/createAppTools.ts';
 import type { AiMemoryService } from '../memory/AiMemoryService.ts';
 import { AI_MEMORY_SERVER_NAME } from '../../shared/aiMemory.ts';
 import {
@@ -158,6 +158,8 @@ import { BOT_DELETE_TOOL_FULL_NAME, createBotDeleteTool } from '../bots/createBo
 import { RULE_LIST_TOOL_FULL_NAME, RULE_TOOL_FULL_NAMES, createRuleTools } from '../rules/createRuleTools.ts';
 import { SKILL_LIST_TOOL_FULL_NAME, SKILL_READ_TOOL_FULL_NAME, SKILL_TOOL_FULL_NAMES, createSkillTools } from '../skills/createSkillTools.ts';
 import type { SkillStore } from '../store/SkillStore.ts';
+import { readCommandName } from '../providers/cliCommands.ts';
+import type { SlashCommandSummary } from '../../shared/providerTypes.ts';
 import { SKILL_REVIEW_TOOL_FULL_NAME, buildSkillReviewMessage, createSkillReviewTool, isSkillReviewDue } from '../skills/skillReview.ts';
 import { BOT_SEND_TOOL_FULL_NAME, createBotSendTool } from '../bots/createBotSendTool.ts';
 import { parseBotHandoffText } from '../../shared/botHandoffText.ts';
@@ -425,6 +427,7 @@ interface TurnContext {
     botId: string;
     channel?: ChannelTurnSource | undefined;
     prompt: string;
+    isCommand: boolean;
     abortController: AbortController;
     workspaceDir: string;
     images: TurnImage[];
@@ -1604,6 +1607,35 @@ class ChatService {
     }
 
     // The bot that owns a chat: the bot itself for its own chat, the parent for a thread.
+    // What typing / offers: the skills of the bot, then the commands of the CLI it runs on now. A skill hides a command of the same name.
+    // A shared group gets the skills only, since a message of a member keeps its label and so never runs a command.
+    async listSlashCommands(botId: string, offersCommands = true): Promise<SlashCommandSummary[]> {
+        const sharedId = this.sharedIdOf(botId);
+        const skills = await this.skillStore?.list(sharedId) ?? [];
+        const provider = await this.providerTools?.providerFor(sharedId) ?? 'claude';
+        const commands = offersCommands ? this.providerModelCatalogs?.getCommands(provider) ?? [] : [];
+
+        return [
+            ...skills.map(skill => ({ name: skill.name, description: skill.description, kind: 'skill' as const })),
+            ...commands.filter(command => !skills.some(skill => skill.name === command.name))
+                .map(command => ({ ...command, kind: 'command' as const })),
+        ];
+    }
+
+    // The bare text of an owner message that starts with an offered CLI command. Any other text stays a normal message.
+    private async readCommandText(botId: string, labeledText: string): Promise<string | undefined> {
+        const ownerText = readOwnerText(labeledText);
+        const name = ownerText === undefined ? undefined : readCommandName(ownerText);
+
+        if (name === undefined) {
+            return undefined;
+        }
+
+        const offered = await this.listSlashCommands(botId);
+
+        return offered.some(entry => entry.kind === 'command' && entry.name === name) ? ownerText : undefined;
+    }
+
     private sharedIdOf(botId: string): string {
         return this.threadParents.get(botId) ?? botId;
     }
@@ -2999,7 +3031,8 @@ class ChatService {
         const turnUploads = takesUploads ? (this.pendingUploads.get(botId) ?? []) : [];
         // The owner's own text goes into the running turn when its engine can take it. Files and messages from anyone else wait,
         // and so does a message behind an owner message that already waits, so the owner's messages keep their order.
-        const isForRunningTurn = isQueued && source === 'chat' && turnUploads.length === 0 && !this.hasQueuedChatTurn(botId)
+        // A command runs only as the start of a turn, so a text that starts with / waits too.
+        const isForRunningTurn = isQueued && source === 'chat' && !text.startsWith('/') && turnUploads.length === 0 && !this.hasQueuedChatTurn(botId)
             && this.turnInboxes.get(botId)?.deliver !== undefined;
 
         if (takesUploads) {
@@ -4428,7 +4461,6 @@ class ChatService {
             // since its data stays in the container. The bot's id is its project in that memory.
             const memoryServer = this.aiMemory?.serverConfig();
             const remoteServers = memoryServer === undefined ? connectedServers : { ...connectedServers, [AI_MEMORY_SERVER_NAME]: memoryServer };
-            const prompt = uploads.length === 0 ? text : `${text}\n\n${describeAttachments(uploads)}`;
             const images = readTurnImages(uploads);
             // The upload folder is passed on every turn, so earlier uploads stay readable by path.
             const additionalDirectories = [this.uploadDirFor(botId)];
@@ -4439,7 +4471,7 @@ class ChatService {
             const blockedToolNames = ownerRules.flatMap(rule => rule.blockedTools);
             const disallowedTools = [...new Set(blockedToolNames)];
             const permissionMode = readPermissionMode(bot.permissionMode);
-            const reviewToolCall = this.createToolCallReview(botId, permissionMode, turn.channel?.channelId);
+            const reviewToolCall = this.createToolCallReview(botId, permissionMode, disallowedTools, turn.channel?.channelId);
             // The model and effort choices are read for each turn, so a change in the web app applies to the next message.
             const modelChoices = this.modelStore === undefined ? undefined : await this.modelStore.get(sharedId);
             const efforts = this.modelStore === undefined ? undefined : await this.modelStore.getEfforts(sharedId);
@@ -4463,6 +4495,10 @@ class ChatService {
             const providerOption = ownWork === undefined ? {} : { provider: ownWork.provider };
             const isSideSession = ownWork !== undefined && ownWork.provider !== chatProvider;
             const mainProvider = ownWork?.provider ?? chatProvider ?? 'claude';
+            // A CLI runs a command only when the message starts with it, so a command of the owner goes without its label.
+            const commandText = turn.source === 'chat' && turn.channel === undefined ? await this.readCommandText(sharedId, text) : undefined;
+            const turnText = commandText ?? text;
+            const prompt = uploads.length === 0 ? turnText : `${turnText}\n\n${describeAttachments(uploads)}`;
             const searchWork = await workSettings?.read(sharedId, 'search');
             const browsingWork = await workSettings?.read(sharedId, 'browsing');
             const documentsWork = await workSettings?.read(sharedId, 'documents');
@@ -4521,6 +4557,7 @@ class ChatService {
                 hasEmail: this.emailAccountService !== undefined && this.emailSender !== undefined,
                 hasWhatsApp: this.whatsapp !== undefined,
                 aiMemoryProject: memoryServer === undefined ? undefined : sharedId,
+                connectedAppNames: this.connectedApps === undefined || this.approvals === undefined ? undefined : Object.keys(connectedServers),
                 ownerRules,
                 skills,
                 canChangeSkills: this.approvals !== undefined,
@@ -4573,6 +4610,7 @@ class ChatService {
                 botId,
                 channel: turn.channel,
                 prompt,
+                isCommand: commandText !== undefined,
                 abortController,
                 workspaceDir,
                 images,
@@ -4821,10 +4859,20 @@ class ChatService {
 
     // Every turn has a review, because the CLI refuses any call without one. Without an approval gate the owner cannot be
     // asked, so only the profile tools and the rule list run, the same list that allowedToolNames offers up front.
-    private createToolCallReview(botId: string, permissionMode: PermissionMode, channelId?: string): NonNullable<TurnRequest['reviewToolCall']> {
+    private createToolCallReview(botId: string, permissionMode: PermissionMode, blockedTools: string[], channelId?: string): NonNullable<TurnRequest['reviewToolCall']> {
         const review = this.buildToolCallReview(botId, permissionMode, channelId);
+        const loggedReview = logReviews(review, this.actionLog, botId, channelId);
 
-        return logReviews(review, this.actionLog, botId, channelId);
+        return (call, signal) => {
+            const appCall = readAppCall(call);
+
+            // The engines hide a blocked tool of an app, but they do not see the one inside app_call.
+            if (appCall === null || (appCall !== undefined && isAppCallBlocked(appCall.toolName, blockedTools))) {
+                return Promise.resolve({ isAllowed: false, reason: appCall === null ? 'The call does not name a connected app and its tool.' : 'The owner blocked this tool.' });
+            }
+
+            return loggedReview(appCall ?? call, signal);
+        };
     }
 
     private buildToolCallReview(botId: string, permissionMode: PermissionMode, channelId?: string): ToolCallReview {
@@ -5122,6 +5170,7 @@ class ChatService {
             ...(turnContext.provider === undefined ? {} : { provider: turnContext.provider }),
             workspaceDir: turnContext.workspaceDir,
             prompt: turnContext.prompt,
+            ...(turnContext.isCommand ? { isCommand: true } : {}),
             images: turnContext.images,
             abortSignal: turnContext.abortController.signal,
             systemPrompt: turnContext.systemPrompt,
