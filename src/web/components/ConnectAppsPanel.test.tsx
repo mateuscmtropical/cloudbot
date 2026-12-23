@@ -87,7 +87,7 @@ describe('ConnectAppsPanel', () => {
             .toBeTruthy();
         expect(screen.getByRole('searchbox', { name: 'Search apps' }))
             .toBeTruthy();
-        expect(screen.getByRole('button', { name: 'Show installed apps' }))
+        expect(screen.getByRole('button', { name: 'Connected', pressed: false }))
             .toBeTruthy();
         expect(screen.getByRole('button', { name: 'Add custom app' }))
             .toBeTruthy();
@@ -230,18 +230,61 @@ describe('ConnectAppsPanel', () => {
             .toBeTruthy();
     });
 
-    it('can show only installed apps, also inside a category', async () => {
+    it('shows only the connected apps from the button with their number, and all apps on the next click', async () => {
         vi.mocked(listConnectedApps)
             .mockResolvedValue([LINEAR]);
 
         render(<ConnectAppsPanel selectedBotId="bot-1" onClose={() => {}} />);
 
-        expect(await screen.findByText('1 installed'))
+        const countButton = await screen.findByRole('button', { name: '1 connected', pressed: false });
+
+        fireEvent.click(countButton);
+
+        expect(screen.getByRole('region', { name: 'Connected apps' }).textContent)
+            .toContain('Linear');
+        expect(screen.queryByText('Notion'))
+            .toBeNull();
+        expect(screen.queryByText('Add custom app'))
+            .toBeNull();
+        expect(screen.getByRole('button', { name: 'Connected', pressed: true }))
             .toBeTruthy();
-        fireEvent.click(screen.getByRole('button', { name: 'Show installed apps' }));
+        expect(countButton.getAttribute('aria-pressed'))
+            .toBe('true');
+
+        fireEvent.click(countButton);
+
+        expect(screen.getByText('Notion'))
+            .toBeTruthy();
+        expect(screen.getByText('Add custom app'))
+            .toBeTruthy();
+    });
+
+    it('keeps an app that needs attention among the connected ones, and says so', async () => {
+        vi.mocked(listConnectedApps)
+            .mockResolvedValue([LINEAR, NOTION]);
+
+        render(<ConnectAppsPanel selectedBotId="bot-1" onClose={() => {}} />);
+        fireEvent.click(await screen.findByRole('button', { name: '1 connected, 1 needs attention' }));
 
         expect(screen.getByText('Linear'))
             .toBeTruthy();
+        expect(screen.getByText('Notion'))
+            .toBeTruthy();
+        expect(screen.getByText('Sign-in needed.').className)
+            .toContain('is-attention');
+    });
+
+    it('filters the connected apps inside a category, and offers the way back when none is there', async () => {
+        vi.mocked(listConnectedApps)
+            .mockResolvedValue([LINEAR]);
+
+        render(<ConnectAppsPanel selectedBotId="bot-1" onClose={() => {}} />);
+        await screen.findByRole('button', { name: '1 connected' });
+        fireEvent.click(screen.getByRole('button', { name: 'Connected' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Productivity' }));
+
+        expect(screen.getByRole('region', { name: 'Connected in Productivity' }).textContent)
+            .toContain('Linear');
         expect(screen.queryByText('Notion'))
             .toBeNull();
 
@@ -249,20 +292,27 @@ describe('ConnectAppsPanel', () => {
 
         expect(screen.queryByText('Linear'))
             .toBeNull();
-        expect(screen.getByText('No apps match your search.'))
+        expect(screen.getByText('No connected apps here yet.'))
             .toBeTruthy();
-
-        fireEvent.click(screen.getByRole('button', { name: 'Productivity' }));
-
-        expect(screen.getByText('Linear'))
-            .toBeTruthy();
-        expect(screen.queryByText('Notion'))
-            .toBeNull();
 
         fireEvent.click(screen.getByRole('button', { name: 'Show all apps' }));
 
+        expect(screen.getByRole('button', { name: 'All', pressed: true }))
+            .toBeTruthy();
         expect(screen.getByText('Notion'))
             .toBeTruthy();
+    });
+
+    it('has no connected filter to click before the apps are loaded', () => {
+        vi.mocked(listConnectedApps)
+            .mockReturnValue(new Promise(() => {}));
+
+        render(<ConnectAppsPanel selectedBotId="bot-1" onClose={() => {}} />);
+
+        expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Connected' }).disabled)
+            .toBe(true);
+        expect(screen.queryByRole('button', { name: '0 connected' }))
+            .toBeNull();
     });
 
     it('connects an app from the catalog with its own name and address', async () => {
@@ -634,7 +684,7 @@ describe('ConnectAppsPanel', () => {
 
         render(<ConnectAppsPanel selectedBotId="bot-1" onClose={() => {}} />);
 
-        expect(await screen.findByText('1 installed'))
+        expect(await screen.findByRole('button', { name: '1 connected' }))
             .toBeTruthy();
         expect(screen.queryByRole('button', { name: 'Connect Gmail' }))
             .toBeNull();
@@ -649,7 +699,7 @@ describe('ConnectAppsPanel', () => {
             .toHaveBeenCalledTimes(1);
         expect(removeConnectedApp)
             .toHaveBeenCalledWith('google-gmail-id');
-        expect(screen.getByText('0 installed'))
+        expect(screen.getByRole('button', { name: '0 connected' }))
             .toBeTruthy();
     });
 
@@ -661,7 +711,7 @@ describe('ConnectAppsPanel', () => {
 
         expect(await screen.findByRole('button', { name: 'Remove example.com' }))
             .toBeTruthy();
-        expect(screen.getByText('2 installed'))
+        expect(screen.getByRole('button', { name: '1 connected, 1 needs attention' }))
             .toBeTruthy();
         expect(screen.queryByRole('button', { name: /Remove gmailmcp/ }))
             .toBeNull();
@@ -741,7 +791,7 @@ describe('ConnectAppsPanel', () => {
         channel.close();
     });
 
-    it('counts a saved GitHub token as installed and forgets it on Remove', async () => {
+    it('counts a saved GitHub token as connected and forgets it on Remove', async () => {
         vi.mocked(listConnectedApps)
             .mockResolvedValue([LINEAR]);
         vi.mocked(getGithubTokenStatus)
@@ -755,14 +805,14 @@ describe('ConnectAppsPanel', () => {
 
         const removeButton = await screen.findByRole('button', { name: 'Remove GitHub' });
 
-        expect(await screen.findByText('2 installed'))
+        expect(await screen.findByRole('button', { name: '2 connected' }))
             .toBeTruthy();
 
         fireEvent.click(removeButton);
 
         expect(await screen.findByRole('button', { name: 'Connect GitHub' }))
             .toBeTruthy();
-        expect(screen.getByText('1 installed'))
+        expect(screen.getByRole('button', { name: '1 connected' }))
             .toBeTruthy();
         expect(forgetGithubToken)
             .toHaveBeenCalledWith('bot-1');
@@ -922,7 +972,7 @@ describe('ConnectAppsPanel', () => {
 
         const { container } = render(<ConnectAppsPanel selectedBotId="bot-1" onClose={() => {}} />);
 
-        expect(await screen.findByText('3 installed'))
+        expect(await screen.findByRole('button', { name: '1 connected, 2 need attention' }))
             .toBeTruthy();
         expect(screen.getByText('Connected.'))
             .toBeTruthy();

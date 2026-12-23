@@ -59,6 +59,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- Connect apps has a Connected filter, first in the row of chips, which works together with a category. The number of connected apps at the top is now a button that does the same, and a second click shows all apps again. The number counts only the apps that work, and a badge counts the ones that need a new sign-in. Both replace the round filter button, which had no text.
 - On a phone, a sideways swipe now moves with the finger. The bot list slides in under it, and the chat or the bot details lean toward it before the next page opens. Before, nothing moved until the finger left the screen.
 - When the bot clicks in its browser, the pointer moves there along a curve at the speed of a hand and holds the button for a moment, with [ghost-cursor](https://github.com/Xetera/ghost-cursor). Before, it jumped straight to the point. Each click takes up to about two seconds longer.
 - The first CloudBot of a new install is the blue cloud of the project. Bots made later still get a random cloud.
