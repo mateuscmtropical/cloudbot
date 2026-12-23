@@ -493,7 +493,7 @@ describe('chat routes', () => {
             .toBe(413);
     });
 
-    it('answers 409 when files are uploaded while the bot is still answering, and keeps nothing', async () => {
+    it('takes files that are uploaded while the bot is still answering, and keeps them for the next message', async () => {
         const app = buildApp([{ event: { type: 'text', text: 'Late' }, delayMs: 60_000 }]);
         const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
 
@@ -503,9 +503,9 @@ describe('chat routes', () => {
         const stopResponse = await app.request(`/api/bots/${bot.id}/stop`, { method: 'POST' });
 
         expect(uploadResponse.status)
-            .toBe(409);
+            .toBe(201);
         expect(await uploadResponse.json())
-            .toEqual({ error: 'Wait until the reply finishes.' });
+            .toMatchObject([{ name: 'late.txt' }]);
         expect(stopResponse.status)
             .toBe(204);
     });

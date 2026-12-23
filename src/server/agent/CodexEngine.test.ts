@@ -259,7 +259,7 @@ describe('CodexEngine', () => {
         const { engine, servers } = makeEngine((server) => {
             // The inbox opens right after the turn answers, so it is read a moment later.
             setTimeout(() => {
-                void Promise.resolve(inbox.deliver?.('one more thing'))
+                void Promise.resolve(inbox.deliver?.({ text: 'one more thing' }))
                     .then((isDelivered) => {
                         delivered.push(isDelivered === true);
                         completeTurn(server);
@@ -662,6 +662,7 @@ describe('CodexEngine', () => {
                     mcpConfigPath: '/t/mcp.json',
                     settingsPath: '/t/settings.json',
                     noteToolUse: () => undefined,
+                    withdrawCall: () => undefined,
                     writeFile: name => `/t/${name}`,
                     allowCall: () => undefined,
                     mcpUrl: 'http://127.0.0.1:5555/mcp',
@@ -707,6 +708,7 @@ describe('CodexEngine', () => {
                     mcpConfigPath: '/t/mcp.json',
                     settingsPath: '/t/settings.json',
                     noteToolUse: () => undefined,
+                    withdrawCall: () => undefined,
                     writeFile: name => `/t/${name}`,
                     allowCall: () => undefined,
                     mcpUrl: 'http://127.0.0.1:5555/mcp',

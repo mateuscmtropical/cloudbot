@@ -171,6 +171,8 @@ interface ChatTurnEvent {
     type: 'turn';
     botId: string;
     isRunning: boolean;
+    // What the bot still does in the background. With isRunning false the bot is free to talk while this goes on.
+    backgroundTasks?: string[] | undefined;
 }
 
 // Partial text of the assistant block that is still being written. The whole

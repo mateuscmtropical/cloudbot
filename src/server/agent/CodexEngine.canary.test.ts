@@ -202,7 +202,7 @@ describe.skipIf(CODEX_PATH === '')('Codex canary for a message during a turn', (
             abortSignal: new AbortController().signal,
             // The turn is surely running while the review waits, so the message arrives in the middle of it.
             reviewToolCall: async () => {
-                const isDelivered = await inbox.deliver?.(STEER_TEXT);
+                const isDelivered = await inbox.deliver?.({ text: STEER_TEXT });
 
                 delivered.push(isDelivered === true);
 

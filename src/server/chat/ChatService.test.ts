@@ -45,7 +45,7 @@ import type { OpenedDatabase } from '../store/openDatabase.ts';
 import { openDatabase } from '../store/openDatabase.ts';
 import type { ChatEvent, ChatMessage } from '../../shared/chatTypes.ts';
 import type { Person } from '../../shared/peopleTypes.ts';
-import { ChatService, PendingUploadLimitError, UploadDuringTurnError, buildScreenshotName } from './ChatService.ts';
+import { ChatService, PendingUploadLimitError, buildScreenshotName } from './ChatService.ts';
 import { CLEANUP_RETRIES } from './testCleanup.ts';
 
 interface TestSetup {
@@ -327,7 +327,7 @@ describe('ChatService usage limit and queue', () => {
         service.dispose();
     });
 
-    it('runs the messages queued during a wait after the retry, in the order they were sent', async () => {
+    it('runs the messages queued during a wait together with the retry, in the order they were sent', async () => {
         vi.useFakeTimers();
         const resetsAt = Date.now() + ONE_MINUTE_MS;
         const runner = new SequenceRunner([usageLimitScript(resetsAt), REPLY_SCRIPT, REPLY_SCRIPT]);
@@ -349,7 +349,7 @@ describe('ChatService usage limit and queue', () => {
         await allFinished;
 
         expect(runner.receivedRequests.map(request => request.prompt))
-            .toEqual([owner('Hi'), owner('Hi'), owner('second')]);
+            .toEqual([owner('Hi'), `${owner('Hi')}\n\n${owner('second')}`]);
 
         service.dispose();
     });
@@ -414,7 +414,7 @@ describe('ChatService usage limit and queue', () => {
         expect(firstRunner.receivedRequests)
             .toHaveLength(1);
         expect(restartedRunner.receivedRequests.map(request => request.prompt))
-            .toEqual([owner('Hi'), owner('second')]);
+            .toEqual([`${owner('Hi')}\n\n${owner('second')}`]);
 
         restartedService.dispose();
     });
@@ -2371,7 +2371,7 @@ describe('ChatService', () => {
             .toEqual([]);
     });
 
-    it('keeps the files of a message that failed to save and refuses the upload that came in meanwhile', async () => {
+    it('keeps the files of a message that failed to save, ahead of the upload that came in meanwhile', async () => {
         const { service, runner } = buildSetup([
             { event: { type: 'session', sessionId: 'session-1' } },
             { event: { type: 'text', text: 'Done' } },
@@ -2382,8 +2382,7 @@ describe('ChatService', () => {
         const addSpy = vi.spyOn(messageStore, 'add');
 
         addSpy.mockImplementationOnce(async () => {
-            await expect(service.saveUploads(bot.id, [new File(['b'], 'second.txt')]))
-                .rejects.toBeInstanceOf(UploadDuringTurnError);
+            await service.saveUploads(bot.id, [new File(['b'], 'second.txt')]);
 
             throw new Error('database is busy');
         });
@@ -2397,19 +2396,16 @@ describe('ChatService', () => {
         await finished;
 
         expect(runner.receivedRequests[0]?.prompt)
-            .toContain('first.txt');
-        expect(runner.receivedRequests[0]?.prompt)
-            .not.toContain('second.txt');
+            .toMatch(/first\.txt[^]*second\.txt/);
     });
 
-    it('refuses uploads while a turn runs and keeps the queue empty', async () => {
+    it('takes uploads while a turn runs and keeps them for the next message', async () => {
         const service = new ChatService({ botStore, messageStore, runner: new AbortOnlyRunner(), dataDir });
         const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
 
         await service.sendMessage(bot.id, 'Hi');
 
-        await expect(service.saveUploads(bot.id, [new File(['x'], 'late.txt')]))
-            .rejects.toBeInstanceOf(UploadDuringTurnError);
+        await service.saveUploads(bot.id, [new File(['x'], 'late.txt')]);
 
         const finished = waitForTurnFinish(service, bot.id);
 
@@ -2417,36 +2413,7 @@ describe('ChatService', () => {
         await finished;
 
         expect(await service.listPendingUploads(bot.id))
-            .toEqual([]);
-    });
-
-    it('removes the files of an upload that a turn starts over while they are written', async () => {
-        const service = new ChatService({ botStore, messageStore, runner: new AbortOnlyRunner(), dataDir });
-        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
-        // The file is read after the first running check and after the folder exists, so a turn started
-        // by that read is the one the second check has to catch.
-        const lateFile = new File(['a'], 'late.txt');
-        const readBytes = lateFile.arrayBuffer.bind(lateFile);
-
-        vi.spyOn(lateFile, 'arrayBuffer')
-            .mockImplementationOnce(async () => {
-                await service.sendMessage(bot.id, 'Started first');
-
-                return readBytes();
-            });
-
-        await expect(service.saveUploads(bot.id, [lateFile]))
-            .rejects.toBeInstanceOf(UploadDuringTurnError);
-
-        const uploadDir = join(dataDir, 'uploads', bot.id);
-
-        expect(await readdir(uploadDir))
-            .toEqual([]);
-
-        const finished = waitForTurnFinish(service, bot.id);
-
-        await service.stopTurn(bot.id);
-        await finished;
+            .toMatchObject([{ name: 'late.txt' }]);
     });
 
     it('puts the uploads back for the next message when the agent never starts', async () => {

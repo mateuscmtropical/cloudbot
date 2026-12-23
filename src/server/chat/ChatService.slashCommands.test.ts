@@ -27,8 +27,9 @@ class HeldRunner implements AgentRunner {
         });
 
         if (request.inbox !== undefined) {
-            request.inbox.deliver = (text) => {
-                this.delivered.push(text);
+            request.inbox.deliver = (message) => {
+                this.delivered.push(message.text);
+                message.onRead?.();
 
                 return true;
             };

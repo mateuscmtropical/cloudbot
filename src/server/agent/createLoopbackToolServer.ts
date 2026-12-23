@@ -318,7 +318,8 @@ async function decidePrompt(turn: TurnState, args: { tool_name: string; input: u
         return refuse(REPEATED_REFUSAL_REASON);
     }
 
-    const decision = await decideCall(turn.grant.reviewToolCall, { toolName, input: args.input }, AbortSignal.any([turn.controller.signal, call.withdrawal.signal]));
+    const reviewSignal = AbortSignal.any([turn.controller.signal, call.withdrawal.signal]);
+    const decision = await decideCall(turn.grant.reviewToolCall, { toolName, input: args.input }, reviewSignal);
 
     if (isReleasedNow(turn) || call.withdrawal.signal.aborted) {
         return refuse(TURN_ENDED_REASON);

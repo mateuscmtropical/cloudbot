@@ -9,7 +9,7 @@ import type { ToolCallReviewer, ToolCallVerdict } from '../approvals/ApprovalGat
 import { GITHUB_WRITE_TOOL_NAME } from '../approvals/classifyToolCall.ts';
 import type { BotDeleteCheck } from '../approvals/createToolCallReviewer.ts';
 import type { AgentEvent } from '../agent/AgentEvent.ts';
-import type { AgentRunner, TurnImage, TurnInbox, TurnRequest } from '../agent/AgentRunner.ts';
+import type { AgentRunner, TurnImage, TurnInbox, TurnMessage, TurnRequest } from '../agent/AgentRunner.ts';
 import { buildSystemPrompt } from '../agent/buildSystemPrompt.ts';
 import { labelTurnText, readOwnerText } from './messageProvenance.ts';
 import type { MessageSource } from './messageProvenance.ts';
@@ -181,6 +181,7 @@ import type {
     BotSummary,
     ThreadSummary,
     ChatEvent,
+    ChatTurnEvent,
     ChatMessage,
     ChatPersonCredentialsEvent,
     ChatRole,
@@ -365,6 +366,8 @@ interface TurnState {
     // The tool calls that worked, and whether one of them read or changed a skill. They decide whether the turn gets a skill review.
     toolSteps: number;
     usedSkillTool: boolean;
+    // How many of the saved messages a notification already told the owner about.
+    noticedCount: number;
 }
 
 // Every message a check-in stored so far, the earlier parts and the prompt message included, without repeats.
@@ -423,8 +426,15 @@ interface QueuedTurn extends TurnInput {
     position: number;
 }
 
+// The work of a running turn that goes on in the background. While isReplying is false the bot is free for a new message.
+interface BackgroundWork {
+    tasks: string[];
+    isReplying: boolean;
+}
+
 interface TurnContext {
     botId: string;
+    source: TurnSource;
     channel?: ChannelTurnSource | undefined;
     prompt: string;
     isCommand: boolean;
@@ -523,12 +533,6 @@ class PendingUploadLimitError extends Error {
     constructor() {
         super('The next message already holds too many files. Send it first.');
         this.name = 'PendingUploadLimitError';
-    }
-}
-class UploadDuringTurnError extends Error {
-    constructor() {
-        super('Wait until the reply finishes.');
-        this.name = 'UploadDuringTurnError';
     }
 }
 
@@ -727,6 +731,55 @@ function helperRoute(choice: WorkChoice, mainProvider: ProviderId): 'cli' | 'tur
     return choice.followsChat ? 'none' : 'turn';
 }
 
+// A message of the owner or a group member that waits. The continuation after a usage limit has no message, so it is not one.
+function isWaitingMessage(turn: QueuedTurn): boolean {
+    return turn.source === 'chat' && turn.messageId !== undefined;
+}
+
+// A command runs only at the start of a turn, so a text that starts with / is never joined to other messages.
+function mayBeCommand(turn: TurnInput): boolean {
+    return readOwnerText(turn.text)
+        ?.startsWith('/') === true;
+}
+
+// The queued turns that run next, as one turn. The messages of the owner go first and together, in the order they were sent.
+// Only the continuation after a usage limit stays ahead of them.
+function pickNextTurns(botTurns: QueuedTurn[]): QueuedTurn[] {
+    const firstTurn = botTurns[0];
+
+    if (firstTurn === undefined) {
+        return [];
+    }
+
+    const waitingMessages = botTurns.filter(isWaitingMessage);
+    const firstMessage = waitingMessages[0];
+    const isContinuation = firstTurn.messageId === undefined && firstTurn.channel === undefined;
+
+    if (firstMessage === undefined || isContinuation) {
+        return [firstTurn];
+    }
+
+    const commandIndex = waitingMessages.findIndex(mayBeCommand);
+
+    if (commandIndex === 0) {
+        return [firstMessage];
+    }
+
+    return commandIndex === -1 ? waitingMessages : waitingMessages.slice(0, commandIndex);
+}
+
+// Each message keeps its own label, so the agent still reads who sent it.
+function joinTurns(turns: [QueuedTurn, ...QueuedTurn[]]): TurnInput {
+    const texts = turns.map(turn => turn.text);
+    const uploads = turns.flatMap(turn => turn.uploads);
+
+    return { ...turns[0], text: texts.join('\n\n'), uploads };
+}
+
+function addAttachmentList(text: string, uploads: SavedUpload[]): string {
+    return uploads.length === 0 ? text : `${text}\n\n${describeAttachments(uploads)}`;
+}
+
 function toQueuedTurnRecord(queuedTurn: QueuedTurn): QueuedTurnRecord {
     const storedUploads = queuedTurn.uploads.map(toStoredUpload);
 
@@ -880,6 +933,12 @@ class ChatService {
     private readonly turnNoticeLines = new Map<string, string>();
     // The inbox of each running turn that can take a new owner message. The engine fills in its deliver while its input is open.
     private readonly turnInboxes = new Map<string, TurnInbox>();
+    // The messages given to the running turn that its agent has not read yet. They go back to the queue when the turn ends first.
+    private readonly unreadTurns = new Map<string, QueuedTurn[]>();
+    // The delivery that runs now for each chat, so two of them never change the order of the messages.
+    private readonly deliveries = new Map<string, Promise<void>>();
+    // The background work of each running turn, as its engine last reported it.
+    private readonly backgroundWork = new Map<string, BackgroundWork>();
     // The hand-offs each running turn has sent, by the sender's bot id. Cleared when the turn finishes.
     private readonly handoffsSentByTurn = new Map<string, number>();
     private readonly handoffsInFlight = new Map<string, number>();
@@ -1704,7 +1763,7 @@ class ChatService {
     }
 
     // Saves uploaded files for the bot's next message. Returns undefined for an unknown bot.
-    // Throws UploadDuringTurnError while the bot is busy, so the pending files stay empty until it is idle.
+    // The bot may be busy. The files wait for the owner's next message, which can go into the running turn.
     // Throws PendingUploadLimitError when the next message would hold too many files or bytes.
     async saveUploads(botId: string, files: File[]): Promise<AttachmentSummary[] | undefined> {
         if (this.deletingBots.has(botId)) {
@@ -1717,19 +1776,8 @@ class ChatService {
             return undefined;
         }
 
-        if (this.isBusy(botId)) {
-            throw new UploadDuringTurnError();
-        }
-
         const uploadDir = this.uploadDirFor(botId);
         const savedUploads = await saveFiles(uploadDir, files);
-
-        // The bot may have become busy while the files were written. Then they must not join the queue.
-        if (this.isBusy(botId)) {
-            await removeFiles(savedUploads);
-
-            throw new UploadDuringTurnError();
-        }
 
         const earlierUploads = this.pendingUploads.get(botId) ?? [];
         const pendingUploads = [...earlierUploads, ...savedUploads];
@@ -3026,14 +3074,12 @@ class ChatService {
             this.publishTurnState(botId);
         }
 
-        // A hand-off takes no files. The files of the owner wait for the owner's next message.
-        const takesUploads = source !== 'bot';
+        // The files of the owner wait for the owner's next message, so no routine, webhook or hand-off takes them.
+        const takesUploads = source === 'chat';
         const turnUploads = takesUploads ? (this.pendingUploads.get(botId) ?? []) : [];
-        // The owner's own text goes into the running turn when its engine can take it. Files and messages from anyone else wait,
-        // and so does a message behind an owner message that already waits, so the owner's messages keep their order.
-        // A command runs only as the start of a turn, so a text that starts with / waits too.
-        const isForRunningTurn = isQueued && source === 'chat' && !text.startsWith('/') && turnUploads.length === 0 && !this.hasQueuedChatTurn(botId)
-            && this.turnInboxes.get(botId)?.deliver !== undefined;
+        // A message of the owner goes into the running turn when its engine can take it, so it does not show as queued. A command
+        // may have to wait for the end of the reply, so it shows as queued until it runs.
+        const isForRunningTurn = isQueued && source === 'chat' && !text.startsWith('/') && this.turnInboxes.get(botId)?.deliver !== undefined;
 
         if (takesUploads) {
             this.pendingUploads.delete(botId);
@@ -3076,25 +3122,26 @@ class ChatService {
             }
         }
 
-        if (isForRunningTurn) {
-            // The inbox is read again, since the turn may have closed its input while the message was saved.
-            const deliver = this.turnInboxes.get(botId)?.deliver;
-
-            if (await deliver?.(turnText) === true) {
-                return userMessage;
-            }
-
-            await this.setQueuedFlag(userMessage.id, true);
-        }
-
         if (isQueued) {
             await this.enqueueTurn(botId, { botId, text: turnText, uploads: turnUploads, messageId: userMessage.id, source, handoff, routineId }, false);
+
+            if (source === 'chat') {
+                await this.deliverWaitingMessages(botId);
+            }
+
+            // The turn may have closed its input while the message was saved. Then the message waits after all.
+            if (isForRunningTurn && this.isMessageQueued(botId, userMessage.id)) {
+                await this.setQueuedFlag(userMessage.id, true);
+            }
 
             // The turn that was running may have ended while the message was saved, so the queue is checked again.
             this.startNextQueuedTurn(botId)
                 .catch(reportBackgroundError);
 
-            return userMessage;
+            // The message may have been delivered meanwhile, so the answer says what is stored now and not that it is queued.
+            const currentMessage = await this.messageStore.getById(userMessage.id);
+
+            return currentMessage === undefined ? userMessage : toChatMessage(currentMessage);
         }
 
         // The turn runs in the background. Its failures are reported to the chat.
@@ -3804,7 +3851,9 @@ class ChatService {
         return replyTexts.join('\n\n');
     }
 
-    // Stop ends the running turn, or cancels a usage limit wait together with the queue behind it.
+    // Stop ends the reply that is being written and keeps the work in the background. With no such work, or once the reply has
+    // ended, it ends the whole turn, so a second Stop also ends the background work. Without a turn it cancels a usage limit
+    // wait together with the queue behind it.
     // Returns undefined for an unknown bot, false when nothing runs or waits.
     async stopTurn(botId: string): Promise<boolean | undefined> {
         const bot = await this.botStore.getById(botId);
@@ -3816,7 +3865,11 @@ class ChatService {
         const abortController = this.runningTurns.get(botId);
 
         if (abortController !== undefined) {
-            abortController.abort();
+            const inbox = this.turnInboxes.get(botId);
+
+            if (inbox?.pauseReply?.() !== true) {
+                abortController.abort();
+            }
 
             return true;
         }
@@ -4017,7 +4070,55 @@ class ChatService {
 
     // Every turn event says busy while the bot runs, waits or has queued work, so a bot never looks idle in between.
     private publishTurnState(botId: string): void {
-        this.publish(botId, { type: 'turn', botId, isRunning: this.isWorking(botId) });
+        const turnEvent = this.readTurnState(botId);
+
+        this.publish(botId, turnEvent);
+    }
+
+    // What the web app shows of the bot's work. A bot whose reply ended while work goes on in the background is free to talk,
+    // so it does not look busy. The work is named instead.
+    readTurnState(botId: string): ChatTurnEvent {
+        const work = this.backgroundWork.get(botId);
+        const isFree = work !== undefined && !work.isReplying && work.tasks.length > 0;
+        const isRunning = this.isWorking(botId) && !isFree;
+
+        return { type: 'turn', botId, isRunning, ...(work === undefined || work.tasks.length === 0 ? {} : { backgroundTasks: work.tasks }) };
+    }
+
+    // The reply ended or started again, or the work beside it changed.
+    private takeBackgroundWork(botId: string, work: BackgroundWork, turnState: TurnState, source: TurnSource): void {
+        const wasReplying = this.backgroundWork.get(botId)?.isReplying ?? true;
+
+        this.backgroundWork.set(botId, work);
+        this.publishTurnState(botId);
+
+        if (wasReplying === work.isReplying) {
+            return;
+        }
+
+        // A long command in the background may send nothing for a long time, and that is no stall. The turn clock still counts.
+        this.stallWatches.get(botId)
+            ?.setWaitingOnOwner(!work.isReplying);
+
+        if (!work.isReplying) {
+            if (source !== 'webhook') {
+                this.sendReplyNotice(botId, turnState);
+            }
+
+            // A command waits for the end of the reply, and it can run now.
+            void this.deliverWaitingMessages(botId);
+        }
+    }
+
+    // Tells the owner about the replies that no notice named yet.
+    private sendReplyNotice(botId: string, turnState: TurnState): void {
+        const newMessageIds = turnState.savedMessageIds.slice(turnState.noticedCount);
+
+        turnState.noticedCount = turnState.savedMessageIds.length;
+
+        if (newMessageIds.length > 0 || turnState.savedMessageIds.length === 0) {
+            this.sendTurnDoneNotice(botId, newMessageIds);
+        }
     }
 
     private finishTurn(botId: string): void {
@@ -4032,6 +4133,7 @@ class ChatService {
         this.screenWaitBots.delete(botId);
         this.browserShownBots.delete(botId);
         this.runningTurns.delete(botId);
+        this.backgroundWork.delete(botId);
         this.activeTurnMessageIds.delete(botId);
         this.releaseChannelRound(botId);
         this.handoffsSentByTurn.delete(botId);
@@ -4110,27 +4212,28 @@ class ChatService {
         }
 
         const botTurns = this.queuedTurns.get(botId) ?? [];
-        const nextTurn = botTurns[0];
+        const [firstTurn, ...joinedTurns] = pickNextTurns(botTurns);
 
-        if (nextTurn === undefined) {
+        if (firstTurn === undefined) {
             return;
         }
+
+        const nextTurns: [QueuedTurn, ...QueuedTurn[]] = [firstTurn, ...joinedTurns];
+        const nextTurn = joinTurns(nextTurns);
 
         // The running flag is set before the first await, so no second queued turn starts meanwhile.
         const abortController = new AbortController();
 
         this.runningTurns.set(botId, abortController);
-        const remainingTurns = botTurns.slice(1);
+        const remainingTurns = botTurns.filter(turn => !nextTurns.includes(turn));
 
         this.queuedTurns.set(botId, remainingTurns);
         this.publishTurnState(botId);
 
         try {
-            await this.botStore.deleteQueuedTurn(nextTurn.id);
+            const clears = nextTurns.map(turn => this.clearStoredTurn(turn));
 
-            if (nextTurn.messageId !== undefined) {
-                await this.clearQueuedFlag(nextTurn.messageId);
-            }
+            await Promise.all(clears);
         } catch (error: unknown) {
             // The turn never runs, so its files go back and the bot must not stay marked as running.
             this.restoreUploads(botId, nextTurn.uploads);
@@ -4142,16 +4245,111 @@ class ChatService {
         await this.runTurn(nextTurn, abortController);
     }
 
+    // A turn that starts leaves the stored queue, and its message no longer shows as queued.
+    private async clearStoredTurn(turn: QueuedTurn): Promise<void> {
+        await this.botStore.deleteQueuedTurn(turn.id);
+
+        if (turn.messageId !== undefined) {
+            await this.clearQueuedFlag(turn.messageId);
+        }
+    }
+
+    // Gives the waiting messages of the owner to the running turn, in order. It ends when none is left or the turn takes no more.
+    private deliverWaitingMessages(botId: string): Promise<void> {
+        const previousDelivery = this.deliveries.get(botId) ?? Promise.resolve();
+        const delivery = previousDelivery
+            .then(() => this.deliverNextMessage(botId))
+            .catch(reportBackgroundError)
+            .finally(() => {
+                if (this.deliveries.get(botId) === delivery) {
+                    this.deliveries.delete(botId);
+                }
+            });
+
+        this.deliveries.set(botId, delivery);
+
+        return delivery;
+    }
+
+    private async deliverNextMessage(botId: string): Promise<void> {
+        const inbox = this.turnInboxes.get(botId);
+        const nextTurn = (this.queuedTurns.get(botId) ?? []).find(isWaitingMessage);
+
+        if (inbox?.deliver === undefined || nextTurn === undefined) {
+            return;
+        }
+
+        const sharedId = this.sharedIdOf(botId);
+        const commandText = await this.readCommandText(sharedId, nextTurn.text);
+
+        const deliver = this.turnInboxes.get(botId)?.deliver;
+
+        // The turn may have ended during the read. A command waits when the engine would read it as plain text.
+        if (deliver === undefined || !this.isMessageQueued(botId, nextTurn.messageId) || (commandText !== undefined && inbox.takesCommands !== true)) {
+            return;
+        }
+
+        const message: TurnMessage = {
+            text: addAttachmentList(commandText ?? nextTurn.text, nextTurn.uploads),
+            images: readTurnImages(nextTurn.uploads),
+            startsReply: commandText !== undefined,
+            onRead: () => {
+                this.settleReadTurn(botId, nextTurn);
+            },
+        };
+        const unreadTurns = this.unreadTurns.get(botId) ?? [];
+
+        // The message leaves the queue before the engine answers, so it cannot also start a turn of its own.
+        this.unreadTurns.set(botId, [...unreadTurns, nextTurn]);
+        this.dropQueuedTurn(botId, nextTurn.id);
+
+        const isTaken = await deliver(message);
+
+        if (!isTaken) {
+            this.returnUnreadTurns(botId, turn => turn.id === nextTurn.id);
+
+            return;
+        }
+
+        if (nextTurn.messageId !== undefined) {
+            await this.clearQueuedFlag(nextTurn.messageId);
+        }
+
+        await this.deliverNextMessage(botId);
+    }
+
+    // The agent has read the message, so it does not run again after a restart.
+    private settleReadTurn(botId: string, readTurn: QueuedTurn): void {
+        const unreadTurns = this.unreadTurns.get(botId) ?? [];
+        const remainingTurns = unreadTurns.filter(turn => turn.id !== readTurn.id);
+
+        this.unreadTurns.set(botId, remainingTurns);
+        this.botStore.deleteQueuedTurn(readTurn.id)
+            .catch(reportBackgroundError);
+    }
+
+    // Puts messages the agent never read back in their old place in the queue. They are still in the stored queue.
+    private returnUnreadTurns(botId: string, isReturned: (turn: QueuedTurn) => boolean): void {
+        const unreadTurns = this.unreadTurns.get(botId) ?? [];
+        const returnedTurns = unreadTurns.filter(isReturned);
+        const keptTurns = unreadTurns.filter(turn => !isReturned(turn));
+        const botTurns = this.queuedTurns.get(botId) ?? [];
+
+        this.unreadTurns.set(botId, keptTurns);
+        const orderedTurns = [...returnedTurns, ...botTurns].sort((first, second) => first.position - second.position);
+
+        this.queuedTurns.set(botId, orderedTurns);
+    }
+
+    private isMessageQueued(botId: string, messageId: string | undefined): boolean {
+        const botTurns = this.queuedTurns.get(botId) ?? [];
+
+        return botTurns.some(turn => turn.messageId === messageId);
+    }
+
     // The message stops being marked as queued once its turn starts or is cancelled.
     private async clearQueuedFlag(messageId: string): Promise<void> {
         await this.setQueuedFlag(messageId, false);
-    }
-
-    // True when an owner message already waits in the queue.
-    private hasQueuedChatTurn(botId: string): boolean {
-        const botTurns = this.queuedTurns.get(botId) ?? [];
-
-        return botTurns.some(turn => turn.source === 'chat');
     }
 
     private async setQueuedFlag(messageId: string, isQueued: boolean): Promise<void> {
@@ -4162,6 +4360,12 @@ class ChatService {
         }
 
         const body = storedMessage.content as TextBody;
+
+        // A message that went straight into the running turn never showed as queued, so nothing changes for it.
+        if ((body.isQueued ?? false) === isQueued) {
+            return;
+        }
+
         const updatedMessage = await this.messageStore.updateContent(messageId, { ...body, isQueued });
 
         if (updatedMessage !== undefined) {
@@ -4286,8 +4490,14 @@ class ChatService {
         if (turn.channel !== undefined) {
             this.channelRunning.set(botId, turn.channel.roundId);
         }
-        const turnState: TurnState = { agentStarted: false, isRejectedByLimit: false, rejectedResetsAt: undefined, limit: undefined, hasError: false, savedMessageIds: [], endsQuiet: false, carriedMessageIds: this.takeCheckinCarry(turn), toolSteps: 0, usedSkillTool: false };
-        const inbox: TurnInbox | undefined = turn.channel === undefined && INBOX_TURN_SOURCES.has(turn.source) ? {} : undefined;
+        const turnState: TurnState = { agentStarted: false, isRejectedByLimit: false, rejectedResetsAt: undefined, limit: undefined, hasError: false, savedMessageIds: [], endsQuiet: false, carriedMessageIds: this.takeCheckinCarry(turn), toolSteps: 0, usedSkillTool: false, noticedCount: 0 };
+        const inbox: TurnInbox | undefined = turn.channel === undefined && INBOX_TURN_SOURCES.has(turn.source)
+            ? {
+                    onOpen: () => {
+                        void this.deliverWaitingMessages(botId);
+                    },
+                }
+            : undefined;
 
         if (inbox !== undefined) {
             this.turnInboxes.set(botId, inbox);
@@ -4498,7 +4708,7 @@ class ChatService {
             // A CLI runs a command only when the message starts with it, so a command of the owner goes without its label.
             const commandText = turn.source === 'chat' && turn.channel === undefined ? await this.readCommandText(sharedId, text) : undefined;
             const turnText = commandText ?? text;
-            const prompt = uploads.length === 0 ? turnText : `${turnText}\n\n${describeAttachments(uploads)}`;
+            const prompt = addAttachmentList(turnText, uploads);
             const searchWork = await workSettings?.read(sharedId, 'search');
             const browsingWork = await workSettings?.read(sharedId, 'browsing');
             const documentsWork = await workSettings?.read(sharedId, 'documents');
@@ -4608,6 +4818,7 @@ class ChatService {
                 additionalDirectories,
                 agents: helperAgents,
                 botId,
+                source: turn.source,
                 channel: turn.channel,
                 prompt,
                 isCommand: commandText !== undefined,
@@ -4664,6 +4875,9 @@ class ChatService {
             let isReviewDue: boolean | undefined;
 
             try {
+                // A delivery that still waits for the engine ends first, so its message is not run twice.
+                await this.deliveries.get(botId);
+                this.returnUnreadTurns(botId, () => true);
                 await this.settleTurnEnd(turn, turnState);
 
                 if (turn.source === 'routine' && turn.messageId !== undefined) {
@@ -4683,7 +4897,7 @@ class ChatService {
                     // A turn that the owner stopped is not news to the owner. A webhook turn starts without the owner, and an outside
                     // service could fire it often, so it never buzzes the phone. A quiet check-in left nothing to look at.
                     if (!abortController.signal.aborted && turn.source !== 'webhook' && !wasDroppedQuiet) {
-                        this.sendTurnDoneNotice(botId, turnState.savedMessageIds);
+                        this.sendReplyNotice(botId, turnState);
                     }
                 }
 
@@ -5244,6 +5458,10 @@ class ChatService {
                     turnState.hasError = true;
                 }
 
+                if (agentEvent.type === 'background_work') {
+                    this.takeBackgroundWork(botId, agentEvent, turnState, turnContext.source);
+                }
+
                 await this.handleAgentEvent(botId, agentEvent, toolNamesById, turnState, turnContext.channel);
             }
         } catch (error: unknown) {
@@ -5353,6 +5571,7 @@ class ChatService {
                 turnState.endsQuiet = false;
 
                 return;
+            case 'background_work':
             case 'activity':
             case 'rate_limit':
             case 'turn_finished':
@@ -5361,5 +5580,5 @@ class ChatService {
     }
 }
 
-export { buildScreenshotName, ChatService, DEFAULT_MESSAGE_PAGE_LIMIT, MAX_MESSAGE_PAGE_LIMIT, PendingUploadLimitError, UploadDuringTurnError };
+export { buildScreenshotName, ChatService, DEFAULT_MESSAGE_PAGE_LIMIT, MAX_MESSAGE_PAGE_LIMIT, PendingUploadLimitError };
 export type { ChatEventListener, ChatServiceOptions, DeleteBotOutcome, MessagePageOptions, RenameBotOutcome, SaveMemoryOutcome, SharedFileDownload, TurnSource };

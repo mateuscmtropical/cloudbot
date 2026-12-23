@@ -576,12 +576,10 @@ so the agent can read an earlier upload by its path.
 `ChatService` keeps the saved files as pending for the bot, with their bytes in
 memory. The pending queue of a bot holds at most 10 files and
 `CLOUDBOT_MAX_UPLOAD_MB` bytes. An upload that would go over gets 413, and its
-files are removed. Uploads are refused with 409 while a reply runs for the bot
-or a usage limit wait is pending, so the queue is empty during a turn. The web
-app disables the attach button for the same time. `GET /api/bots/:id/uploads`
+files are removed. Files can be added while a reply runs too. `GET /api/bots/:id/uploads`
 lists the queue, and `DELETE /api/bots/:id/uploads/:uploadId` drops one file and
-deletes it. The next turn that starts takes the queue, and its prompt lists the
-absolute paths. A turn that
+deletes it. The owner's next message takes the queue, and its text lists the
+absolute paths. A routine, a webhook or a hand-off never takes it. A turn that
 ends without a session event from the agent puts its files back in the queue,
 whatever the reason, such as a stop during startup or a failed start. A turn
 that got a session event keeps its files, so the agent never gets the same files
