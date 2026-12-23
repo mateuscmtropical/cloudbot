@@ -68,7 +68,7 @@ describe('ClaudeCliEngine background work', () => {
 
     function startTurn(turnInbox: TurnInbox | undefined): void {
         turnEnd = (async () => {
-            for await (const event of engine.runTurn({ botId: 'bot-1', workspaceDir: folder, prompt: 'go', abortSignal: controller.signal, inbox: turnInbox })) {
+            for await (const event of engine.runTurn({ botId: 'bot-1', workspaceDir: folder, prompt: 'go', abortSignal: controller.signal, ...(turnInbox === undefined ? {} : { inbox: turnInbox }) })) {
                 events.push(event);
             }
         })();

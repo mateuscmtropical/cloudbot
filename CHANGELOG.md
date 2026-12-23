@@ -83,6 +83,7 @@ All notable changes to this project are listed here. The format follows
 
 - A message sent while a bot on Claude works reaches it at once, also while its subagents or commands run in the background. Before, the message showed as queued until all of that work ended.
 - Subagents on Claude no longer end 10 minutes after the last reply. This also holds for hand-offs between bots, channel turns and check-ins. A quiet subagent or command in the background is not taken for a stalled turn, and a turn that hangs after its background work ended still stops after 10 minutes.
+- An approval card on Claude waits for its whole hour. Before, the CLI gave up on the call after 60 seconds, so a later Approve did nothing.
 - Several messages sent in a row reach the bot together and in order. Before, each one waited for all the work of the one before it.
 - Files can be attached and sent while the bot replies. Before, the attach button was off then.
 - A bot can use a connected app on every provider, and at once after the owner connects it. Before, Gemini and the other CLIs besides Claude and Codex never got the connected apps, and a new chat did not help. The new `app_tools` and `app_call` tools read the apps as they are now. Each call has the same review, cards and blocked tools as before.

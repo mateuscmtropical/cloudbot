@@ -1550,6 +1550,9 @@ Deny (`isApproval` on the body) and waits. The owner answers through the same
 route as the setup choices, `POST /api/bots/:id/messages/:mid/choice`. Stop, a
 timeout of one hour or a failing reviewer never lets the call through. Stop and
 the timeout close the question as Deny, and a failing reviewer asks the owner.
+The Claude CLI ends a request to an HTTP server after 60 seconds by default, so
+the loopback server has a `timeout` of 2 hours (`OWNER_CALL_TIMEOUT_MS`) in the
+MCP config of the turn. A card then stays open for its whole hour.
 
 Open questions live in memory. `ChatService.resumeQueue` closes any that a
 restart left open. Without a `toolCallReviewer` option the gate does not exist
