@@ -227,8 +227,9 @@ function submitSecret(botId: string, messageId: string, value: string): Promise<
     return postJson<ChatMessage>(path, { value });
 }
 
-async function stopTurn(botId: string): Promise<void> {
-    const path = botPath(botId, '/stop');
+// Ends the reply. With endsBackgroundWork it ends the work beside the reply too.
+async function stopTurn(botId: string, endsBackgroundWork = false): Promise<void> {
+    const path = botPath(botId, endsBackgroundWork ? '/stop?scope=all' : '/stop');
     const response = await fetch(path, { method: 'POST' });
 
     ensureOk(response, path);

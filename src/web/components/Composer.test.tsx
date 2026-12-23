@@ -208,17 +208,23 @@ describe('Composer', () => {
             .toBeNull();
     });
 
-    it('says the drop is refused while a turn runs', () => {
+    it('takes a drop while a turn runs, and says so when attaching is off', () => {
         const props = { botName: 'CloudBot', isUploading: false, attachments: [], onSend: vi.fn(), onStop: vi.fn(), onAttach: vi.fn(), onRemoveAttachment: vi.fn() };
         const event = new Event('dragenter', { bubbles: true, cancelable: true });
 
         Object.defineProperty(event, 'dataTransfer', { value: { files: [], types: ['Files'] } });
-        render(<Composer {...props} isRunning />);
+        const { rerender } = render(<Composer {...props} isRunning />);
+
         act(() => {
             window.dispatchEvent(event);
         });
 
-        expect(screen.getByText('Wait for the reply to finish').parentElement?.className)
+        expect(screen.getByText('Drop to attach'))
+            .toBeTruthy();
+
+        rerender(<Composer {...props} isRunning canAttach={false} />);
+
+        expect(screen.getByText('Attaching files is off here').parentElement?.className)
             .toContain('is-refused');
     });
 
@@ -343,13 +349,13 @@ describe('Composer', () => {
             .toBe(true);
     });
 
-    it('disables the attach button while a turn runs', () => {
+    it('keeps the attach button on while a turn runs', () => {
         renderComposer({ isRunning: true });
 
         const attachButton = screen.getByRole('button', { name: 'Attach files' });
 
         expect(attachButton.hasAttribute('disabled'))
-            .toBe(true);
+            .toBe(false);
     });
 
     it('uses the file picker with the correct photo and video filters', () => {

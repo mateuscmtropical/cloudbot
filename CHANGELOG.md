@@ -22,7 +22,7 @@ All notable changes to this project are listed here. The format follows
 ### Added
 
 - Typing `/` at the start of a message lists the skills of the bot and the commands of the CLI it uses now. Typing filters the list, the arrow keys and Enter or a tap pick an entry, and Escape closes it. The names come from the CLI, so another provider shows its own. Commands for sign-in, sessions, models and settings are left out, since CloudBot has its own controls for them. Gemini has no way to list its commands, so it shows only the skills of the bot. A shared group shows only skills too.
-- A file dragged over the page now shows a drop target. A dashed border and "Drop to attach" say the drop will be accepted. A red border says why it will be ignored, while a reply is running or when attaching is off.
+- A file dragged over the page now shows a drop target. A dashed border and "Drop to attach" say the drop will be accepted. A red border says why it will be ignored, when attaching is off.
 - The provider menu shows the plan usage of each connected provider, like the usage screen of its own CLI: the session and weekly limits, how much is used and when they reset. The bot answers "how much of my plan is left?" with the new read only `provider_usage` tool. Claude (the `/usage` command of the Claude CLI) and ChatGPT (the rate limits of the Codex app server) give real numbers. Any other provider says "Not available for this provider", since its CLI has no usage source.
 - Plan usage now covers GitHub Copilot (premium requests) and Kimi (5 hour, weekly and monthly limits) in the Docker image. CloudBot makes the same call the official CLI makes, with the sign-in that CLI saved for the bot, through a new `usage` action of `cloudbot-provider` that runs as the bot user, so the server never reads the sign-in. These are internal endpoints of the CLIs and may change. When a call fails, the sign-in is missing or the Kimi token has expired, the provider still shows as not available.
 - Plan usage now covers a Gemini subscription too: the weekly and 5 hour limits of each group of models, read with the `/usage` command of the Antigravity CLI. It answers without a model turn, so it spends no tokens.
@@ -59,6 +59,8 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- Stop ends the reply and keeps the work in the background, such as subagents and long commands, on Claude. A line above the message box names that work, and its own Stop ends it. Before, Stop ended everything.
+- On Claude, a command or subagent that holds the bot for 15 seconds goes on in the background, so you can keep talking. When you send a message, it goes there at once.
 - On a phone, a sideways swipe now moves with the finger. The bot list slides in under it, and the chat or the bot details lean toward it before the next page opens. Before, nothing moved until the finger left the screen.
 - When the bot clicks in its browser, the pointer moves there along a curve at the speed of a hand and holds the button for a moment, with [ghost-cursor](https://github.com/Xetera/ghost-cursor). Before, it jumped straight to the point. Each click takes up to about two seconds longer.
 - The first CloudBot of a new install is the blue cloud of the project. Bots made later still get a random cloud.
@@ -78,6 +80,9 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- A message sent while a bot on Claude works reaches it at once, also while its subagents or commands run in the background. Before, the message showed as queued until all of that work ended.
+- Several messages sent in a row reach the bot together and in order. Before, each one waited for all the work of the one before it.
+- Files can be attached and sent while the bot replies. Before, the attach button was off then.
 - A bot can use a connected app on every provider, and at once after the owner connects it. Before, Gemini and the other CLIs besides Claude and Codex never got the connected apps, and a new chat did not help. The new `app_tools` and `app_call` tools read the apps as they are now. Each call has the same review, cards and blocked tools as before.
 - Finished processes no longer pile up as zombies in the container. The image runs tini as PID 1, which reaps processes left behind by agent CLIs and the browser.
 - The Screen panel no longer stops connecting after the bot has used the browser a few times. TigerVNC counted every readiness check as a failed login and locked out the panel with "Too many security failures". The Try again button now sits on its own line like the other panel buttons.
@@ -86,7 +91,7 @@ All notable changes to this project are listed here. The format follows
 - On a phone, a reply with a long line in a code block no longer makes the whole chat wider than the screen. The line wraps inside its bubble.
 - The list of kinds of work and the routines page open at once. Before, each opening waited about a minute while every provider was asked again whether it is signed in. A routine on another provider no longer waits for that check either.
 - A Gemini subscription offers Gemini 3.8 Flash with low, medium or high effort, so the chat, a kind of work or a routine can run on it. Before, no Gemini model could be chosen, because agy reports no model list. When the bot picks a model that is not offered, it is told which ones are.
-- A message you send while a bot on ChatGPT or an OpenAI key is working now goes straight into the running turn, as it does on Claude, instead of waiting in the queue. A message with files still waits.
+- A message you send while a bot on ChatGPT or an OpenAI key is working now goes straight into the running turn, as it does on Claude, instead of waiting in the queue.
 - A bot on ChatGPT or an OpenAI key can use its own tools, such as the browser, and connected apps in Auto and YOLO. Codex does not ask about these calls in those modes, so every one was refused with no card. CloudBot now reviews each call when it arrives. Harmless ones run at once, and dangerous ones still show a card in Auto.
 - A tool call that arrives with no review decision no longer tells the bot that the owner refused it.
 - Webhooks and the WhatsApp callback work behind the hub. The hub refused them because they have no browser headers and no session. Only `POST /hooks/<token>` and `GET` and `POST /whatsapp` pass, and a call to a stopped instance gets a 503 without waking it.

@@ -14,6 +14,7 @@ import { countProviderChanges } from '../providerChanges.ts';
 import { sentMessageTexts } from '../sentHistory.ts';
 import { BUBBLE_DELAY_MS, isThinkingBubbleShown } from '../thinkingBubble.ts';
 import { useDelayedFlag } from '../useDelayedFlag.ts';
+import { BackgroundWorkBar } from './BackgroundWorkBar.tsx';
 import { CloudMascot } from './CloudMascot.tsx';
 import { Composer } from './Composer.tsx';
 import { DraftBubble } from './DraftBubble.tsx';
@@ -84,6 +85,9 @@ interface ConversationViewProps {
     onFocusHandled?: (() => void) | undefined;
     onSend: (text: string) => void;
     onStop: () => void;
+    // What the bot does in the background, and how to end it. The bot can be talked to meanwhile.
+    backgroundTasks?: string[] | undefined;
+    onStopBackgroundWork?: (() => void) | undefined;
     onAttach: (files: File[]) => void;
     // Webhook URLs the bot just made for this bot. Each is shown until the owner hides it.
     webhookUrls?: ChatWebhookUrlEvent[] | undefined;
@@ -152,6 +156,8 @@ function ConversationView({
     onFocusHandled,
     onSend,
     onStop,
+    backgroundTasks = [],
+    onStopBackgroundWork,
     onAttach,
     webhookUrls = [],
     onHideWebhookUrl,
@@ -554,6 +560,7 @@ function ConversationView({
                     ? <ThinkingBubble activeToolName={activeToolName} mascotColor={bot.mascotColor} mascotShape={bot.mascotShape} />
                     : null}
             </div>
+            {onStopBackgroundWork === undefined ? null : <BackgroundWorkBar tasks={backgroundTasks} onStop={onStopBackgroundWork} />}
             <Composer
                 botName={botName}
                 isRunning={isRunning}

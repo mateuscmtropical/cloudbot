@@ -534,9 +534,11 @@ function createChatRoutes(chatService: ChatService, options: ChatRoutesOptions =
         return context.body(null, 204);
     });
 
+    // Ends the reply. With ?scope=all it ends the background work of the turn too.
     routes.post('/api/bots/:id/stop', async (context) => {
         const botId = context.req.param('id');
-        const stopResult = await chatService.stopTurn(botId);
+        const endsBackgroundWork = context.req.query('scope') === 'all';
+        const stopResult = await chatService.stopTurn(botId, endsBackgroundWork);
 
         if (stopResult === undefined) {
             return context.json(BOT_NOT_FOUND, 404);

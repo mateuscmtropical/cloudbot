@@ -2172,8 +2172,8 @@ class ChatService {
         }
 
         const threads = await this.botStore.listThreads(botId);
-        const ownChat: ThreadSummary = { id: botId, name: bot.name, isDefault: true, isRunning: this.isWorking(botId) };
-        const sideChats = threads.map((thread): ThreadSummary => ({ id: thread.id, name: thread.name, isDefault: false, isRunning: this.isWorking(thread.id) }));
+        const ownChat: ThreadSummary = { id: botId, name: bot.name, isDefault: true, isRunning: this.readTurnState(botId).isRunning };
+        const sideChats = threads.map((thread): ThreadSummary => ({ id: thread.id, name: thread.name, isDefault: false, isRunning: this.readTurnState(thread.id).isRunning }));
 
         return [ownChat, ...sideChats];
     }
@@ -3851,11 +3851,11 @@ class ChatService {
         return replyTexts.join('\n\n');
     }
 
-    // Stop ends the reply that is being written and keeps the work in the background. With no such work, or once the reply has
-    // ended, it ends the whole turn, so a second Stop also ends the background work. Without a turn it cancels a usage limit
-    // wait together with the queue behind it.
+    // Stop ends the reply that is being written and keeps the work in the background. A Stop that comes just after the reply
+    // ended changes nothing, so it never ends that work by accident. With endsBackgroundWork, or without such work, the whole
+    // turn ends. Without a turn it cancels a usage limit wait together with the queue behind it.
     // Returns undefined for an unknown bot, false when nothing runs or waits.
-    async stopTurn(botId: string): Promise<boolean | undefined> {
+    async stopTurn(botId: string, endsBackgroundWork = false): Promise<boolean | undefined> {
         const bot = await this.botStore.getById(botId);
 
         if (bot === undefined) {
@@ -3865,9 +3865,11 @@ class ChatService {
         const abortController = this.runningTurns.get(botId);
 
         if (abortController !== undefined) {
-            const inbox = this.turnInboxes.get(botId);
+            const isReplyOver = !this.readTurnState(botId).isRunning;
+            const keepsWork = !endsBackgroundWork && (isReplyOver || this.turnInboxes.get(botId)
+                ?.pauseReply?.() === true);
 
-            if (inbox?.pauseReply?.() !== true) {
+            if (!keepsWork) {
                 abortController.abort();
             }
 
@@ -4090,11 +4092,16 @@ class ChatService {
         const wasReplying = this.backgroundWork.get(botId)?.isReplying ?? true;
 
         this.backgroundWork.set(botId, work);
-        this.publishTurnState(botId);
 
         if (wasReplying === work.isReplying) {
+            const turnEvent = this.readTurnState(botId);
+
+            this.publish(botId, { ...turnEvent, isSameReply: true });
+
             return;
         }
+
+        this.publishTurnState(botId);
 
         // A long command in the background may send nothing for a long time, and that is no stall. The turn clock still counts.
         this.stallWatches.get(botId)

@@ -355,4 +355,34 @@ describe('ChatService message delivery', () => {
         expect(runner.pauses)
             .toBe(2);
     });
+
+    it('keeps the background work on a stop that comes after the reply, and ends it when asked to', async () => {
+        await startTurn('first');
+        runner.openInput();
+        runner.send({ type: 'background_work', tasks: ['Build the app'], isReplying: false });
+        await vi.waitFor(() => {
+            expect(turnEvents.at(-1)?.isRunning)
+                .toBe(false);
+        });
+        await service.stopTurn(botId);
+
+        expect(runner.requests[0]?.abortSignal.aborted)
+            .toBe(false);
+
+        await service.stopTurn(botId, true);
+
+        expect(runner.requests[0]?.abortSignal.aborted)
+            .toBe(true);
+    });
+
+    it('says when only the background work changed, so the draft of the reply stays', async () => {
+        await startTurn('first');
+        runner.openInput();
+        runner.send({ type: 'background_work', tasks: ['Build the app'], isReplying: true });
+
+        await vi.waitFor(() => {
+            expect(turnEvents.at(-1))
+                .toEqual({ type: 'turn', botId, isRunning: true, backgroundTasks: ['Build the app'], isSameReply: true });
+        });
+    });
 });

@@ -517,12 +517,28 @@ it. The turn's `TurnInbox` has a `deliver` function only while the engine's
 input is open. The Claude CLI engine opens it after the CLI's `init` and writes
 the message to the CLI's stdin as a user message with a `uuid`. The CLI folds
 it into the running turn between tool rounds, or answers it as one more result
-in the same process. The input stays open while a result reports
-`queued_turn_count`, and closes after the last result. The Codex engine opens it
-after `turn/start` and sends the message with `turn/steer`. Any other message, a
-message with files and a message the engine refuses join the bot's queue and
+in the same process. The Codex engine opens it after `turn/start` and sends the
+message with `turn/steer`. Files go along, as paths in the text and images as
+input. When the input opens, every message that waits goes in at once and in
+order. A message counts as read when the engine says so (`onRead`). One that was
+never read goes back to the queue when the turn ends, and runs next.
+Any other message and one the engine refuses join the bot's queue and
 run after the turn. Such a message is saved at once and marked as queued until
-its turn starts. When the
+its turn starts. The queued messages of the owner run before other queued work
+and together, as one turn with a label for each message. A text that starts with
+`/` runs alone.
+
+The input of the Claude CLI stays open after a result while a message is unread
+or work goes on in the background, such as a subagent or a command
+(`background_tasks_changed`). `CliWork` follows this from the CLI's own
+messages. Closing the input there would make the CLI hold every new message until
+that work ends. While only such work goes on, the bot shows as free and the chat
+names the work above the message box. A command or subagent that blocks the main
+agent for 15 seconds (`BACKGROUND_AFTER_MS`), or while a message waits, is moved
+to the background with the `background_tasks` control request. Stop during a
+reply sends an `interrupt` with `spare_background_tasks`, so the reply ends and
+the work goes on. `POST /api/bots/:id/stop?scope=all`, the Stop beside the named
+work, ends the whole turn. When the
 runner reports a rejected usage limit, the turn waits until the reset time, or
 5 minutes when the runner gives none. Then it runs again: the same message if
 no session event came, otherwise a short "Continue." turn in the same session.
@@ -653,7 +669,7 @@ only the skills that ship with it are offered. Those two are known after the fir
 A CLI runs a command only when the message starts with it. So an owner message that starts with an offered command goes
 without its label line, and on an ACP agent without the system prompt. An ACP agent refuses it as the first message of a
 session, since the session would miss the rules of the bot. Any other text that starts with `/` is a normal message, and a
-skill name tells the bot to read and follow that skill. During a turn such a message waits in the queue. In a shared
+skill name tells the bot to read and follow that skill. During a reply such a message waits in the queue. On Claude it runs once the reply ends, also while background work goes on. In a shared
 group only skills are offered, since the messages of members keep their label.
 
 ## Connected apps
@@ -1130,7 +1146,8 @@ that maps to no other event, such as tool progress or a retry, and nothing shows
 it in the chat. The watch counts it as proof that the turn is alive. Time the
 owner is asked does not count. `reportOwnerWait` holds the
 watch while an approval card or a screen handoff waits on the owner, and the
-count starts again when the wait ends. When the watch fires, `stopTurnWithReason`
+count starts again when the wait ends. The watch also holds while only background
+work goes on, since a long command may send nothing. When the watch fires, `stopTurnWithReason`
 aborts the turn, and the chat says that it sent nothing for 10 minutes. A turn
 that already stopped, by Stop or by a limit, gets no second message. The watch
 stops when the turn finishes, so no timer is left behind.

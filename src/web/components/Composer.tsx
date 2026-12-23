@@ -149,7 +149,7 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
 
     // A file dropped anywhere on the page goes to this chat, like the attach button. The page always takes the drop, so the
     // browser never opens the file in place of the app. While attaching is off, the drop does nothing.
-    const canDrop = canAttach && !isRunning;
+    const canDrop = canAttach;
     // True while files are dragged over the page, so the drop target shows. It says whether the drop will be accepted.
     const [isDraggingFiles, setIsDraggingFiles] = useState(false);
     // Moving between elements fires leave and enter, so the drag counts how many it has entered. A ref keeps the count when
@@ -218,12 +218,10 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
         };
     }, [canDrop, onAttach]);
 
-    const dropRefusal = isRunning ? 'Wait for the reply to finish' : 'Attaching files is off here';
-
     const trimmedDraft = draft.trim();
     // Send waits for uploads in flight, so their files reach this message and not the next one.
     const canSend = trimmedDraft.length > 0 && !isUploading;
-    // A message sent during a turn is queued. Stop shows only while the draft is empty.
+    // A message can be sent during a turn. Stop shows only while the draft is empty.
     const showStop = isRunning && trimmedDraft.length === 0;
     const mentionMatches = findMentionMatches(draft, mentionNames);
     // A sent command that the arrow keys brought back opens no list, so the keys keep walking the history.
@@ -458,7 +456,7 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
             {isDraggingFiles
                 ? (
                         <div className={canDrop ? 'drop-target' : 'drop-target is-refused'} role="status">
-                            <p className="drop-target-text">{canDrop ? 'Drop to attach' : dropRefusal}</p>
+                            <p className="drop-target-text">{canDrop ? 'Drop to attach' : 'Attaching files is off here'}</p>
                         </div>
                     )
                 : null}
@@ -522,7 +520,6 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
                                 triggerLabel="Attach files"
                                 triggerIcon={<PlusIcon />}
                                 placement="above-start"
-                                disabled={isRunning}
                             >
                                 {close => (
                                     <>

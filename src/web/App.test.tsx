@@ -1789,6 +1789,37 @@ describe('App thinking bubble', () => {
         });
     });
 
+    it('names the background work, keeps the draft when only that work changes, and stops it on request', async () => {
+        vi.mocked(stopTurn)
+            .mockResolvedValue(undefined);
+        const { container, emit } = await renderApp();
+
+        emit({ type: 'turn', botId: 'bot-1', isRunning: true });
+        emit({ type: 'textDelta', botId: 'bot-1', text: 'I will' });
+        await waitFor(() => {
+            expect(container.querySelector('.message.is-draft'))
+                .not.toBeNull();
+        });
+        emit({ type: 'turn', botId: 'bot-1', isRunning: true, backgroundTasks: ['Build the app'], isSameReply: true });
+
+        expect(container.querySelector('.message.is-draft'))
+            .not.toBeNull();
+        expect(screen.getByText('1 task in the background'))
+            .toBeTruthy();
+
+        emit({ type: 'turn', botId: 'bot-1', isRunning: false, backgroundTasks: ['Build the app'] });
+
+        // The bot is free to talk, so the button of the message box is not Stop.
+        expect(screen.queryByRole('button', { name: 'Stop' }))
+            .toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Stop the background work' }));
+        expect(stopTurn)
+            .toHaveBeenLastCalledWith('bot-1', true);
+        emit({ type: 'turn', botId: 'bot-1', isRunning: false });
+        expect(screen.queryByText('1 task in the background'))
+            .toBeNull();
+    });
+
     it('shows nothing in the gap between the final text and the end of the turn', async () => {
         const finalReply: ChatMessage = {
             id: 'a1',
