@@ -438,6 +438,12 @@ class AcpEngine implements AgentRunner {
         // ACP sends a reply only in chunks. The chat shows them live and saves only full text, so the chunks are
         // joined and sent as one text before the next other event.
         const reply = { text: '' };
+        const endReply = (): void => {
+            if (!queue.writableEnded && reply.text !== '') {
+                queue.write({ type: 'text', text: reply.text });
+                reply.text = '';
+            }
+        };
         const push = (event: AgentEvent): void => {
             if (queue.writableEnded) {
                 return;
@@ -445,9 +451,8 @@ class AcpEngine implements AgentRunner {
 
             if (event.type === 'text_delta') {
                 reply.text = `${reply.text}${event.text}`;
-            } else if (event.type !== 'activity' && reply.text !== '') {
-                queue.write({ type: 'text', text: reply.text });
-                reply.text = '';
+            } else if (event.type !== 'activity') {
+                endReply();
             }
 
             queue.write(event);
@@ -502,6 +507,7 @@ class AcpEngine implements AgentRunner {
 
             if (isOverLimit) {
                 push({ type: 'turn_limit', limit: 'steps' });
+                midTurn?.stopReading();
                 send({ method: 'session/cancel', params: { sessionId: currentSessionId } });
             }
         };
@@ -624,6 +630,7 @@ class AcpEngine implements AgentRunner {
 
         const stop = async (): Promise<void> => {
             reviewController.abort();
+            midTurn?.stopReading();
 
             if (currentSessionId !== '') {
                 send({ method: 'session/cancel', params: { sessionId: currentSessionId } });
@@ -865,7 +872,7 @@ class AcpEngine implements AgentRunner {
             const midTurnMethod = saysSteering ? 'steering' : this.options.midTurnMethod;
 
             if (request.inbox !== undefined && midTurnMethod !== undefined) {
-                midTurn = new AcpInbox({ method: midTurnMethod, sessionId, inbox: request.inbox, canImage, call: (method, params) => call(method, params), exited });
+                midTurn = new AcpInbox({ method: midTurnMethod, sessionId, inbox: request.inbox, canImage, call: (method, params) => call(method, params), exited, onNewReply: endReply });
             }
 
             const prompting = call('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${instructions}${request.prompt}` }, ...images] }, 0);

@@ -19,6 +19,8 @@ interface AcpInboxOptions {
     call: (method: string, params: Record<string, unknown>) => Promise<AcpAnswer>;
     // Resolves when the agent process is gone, so nothing waits for it for ever.
     exited: Promise<void>;
+    // Called before the first text of an answer that follows a new message, so the chat shows it as a reply of its own.
+    onNewReply: () => void;
 }
 
 interface TakenMessage {
@@ -67,6 +69,9 @@ class AcpInbox {
     private readonly openToolCalls = new Set<string>();
     private isResponseOver = false;
     private isOpen = false;
+    private isStopped = false;
+    private hasTakenAny = false;
+    private lastReplyId: string | undefined;
     private nextInterjection = 1;
     private fallbackPromptId: string | undefined;
     private isFallbackCancelled = false;
@@ -104,21 +109,38 @@ class AcpInbox {
         this.options.inbox.onOpen?.();
     }
 
+    // Called when CloudBot ends the prompt. Copilot then writes a note of its own, which must not count as an answer to a message.
+    stopReading(): void {
+        this.isStopped = true;
+    }
+
     // Follows the updates of the session to learn when the agent has seen a message.
     noteUpdate(update: Record<string, unknown>): void {
         const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : '';
         const toolCallId = typeof update.toolCallId === 'string' ? update.toolCallId : '';
+        const isEmptyText = kind.endsWith('_chunk') && readRecord(update.content).text === '';
+        // Qwen Code sends empty text around each answer, also before the model wrote anything.
+        const isModelOutput = MODEL_OUTPUT_KINDS.has(kind) && !isEmptyText;
         const isToolOver = kind === 'tool_call_update' && (update.status === 'completed' || update.status === 'failed');
 
         if (isToolOver) {
             this.openToolCalls.delete(toolCallId);
         }
 
+        // OpenCode and Copilot give each answer an id.
+        if (kind === 'agent_message_chunk' && typeof update.messageId === 'string') {
+            if (this.hasTakenAny && this.lastReplyId !== undefined && this.lastReplyId !== update.messageId) {
+                this.options.onNewReply();
+            }
+
+            this.lastReplyId = update.messageId;
+        }
+
         // Grok tells the end of each model answer, which is exact. The others are followed by their steps.
         if (this.options.method !== 'interject') {
             if (isToolOver && this.openToolCalls.size === 0) {
                 this.endStep();
-            } else if (MODEL_OUTPUT_KINDS.has(kind) && this.openToolCalls.size === 0) {
+            } else if (isModelOutput && this.openToolCalls.size === 0) {
                 this.settleRead();
             }
         }
@@ -127,7 +149,7 @@ class AcpInbox {
             this.openToolCalls.add(toolCallId);
         }
 
-        if (MODEL_OUTPUT_KINDS.has(kind) || isToolOver) {
+        if (isModelOutput || isToolOver) {
             this.isResponseOver = false;
         }
     }
@@ -142,6 +164,11 @@ class AcpInbox {
 
         if (method === '_x.ai/session_notification' && update.sessionUpdate === 'response_completed') {
             this.isResponseOver = true;
+
+            if (this.hasTakenAny) {
+                this.options.onNewReply();
+            }
+
             this.endStep();
             this.settleRead();
         }
@@ -174,6 +201,10 @@ class AcpInbox {
         drained.forEach((message) => {
             this.taken.push({ message, isAccepted: true, stepsLeft: 0 });
         });
+
+        if (drained.length > 0) {
+            this.options.onNewReply();
+        }
 
         return { items: drained.map(message => ({ content: toContent(message.text, message.images ?? []) })) };
     }
@@ -210,6 +241,7 @@ class AcpInbox {
 
         if (answer.error === undefined && answer.result?.outcome === 'injected') {
             entry.isAccepted = true;
+            this.hasTakenAny = true;
 
             return true;
         }
@@ -241,6 +273,7 @@ class AcpInbox {
 
         if (answer.error === undefined) {
             entry.isAccepted = true;
+            this.hasTakenAny = true;
 
             return true;
         }
@@ -275,6 +308,10 @@ class AcpInbox {
     }
 
     private settleRead(): void {
+        if (this.isStopped) {
+            return;
+        }
+
         const read = this.taken.filter(entry => entry.isAccepted && entry.stepsLeft === 0);
 
         this.taken = this.taken.filter(entry => !read.includes(entry));
