@@ -327,6 +327,40 @@ describe('ChatService message delivery', () => {
             .toEqual({ type: 'turn', botId, isRunning: false });
     });
 
+    it('names the subagents during the reply and after it, and clears them when the turn is stopped', async () => {
+        const waitedFor = { id: 'a1', description: 'Read the logs', startedAt: 1, isInBackground: false };
+        const inBackground = { id: 'a2', description: 'Find the files', startedAt: 2, isInBackground: true };
+
+        await startTurn('first');
+        runner.openInput();
+        runner.send({ type: 'background_work', tasks: [], subagents: [waitedFor, inBackground], isReplying: true });
+        await vi.waitFor(() => {
+            expect(turnEvents.at(-1))
+                .toEqual({ type: 'turn', botId, isRunning: true, subagents: [waitedFor, inBackground], isSameReply: true });
+        });
+
+        // A message during the work changes nothing about the subagents. A page that opens now gets them too.
+        await service.sendMessage(botId, 'second');
+        expect(service.readTurnState(botId).subagents)
+            .toEqual([waitedFor, inBackground]);
+
+        runner.send({ type: 'background_work', tasks: [], subagents: [inBackground], isReplying: false });
+        await vi.waitFor(() => {
+            expect(turnEvents.at(-1))
+                .toEqual({ type: 'turn', botId, isRunning: false, subagents: [inBackground] });
+        });
+
+        await service.stopTurn(botId);
+        expect(service.readTurnState(botId).subagents)
+            .toEqual([inBackground]);
+
+        await service.stopTurn(botId, true);
+        await vi.waitFor(() => {
+            expect(turnEvents.at(-1))
+                .toEqual({ type: 'turn', botId, isRunning: false });
+        });
+    });
+
     it('runs a command that waited once the reply ends, while the background work goes on', async () => {
         await startTurn('first');
         runner.openInput();

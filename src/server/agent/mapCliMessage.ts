@@ -59,12 +59,18 @@ interface CliSystemMessage {
     is_backgrounded?: boolean | undefined;
     owned_by_subagent?: boolean | undefined;
     parent_task_id?: string | undefined;
-    patch?: { is_backgrounded?: boolean | undefined } | undefined;
+    task_type?: string | undefined;
+    description?: string | undefined;
+    patch?: { is_backgrounded?: boolean | undefined; status?: string | undefined } | undefined;
 }
 
 interface CliBackgroundTask {
     task_id: string;
+    task_type?: string | undefined;
     description?: string | undefined;
+    // In epoch milliseconds.
+    start_time?: number | undefined;
+    parent_task_id?: string | undefined;
     // True for a task that is no activity, such as a watcher the CLI starts by itself.
     ambient?: boolean | undefined;
 }
@@ -332,4 +338,4 @@ function withResetsAt(agentEvent: AgentEvent, latestResetsAt: number | undefined
 }
 
 export { USAGE_LIMIT_ERROR_PREFIXES, contextTokensOf, mapCliMessage, rememberResetsAt, withContextTokens, withResetsAt };
-export type { CliMessage, CliSystemMessage };
+export type { CliBackgroundTask, CliMessage, CliSystemMessage };

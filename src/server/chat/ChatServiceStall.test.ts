@@ -288,6 +288,29 @@ describe('ChatService stall watch', () => {
         });
     });
 
+    it.each(['chat', 'bot'] as const)('does not take a quiet background subagent of a %s turn for a stall, and shows it', async (source) => {
+        vi.useFakeTimers();
+        const subagent = { id: 'a1', description: 'Read the logs', startedAt: 1, isInBackground: true };
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const runner = new SilentAfterRunner([{ type: 'background_work', tasks: [], subagents: [subagent], isReplying: false }]);
+        const service = new ChatService({ botStore, messageStore, runner, dataDir });
+
+        await service.sendMessage(bot.id, 'Work on this', source);
+        await runner.silent;
+        await vi.advanceTimersByTimeAsync(5 * STALL_MS);
+
+        expect(service.isTurnRunning(bot.id))
+            .toBe(true);
+        expect(service.readTurnState(bot.id))
+            .toEqual({ type: 'turn', botId: bot.id, isRunning: source === 'bot', subagents: [subagent] });
+
+        await service.stopTurn(bot.id, true);
+        await vi.waitFor(() => {
+            expect(service.isTurnRunning(bot.id))
+                .toBe(false);
+        });
+    });
+
     it.each([
         ['a turn that hangs after its background work ended', { type: 'background_work', tasks: [], isReplying: false }],
         ['a reply that hangs beside background work', { type: 'background_work', tasks: ['Build the app'], isReplying: true }],

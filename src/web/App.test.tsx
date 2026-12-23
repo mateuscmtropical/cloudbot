@@ -1820,6 +1820,26 @@ describe('App thinking bubble', () => {
             .toBeNull();
     });
 
+    it('counts the subagents live, also after a new connection, and clears them when they end', async () => {
+        const { emit } = await renderApp();
+        const subagent = { id: 'a1', description: 'Read the logs', startedAt: Date.now(), isInBackground: true };
+
+        emit({ type: 'turn', botId: 'bot-1', isRunning: true, subagents: [subagent, { ...subagent, id: 'a2', description: 'Find the files' }], isSameReply: true });
+        expect(screen.getByText('2 subagents running'))
+            .toBeTruthy();
+        expect(screen.getByText('Find the files'))
+            .toBeTruthy();
+        emit({ type: 'turn', botId: 'bot-1', isRunning: false, subagents: [subagent] });
+        expect(screen.getByText('1 subagent running'))
+            .toBeTruthy();
+        expect(screen.queryByText('Find the files'))
+            .toBeNull();
+        // The first event of a connection after a restart of the server names no work.
+        emit({ type: 'turn', botId: 'bot-1', isRunning: false });
+        expect(screen.queryByText('1 subagent running'))
+            .toBeNull();
+    });
+
     it('shows nothing in the gap between the final text and the end of the turn', async () => {
         const finalReply: ChatMessage = {
             id: 'a1',

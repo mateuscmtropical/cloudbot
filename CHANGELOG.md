@@ -21,6 +21,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- The chat shows how many subagents work now, in a line above the message box, with what each one does and how long it has run. It counts the subagents the reply waits for, the ones in the background and the ones a subagent started. The count is live and stays right after a message, a Stop, a reload of the page and a restart. Claude reports its own subagents. The helpers CloudBot starts with `helper_run` show on every provider. The other CLIs do not report the subagents they start themselves.
 - Typing `/` at the start of a message lists the skills of the bot and the commands of the CLI it uses now. Typing filters the list, the arrow keys and Enter or a tap pick an entry, and Escape closes it. The names come from the CLI, so another provider shows its own. Commands for sign-in, sessions, models and settings are left out, since CloudBot has its own controls for them. Gemini has no way to list its commands, so it shows only the skills of the bot. A shared group shows only skills too.
 - A file dragged over the page now shows a drop target. A dashed border and "Drop to attach" say the drop will be accepted. A red border says why it will be ignored, when attaching is off.
 - The provider menu shows the plan usage of each connected provider, like the usage screen of its own CLI: the session and weekly limits, how much is used and when they reset. The bot answers "how much of my plan is left?" with the new read only `provider_usage` tool. Claude (the `/usage` command of the Claude CLI) and ChatGPT (the rate limits of the Codex app server) give real numbers. Any other provider says "Not available for this provider", since its CLI has no usage source.
@@ -81,6 +82,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- After a full stop or a restart that cut off subagents, the next reply on Claude takes messages while its own subagents work. Before, it took no message until they ended, and the bot showed as busy.
 - A message sent while a bot on Claude works reaches it at once, also while its subagents or commands run in the background. Before, the message showed as queued until all of that work ended.
 - Subagents on Claude no longer end 10 minutes after the last reply. This also holds for hand-offs between bots, channel turns and check-ins. A quiet subagent or command in the background is not taken for a stalled turn, and a turn that hangs after its background work ended still stops after 10 minutes.
 - An approval card on Claude waits for its whole hour. Before, the CLI gave up on the call after 60 seconds, while the card still waited.
