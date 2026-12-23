@@ -2,8 +2,10 @@ import { tmpdir } from 'node:os';
 import { createInterface } from 'node:readline';
 
 import type { AcpLaunch } from '../agent/AcpEngine.ts';
-import { toAgyModel } from '../agent/AgyEngine.ts';
+import { toAgyModel } from '../agent/readAgyModelCatalog.ts';
 import { childPath } from '../childEnvironment.ts';
+import type { CliModelList } from '../providers/CliModelList.ts';
+import type { ProviderModelCatalog } from '../providers/ProviderModelCatalogs.ts';
 import type { ReviewModel } from './createToolCallReviewer.ts';
 
 interface AgyReviewModelOptions {
@@ -11,6 +13,8 @@ interface AgyReviewModelOptions {
     // The root-owned wrapper and its arguments, see the agy-review action in docker/cloudbot-provider.
     command: string;
     args: string[];
+    // The models agy lists now. Without a list no model name is sent, and agy runs its own default.
+    models?: Pick<CliModelList, 'read'> | undefined;
     timeoutMs?: number;
 }
 
@@ -21,8 +25,16 @@ interface AgyReviewLine {
 
 // A review that hangs would hold the bot, so the call gives up and the owner decides.
 const DEFAULT_REVIEW_TIMEOUT_MS = 60_000;
-// The owner's review choice is usually a Claude name, which agy does not take. A small model keeps the review quick.
-const DEFAULT_AGY_REVIEW_MODEL = 'gemini-3.8-flash-low';
+const QUICK_LEVEL = 'low';
+
+// The owner's review choice is usually a Claude name, which agy does not list. The first listed model with a low level
+// then keeps the review quick.
+function chooseReviewModel(catalog: ProviderModelCatalog, model: string | undefined, effort: string | undefined): string | undefined {
+    const chosen = model === undefined ? undefined : toAgyModel(catalog, model, effort);
+    const quick = catalog.models.find(option => option.efforts.includes(QUICK_LEVEL));
+
+    return chosen ?? (quick === undefined ? undefined : toAgyModel(catalog, quick.id, QUICK_LEVEL));
+}
 
 function readResponse(line: string): string | undefined {
     let parsed: AgyReviewLine;
@@ -47,11 +59,10 @@ function readResponse(line: string): string | undefined {
 function createAgyReviewModel(options: AgyReviewModelOptions): ReviewModel {
     const timeoutMs = options.timeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS;
 
-    return (prompt, signal, model, effort) => new Promise((resolve, reject) => {
-        const agyModel = toAgyModel(model, effort) ?? DEFAULT_AGY_REVIEW_MODEL;
+    const runReview = (prompt: string, signal: AbortSignal | undefined, agyModel: string | undefined): Promise<string> => new Promise((resolve, reject) => {
         const child = options.launch.spawnFunction(options.command, options.args, {
             cwd: tmpdir(),
-            env: { PATH: childPath(), CLOUDBOT_AGY_MODEL: agyModel },
+            env: { PATH: childPath(), ...(agyModel === undefined ? {} : { CLOUDBOT_AGY_MODEL: agyModel }) },
             stdio: ['pipe', 'pipe', 'ignore'],
             shell: false,
             windowsHide: true,
@@ -102,6 +113,15 @@ function createAgyReviewModel(options: AgyReviewModelOptions): ReviewModel {
 
         child.stdin?.end(`${JSON.stringify(message)}\n`);
     });
+
+    return async (prompt, signal, model, effort) => {
+        const catalog = await options.models?.read();
+        const agyModel = catalog === undefined ? undefined : chooseReviewModel(catalog, model, effort);
+
+        signal?.throwIfAborted();
+
+        return runReview(prompt, signal, agyModel);
+    };
 }
 
 export { createAgyReviewModel };

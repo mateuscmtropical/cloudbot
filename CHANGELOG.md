@@ -72,6 +72,8 @@ All notable changes to this project are listed here. The format follows
 - The review asks the owner before the bot gives personal details, such as an address, phone or document, to a site the owner did not name. It also asks before the bot changes or deletes something in an outside account, accepts terms or signs something, unless the owner asked for it. Other browser use never asks.
 - The bot saves what will matter in later conversations to its `MEMORY.md` on its own, such as the owner's preferences and corrections, decisions and their reason, facts about the owner's projects and accounts, and open tasks. Before, it was only asked to save preferences. Secrets stay out of the file.
 - The bot's desktop starts when a browser or desktop tool, a recording, a meeting or the Screen panel needs it, and stops after ten minutes with no use. Before, it ran from the start of the container, even when nobody used the browser. The first action waits a few seconds for it to start. The desktop's browser starts on a blank page.
+- The models of a Gemini subscription and of Claude now come from their CLIs, so a new model shows up in the picker without a CloudBot update. Each model offers only its own effort levels, and Claude models show their version when Claude is signed in with a subscription. A bot whose saved Gemini model is gone says so and asks for another one.
+- The Docker image ships newer agent CLIs: Codex 0.179.0, Gemini CLI 0.74.1, GitHub Copilot 1.0.129, Qwen Code 0.31.0, OpenCode 2.6.7, Mistral Vibe 3.2.8 and Bitwarden 2026.11.1. Claude, Antigravity, Cursor, Grok and Kimi are fetched again.
 
 ### Fixed
 

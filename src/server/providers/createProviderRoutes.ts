@@ -63,15 +63,16 @@ async function summarizeClaude(options: ProviderRoutesOptions, botId: string): P
     const model = modelFor('claude', choices.chat);
     const defaultName = await options.workSettings?.defaultModelName('claude');
     const permissionMode = await options.permissionModes.get(botId);
+    const modelOptions = claudeModelOptions(model, options.modelCatalogs?.get('claude'));
 
     return {
         provider: 'claude',
         label: PROVIDER_LABELS.claude,
         model: model ?? defaultName ?? null,
-        modelOptions: claudeModelOptions(model),
+        modelOptions,
         selectedModel: model,
         selectedEffort: efforts.chat,
-        effortOptions: [...EFFORT_LEVELS],
+        effortOptions: modelOptions.find(option => option.id === model)?.efforts ?? [...EFFORT_LEVELS],
         permissionMode,
     };
 }

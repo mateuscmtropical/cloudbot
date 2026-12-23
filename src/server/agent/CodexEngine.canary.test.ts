@@ -19,6 +19,7 @@ import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 // The canary runs the real codex binary against a fake model server on 127.0.0.1, with a fake key and a new CODEX_HOME.
 // It never signs in. Run it on every Codex upgrade:
 //   CODEX_CANARY_PATH=/absolute/path/to/codex pnpm canary:codex
+// On Linux set TMPDIR to a folder outside /tmp. Codex sets up no sandbox helper for a home under /tmp, so no command runs.
 // It is skipped when the variable is unset, so the normal suite never starts Codex.
 const CODEX_PATH = process.env.CODEX_CANARY_PATH ?? '';
 const FAKE_KEY = 'fake-local-test-key';
@@ -52,7 +53,9 @@ const MODEL_CALLS = [
 ];
 // The only tools Codex may offer the model with the locked config. view_image, web search and helper agents are off.
 // With an MCP server Codex adds the resource tools, which have no approval. The loopback server has no resources.
-const EXPECTED_TOOLS = ['exec_command', 'list_mcp_resource_templates', 'list_mcp_resources', `mcp__${PROFILE_SERVER_NAME}`, `mcp__${REMOTE_SERVER_NAME}`, 'read_mcp_resource', 'request_user_input', 'write_stdin'];
+const EXPECTED_TOOLS = ['exec_command', 'list_mcp_resource_templates', 'list_mcp_resources', `mcp__${PROFILE_SERVER_NAME}`, `mcp__${REMOTE_SERVER_NAME}`, 'message_user', 'read_mcp_resource', 'write_stdin'];
+// The question tool, in a group of its own since 0.179.0. The engine refuses its questions.
+const EXPECTED_MESSAGE_TOOLS = ['request_user_input'];
 const EXPECTED_BOT_TOOLS = ['echo'];
 // A 1 by 1 PNG, attached to the canary turn.
 const ONE_PIXEL_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
@@ -399,9 +402,12 @@ describe.skipIf(CODEX_PATH === '')(`Codex canary (checked with ${CODEX_PROTOCOL_
         const tools = requests[0]?.tools ?? [];
         const names = tools.map(tool => tool.name ?? tool.type ?? '');
         const botTools = tools.find(tool => tool.name === `mcp__${PROFILE_SERVER_NAME}`)?.tools?.map(tool => tool.name);
+        const messageTools = tools.find(tool => tool.name === 'message_user')?.tools?.map(tool => tool.name);
 
         expect(names.sort())
             .toEqual(EXPECTED_TOOLS);
+        expect(messageTools)
+            .toEqual(EXPECTED_MESSAGE_TOOLS);
         expect(botTools)
             .toEqual(EXPECTED_BOT_TOOLS);
     });

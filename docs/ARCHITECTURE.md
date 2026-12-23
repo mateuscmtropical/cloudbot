@@ -1021,7 +1021,13 @@ methods never overwrite each other. `GET` also returns `effortLevels`. A `PUT`
 parses the models and the efforts before either is saved, so one bad level
 returns 400 and saves nothing. `models_set` takes the same fields as a partial
 update, and the bot is told to pick a sensible effort when the owner names a
-model only. This Claude behavior is unchanged.
+model only. The picker offers the models the `claude` CLI lists, each with its
+own levels. `getClaudeModelCatalog` sends the CLI the `initialize` request of
+its stream-json protocol and no message, so no turn starts. It runs when CloudBot
+starts, when Claude is connected and then at most once an hour. A signed-in
+account gets the current and the older versions, an API key only the aliases.
+Until the CLI has answered, the picker offers `MODEL_ALIASES`, which the CLI
+resolves itself.
 
 For other providers, `bot_provider_models` stores a separate chat model and
 effort for each bot and provider. The header picker and `models_set` use the
@@ -1155,7 +1161,7 @@ Limits:
 - An attached image is written to a new private folder in the bot's `CODEX_HOME` (folder 0700, file 0600) and passed as a `localImage` input. Codex reads the file and sends it to the model as `input_image`. The model also sees the file path. The folder is removed when the turn ends.
 - Codex reads a project config at `<workspace>/.codex/config.toml` only when the project is trusted, through `projects."<path>".trust_level = "trusted"` in `$CODEX_HOME/config.toml`. CloudBot does not write that entry, so project config is off. No `-c` override or flag turns it off when it is on: Codex builds the trust map from the user config before it looks for project config, and the dot-separated `-c` syntax cannot name a project path key. This was checked against codex-cli 0.163.0 and its config loader.
 - A stop sends `turn/interrupt`, closes the input, then sends TERM and KILL to the process group like the Claude engine.
-- `pnpm canary:codex` runs the real binary against a fake model server on 127.0.0.1. It checks the offered tools, that seven commands and a file edit all reach the review and none runs, that `view_image` is refused, and that a refused bot tool never runs while an allowed one runs once. Set `CODEX_CANARY_PATH` to the binary. CI runs it in the `Codex canary` job with the pinned version, and a unit test keeps that version equal to `CODEX_PROTOCOL_VERSION`, so an upgrade changes both. The engine was checked against codex-cli 0.163.0.
+- `pnpm canary:codex` runs the real binary against a fake model server on 127.0.0.1. On Linux `TMPDIR` must point outside `/tmp`, since Codex 0.179.0 runs no command when its home is there. It checks the offered tools, that seven commands and a file edit all reach the review and none runs, that `view_image` is refused, and that a refused bot tool never runs while an allowed one runs once. Set `CODEX_CANARY_PATH` to the binary. CI runs it in the `Codex canary` job with the pinned version, and a unit test keeps that version equal to `CODEX_PROTOCOL_VERSION`, so an upgrade changes both. The engine was checked against codex-cli 0.163.0.
 
 With any MCP server, Codex also offers `list_mcp_resources`, `list_mcp_resource_templates` and `read_mcp_resource`, with no approval. The loopback server has no resources, so they read nothing. On a gated address the app proxy refuses every `resources/*` request before it leaves CloudBot. A body that is not JSON and a batch with a tool call are refused too. Claude turns keep the plain address. The canary checks that a refused connected tool never runs, an allowed one runs once, and no resource request reaches the server.
 
@@ -1597,8 +1603,9 @@ or Gemini, the review is tried on Codex and then on agy. Codex
 Codex engine, and never asks for approval. agy (`createAgyReviewModel`) runs as
 the bot user through the `agy-review` action of `docker/cloudbot-provider`.
 That action gives the hook no review address, so `agy-hook.js` refuses every
-tool and the model can only answer in text. A Claude model choice is replaced
-by a small Gemini model. A review model that fails is skipped for ten minutes
+tool and the model can only answer in text. A model choice that agy does not
+list, such as a Claude model, is replaced by the first listed model that has a
+low level, at that level. A review model that fails is skipped for ten minutes
 (`skipAfterFailure`), so a provider without a sign-in does not slow every call.
 
 When no review model answers, for example on a bot that only uses opencode, the
@@ -2084,10 +2091,16 @@ ACP:
   kinds the rules read, refuses agy's own schedules, workflows, messages and
   subagents, and refuses calls that name `.gemini` or `.agents`.
 - `agy` sees no argument names for MCP tools, so the prompt lists the bot
-  tools with theirs. A Gemini model id without a level takes it from the
-  effort, so `gemini-3.8-flash` at low runs `gemini-3.8-flash-low`. The offered
-  models are Gemini 3.8 Flash, Gemini 4 Argon and Gemini 4 Hydrogen (`agy models`
-  lists them). Only Hydrogen has an xhigh level, other models run high for it.
+  tools with theirs.
+- The offered models come from `agy models`, run as the bot user through
+  `cloudbot-provider gemini models`. It starts no turn. `readAgyModelCatalog`
+  joins the levels of each `gemini-` model, and `toAgyModel` turns a choice back
+  into a slug from that list. A level the model does not have becomes its next
+  lower one, and no level means the first one listed. `CliModelList` keeps the
+  list for an hour. When agy cannot list its models, the picker keeps the last
+  list, a turn sends no model name and runs on agy's default, and CloudBot asks
+  again after a minute. When agy is signed out, the list is dropped. A saved
+  model that agy no longer lists ends the turn with a notice.
 - The conversation id comes from the `init` line and resumes with
   `--conversation`.
 

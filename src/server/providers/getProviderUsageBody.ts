@@ -16,20 +16,23 @@ interface ProviderUsageBodyOptions {
     timeoutMs?: number | undefined;
 }
 
+// The wrapper actions that print an answer and end.
+type ProviderReadAction = 'usage' | 'models';
+
 const BODY_TIMEOUT_MS = 20_000;
 const BODY_MAX_LENGTH = 262_144;
 
-// Runs `cloudbot-provider <provider> usage` as the agent user and returns the JSON body the CLI's own call got. It fails
-// when the sign-in is missing or stale, the call fails or the answer is not JSON. The caller shows "not available".
-function getProviderUsageBody(provider: UsageBodyProvider, options: ProviderUsageBodyOptions): Promise<unknown> {
+// Runs one read-only action of `cloudbot-provider` as the agent user and returns what it prints. It fails when the sign-in
+// is missing or stale or the call fails.
+function runProviderAction(provider: UsageBodyProvider, action: ProviderReadAction, options: ProviderUsageBodyOptions): Promise<string> {
     const launch = wrapperAgentLaunch(options.agentUser, PROVIDER_AGENT_WRAPPER, options.spawnFunction ?? spawn);
-    const child = launch.spawnFunction(PROVIDER_AGENT_WRAPPER, [provider, 'usage'], { stdio: ['ignore', 'pipe', 'ignore'], env: { PATH: childPath() } });
+    const child = launch.spawnFunction(PROVIDER_AGENT_WRAPPER, [provider, action], { stdio: ['ignore', 'pipe', 'ignore'], env: { PATH: childPath() } });
 
     return new Promise((resolve, reject) => {
         let output = '';
         const timer = setTimeout(() => {
             launch.signalProcess(child, 'KILL');
-            reject(new Error('The usage call took too long.'));
+            reject(new Error(`The ${action} call took too long.`));
         }, options.timeoutMs ?? BODY_TIMEOUT_MS);
 
         child.stdout?.on('data', (chunk: Buffer) => {
@@ -37,25 +40,32 @@ function getProviderUsageBody(provider: UsageBodyProvider, options: ProviderUsag
         });
         child.once('error', () => {
             clearTimeout(timer);
-            reject(new Error('The usage call could not start.'));
+            reject(new Error(`The ${action} call could not start.`));
         });
         child.once('close', (code) => {
             clearTimeout(timer);
 
-            try {
-                if (code !== 0) {
-                    throw new Error('The usage call failed.');
-                }
+            if (code !== 0) {
+                reject(new Error(`The ${action} call gave no ${action}.`));
 
-                const body: unknown = JSON.parse(output);
-
-                resolve(body);
-            } catch {
-                reject(new Error('The usage call gave no usage.'));
+                return;
             }
+
+            resolve(output);
         });
     });
 }
 
-export { getProviderUsageBody };
+// The JSON body the CLI's own usage call got. It also fails when the answer is not JSON. The caller shows "not available".
+async function getProviderUsageBody(provider: UsageBodyProvider, options: ProviderUsageBodyOptions): Promise<unknown> {
+    const output = await runProviderAction(provider, 'usage', options);
+
+    try {
+        return JSON.parse(output) as unknown;
+    } catch {
+        throw new Error('The usage call gave no usage.');
+    }
+}
+
+export { getProviderUsageBody, runProviderAction };
 export type { UsageBodyProvider };

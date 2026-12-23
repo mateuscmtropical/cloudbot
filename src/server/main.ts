@@ -14,7 +14,10 @@ import { join } from 'node:path';
 import { ProviderChoices } from './providers/ProviderChoices.ts';
 import type { ProviderToolDependencies } from './providers/createProviderTools.ts';
 import { ProviderRunner } from './providers/ProviderRunner.ts';
+import { CliModelList } from './providers/CliModelList.ts';
 import { ProviderModelCatalogs } from './providers/ProviderModelCatalogs.ts';
+import { readAgyModelCatalog } from './agent/readAgyModelCatalog.ts';
+import { getClaudeModelCatalog } from './claudeAuth/getClaudeModelCatalog.ts';
 import type { ProviderEngine } from './providers/ProviderRunner.ts';
 import { createChatgptSignIn } from './providers/chatgptSignIn.ts';
 import { BEARER, PLACEHOLDER_KEY, checkKeyAt, createAcpProviders, methodRunner } from './providers/acpProviders.ts';
@@ -34,7 +37,7 @@ import { createReviewChain } from './approvals/createReviewChain.ts';
 import { WorkSettings } from './providers/WorkSettings.ts';
 import { ConnectedProviders } from './providers/ConnectedProviders.ts';
 import { ProviderUsage, parseAgyUsage, parseClaudeUsage, parseCodexRateLimits, parseCopilotUsage, parseKimiUsage } from './providers/ProviderUsage.ts';
-import { getProviderUsageBody } from './providers/getProviderUsageBody.ts';
+import { getProviderUsageBody, runProviderAction } from './providers/getProviderUsageBody.ts';
 import type { ProviderUsageWindow } from '../shared/providerTypes.ts';
 import { getClaudeUsageText } from './claudeAuth/getClaudeUsage.ts';
 import { getCodexUsage } from './codexAuth/getCodexUsage.ts';
@@ -280,6 +283,24 @@ const routineStore = new RoutineStore(opened.db);
 const taskStore = new TaskStore(opened.db);
 const modelStore = new ModelStore(opened.db);
 const providerModelCatalogs = new ProviderModelCatalogs();
+// The CLIs list their own models, so a new model needs no change here.
+const claudeModels = new CliModelList(() => getClaudeModelCatalog(authOptions));
+const agyModels = agentUser === undefined
+    ? undefined
+    : new CliModelList(async () => {
+            const output = await runProviderAction('gemini', 'models', { agentUser });
+
+            return readAgyModelCatalog(output);
+        });
+
+// The menu offers the plain Claude aliases until the CLI has answered, so nothing waits for this.
+async function offerClaudeModels(): Promise<void> {
+    const catalog = await claudeModels.read();
+
+    if (catalog !== undefined) {
+        providerModelCatalogs.set('claude', catalog);
+    }
+}
 // The provider list is built below. It is read only when an owner saves a choice.
 // One kept answer about the sign-ins for the pages, the turns and the tools, since asking each CLI can take a minute.
 const connectedProviders = new ConnectedProviders(() => setup.connectedProviders(), () => setup.connectionVersion());
@@ -400,7 +421,7 @@ const askClaudeReview = createClaudeReviewModel({
 const askCodexReview = agentUser === undefined ? undefined : createCodexReviewModel({ launch: codexAgentLaunch(agentUser) });
 const askAgyReview = agentUser === undefined
     ? undefined
-    : createAgyReviewModel({ launch: wrapperAgentLaunch(agentUser, PROVIDER_AGENT_WRAPPER), command: PROVIDER_AGENT_WRAPPER, args: ['gemini', 'agy-review'] });
+    : createAgyReviewModel({ launch: wrapperAgentLaunch(agentUser, PROVIDER_AGENT_WRAPPER), command: PROVIDER_AGENT_WRAPPER, args: ['gemini', 'agy-review'], models: agyModels });
 const askReviewModel = createReviewChain({
     claude: skipAfterFailure(askClaudeReview),
     ...(askCodexReview === undefined ? {} : { chatgpt: skipAfterFailure(askCodexReview) }),
@@ -480,13 +501,17 @@ const methodFor = async (provider: ProviderId): Promise<ProviderMethod | undefin
 
     return method;
 };
-const acpProviders = await createAcpProviders({ agentUser, vault, loopback, methodFor, dataDir, localPaths: config.localAcpPaths, modelCatalogs: providerModelCatalogs });
+const acpProviders = await createAcpProviders({ agentUser, vault, loopback, methodFor, dataDir, localPaths: config.localAcpPaths, modelCatalogs: providerModelCatalogs, agyModels });
 const engines: Partial<Record<ProviderId, ProviderEngine>> = {
     ...acpProviders.engines,
     claude: {
         runner: claudeRunner,
         isConnected: () => {
             const isConnected = setup.isClaudeConnected();
+
+            if (isConnected) {
+                void offerClaudeModels();
+            }
 
             return Promise.resolve(isConnected);
         },
@@ -716,6 +741,10 @@ const setup = new SetupConversation({
             delete environment.ANTHROPIC_BASE_URL;
             delete environment.ANTHROPIC_API_KEY;
         }
+
+        // The CLI lists more models for a signed-in account than for an API key, so the list is read again.
+        claudeModels.forget();
+        void offerClaudeModels();
     },
 });
 
@@ -829,7 +858,13 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (address) => {
 
     console.log(`CloudBot is listening on http://${listenHost}:${String(address.port)}`);
     void setup.start()
-        .then(() => chatService.publishStartEnded())
+        .then(() => {
+            if (setup.isClaudeConnected()) {
+                void offerClaudeModels();
+            }
+
+            return chatService.publishStartEnded();
+        })
         .catch(() => {
             console.error('Could not start Claude setup.');
         });

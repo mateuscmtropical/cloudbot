@@ -52,14 +52,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       # The version must match CODEX_PROTOCOL_VERSION in src/server/agent/codexProtocol.ts. A unit test checks it.
-      - run: npm install --global @openai/codex@0.170.0
+      - run: npm install --global @openai/codex@0.179.0
 
       # The canary talks only to a fake model server and the loopback tool server on this runner.
       # An empty path would skip the canary and pass, so the step checks the binary first.
+      # Codex runs no command when its home is under /tmp, so the canary gets another temp folder.
       - run: |
           CODEX_CANARY_PATH="$(command -v codex)"
           test -x "$CODEX_CANARY_PATH"
-          CODEX_CANARY_PATH="$CODEX_CANARY_PATH" pnpm canary:codex
+          TMPDIR="$RUNNER_TEMP" CODEX_CANARY_PATH="$CODEX_CANARY_PATH" pnpm canary:codex
 
   docker:
     name: Build image and check isolation (${{ matrix.arch }})

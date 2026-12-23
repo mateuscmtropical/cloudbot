@@ -15,7 +15,8 @@ import type { KeyHeader, KeyProxy } from '../vault/KeyProxy.ts';
 import type { Vault } from '../vault/Vault.ts';
 import { createCliSignIn } from './createCliSignIn.ts';
 import type { ProviderEngine } from './ProviderRunner.ts';
-import type { ProviderModelCatalog, ProviderModelCatalogs } from './ProviderModelCatalogs.ts';
+import type { CliModelList } from './CliModelList.ts';
+import type { ProviderModelCatalogs } from './ProviderModelCatalogs.ts';
 import type { ProviderId } from './providerIds.ts';
 
 type AcpProviderId = Exclude<ProviderId, 'claude' | 'chatgpt'>;
@@ -83,6 +84,8 @@ interface AcpProvidersOptions {
     // Local mode runs a CLI only when its absolute path is given, such as CLOUDBOT_GEMINI_PATH.
     localPaths: Partial<Record<AcpProviderId, string>>;
     modelCatalogs?: ProviderModelCatalogs | undefined;
+    // The models agy lists. Only Docker has it, since the Gemini subscription needs the wrapper.
+    agyModels?: CliModelList | undefined;
 }
 
 interface AcpProviders {
@@ -98,17 +101,6 @@ const OPENCODE_FOLDERS = ['.opencode', 'opencode.json', 'opencode.jsonc', '.conf
 const BEARER: KeyHeader = { name: 'authorization', prefix: 'Bearer ' };
 // How long a sign-in check is trusted, so a turn does not start the CLI twice.
 const STATUS_CACHE_MS = 5 * 60 * 1000;
-// agy reports no model list to the server, so the Gemini subscription offers its models by name (`agy models` lists them).
-// The effort picks the level agy runs, see toAgyModel. ponytail: fixed list, update when agy adds a Gemini model.
-const AGY_MODEL_CATALOG: ProviderModelCatalog = {
-    models: [
-        { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', efforts: ['low', 'medium', 'high'] },
-        { id: 'gemini-4-argon', label: 'Gemini 4 Argon', efforts: ['low', 'medium', 'high'] },
-        { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'] },
-    ],
-    defaultModel: null,
-    defaultEffort: null,
-};
 
 type OpenCodeAccountProviderId = 'cloudbot-opencode-zen' | 'cloudbot-opencode-go';
 
@@ -328,10 +320,30 @@ function readWrapperStatus(launch: { spawnFunction: SpawnFunction }, provider: A
     });
 }
 
-// A Gemini key runs on the Gemini CLI, which reports its own list, so only the subscription gets the agy list.
-function offerAgyModels(catalogs: ProviderModelCatalogs | undefined, provider: AcpProviderId, method: ProviderMethod | undefined): void {
-    if (method !== 'apiKey' && catalogs?.get(provider) === undefined) {
-        catalogs?.set(provider, AGY_MODEL_CATALOG);
+// A Gemini key runs on the Gemini CLI, which reports its own list, so only the subscription gets the agy list. When agy
+// cannot list its models, the picker keeps the last list. When it is signed out, the list goes.
+async function offerAgyModels(catalogs: ProviderModelCatalogs | undefined, provider: AcpProviderId, method: ProviderMethod | undefined, isSignedIn: boolean, agyModels: CliModelList | undefined): Promise<void> {
+    if (!isSignedIn) {
+        agyModels?.forget();
+    }
+
+    if (catalogs === undefined || method === 'apiKey') {
+        return;
+    }
+
+    if (!isSignedIn) {
+        if (catalogs.get(provider) !== undefined) {
+            catalogs.clear(provider);
+        }
+
+        return;
+    }
+
+    const revision = catalogs.revision(provider);
+    const catalog = await agyModels?.read();
+
+    if (catalog !== undefined) {
+        catalogs.setIfRevision(provider, catalog, revision);
     }
 }
 
@@ -389,7 +401,7 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
         const home = join(options.dataDir, 'providers', spec.id, 'home');
         // The Gemini subscription runs on agy, which has no ACP mode. It needs the Docker wrapper, so local mode has none.
         const agyEngine = spec.signIn?.usesAgy === true && launch !== undefined
-            ? new AgyEngine({ label: spec.label, command: PROVIDER_AGENT_WRAPPER, args: [spec.id, 'agy'], launch, loopback: options.loopback, protectedFolders: [...spec.protectedFolders, '.agents'] })
+            ? new AgyEngine({ label: spec.label, command: PROVIDER_AGENT_WRAPPER, args: [spec.id, 'agy'], launch, loopback: options.loopback, protectedFolders: [...spec.protectedFolders, '.agents'], models: options.agyModels })
             : undefined;
         const signInEngine = spec.signIn === undefined || spec.signIn.usesAgy === true
             ? undefined
@@ -442,9 +454,7 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                 const isAgySignedIn = launch === undefined ? false : await readWrapperStatus(launch, spec.id);
                 const method = await options.methodFor(spec.id);
 
-                if (isAgySignedIn) {
-                    offerAgyModels(options.modelCatalogs, spec.id, method);
-                }
+                await offerAgyModels(options.modelCatalogs, spec.id, method, isAgySignedIn, options.agyModels);
 
                 return isAgySignedIn;
             }
