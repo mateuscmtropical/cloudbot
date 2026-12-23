@@ -62,6 +62,7 @@ All notable changes to this project are listed here. The format follows
 - On a phone, a sideways swipe now moves with the finger. The bot list slides in under it, and the chat or the bot details lean toward it before the next page opens. Before, nothing moved until the finger left the screen.
 - When the bot clicks in its browser, the pointer moves there along a curve at the speed of a hand and holds the button for a moment, with [ghost-cursor](https://github.com/Xetera/ghost-cursor). Before, it jumped straight to the point. Each click takes up to about two seconds longer.
 - The first CloudBot of a new install is the blue cloud of the project. Bots made later still get a random cloud.
+- The plan usage in the provider menu is easier to read. Each provider has a card, with the provider of the bot first. A limit shows its percentage, a bar that turns amber at 75% and red at 90%, and when it starts again. The select has a new look on every screen, and in a browser that allows it, such as Chrome 135, its list has the style of the app too.
 - On an Arm server whose CPU has dotprod and fp16, voice input builds with them to turn speech into text faster.
 - The app icon is a white cloud with light and depth on a blue sky, larger on the home screen. Its source is `docs/app-icon.svg`.
 - In a bot's provider list, the whole row of a provider that is not connected connects it, and the row no longer looks disabled. The setup chat goes straight to that provider, without asking again which one.
