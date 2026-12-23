@@ -41,7 +41,7 @@ describe('BackgroundWorkBar', () => {
             .map(line => line.textContent);
 
         expect(screen.getByRole('status').textContent)
-            .toBe('2 subagents running, 1 task in the background');
+            .toBe('2 subagents, 1 task');
         expect(lines())
             .toEqual(['Read the logs1m 05s', 'Find the files2s', 'Build the app']);
         act(() => {

@@ -22,14 +22,15 @@ interface SubagentListProps {
 const TICK_MS = 1000;
 
 function describeCount(subagentCount: number, taskCount: number): string {
-    const subagentText = subagentCount === 1 ? '1 subagent running' : `${String(subagentCount)} subagents running`;
-    const taskText = taskCount === 1 ? '1 task in the background' : `${String(taskCount)} tasks in the background`;
+    const subagentText = subagentCount === 1 ? '1 subagent' : `${String(subagentCount)} subagents`;
+    const taskText = taskCount === 1 ? '1 task' : `${String(taskCount)} tasks`;
 
     if (subagentCount === 0) {
-        return taskText;
+        return `${taskText} in the background`;
     }
 
-    return taskCount === 0 ? subagentText : `${subagentText}, ${taskText}`;
+    // Short enough for one line on a phone, next to the buttons.
+    return taskCount === 0 ? `${subagentText} running` : `${subagentText}, ${taskText}`;
 }
 
 // One line per subagent, with how long it has run. The other tasks follow, since the line above counts them too.
