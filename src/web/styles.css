@@ -2291,7 +2291,7 @@ button.list-row {
     flex-direction: column;
     gap: 2px;
     max-height: min(40vh, 320px);
-    margin: 0 24px 8px;
+    margin: 8px 24px;
     padding: 6px;
     overflow-y: auto;
     border: 1px solid var(--color-surface-border);
