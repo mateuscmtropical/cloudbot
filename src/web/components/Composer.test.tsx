@@ -125,7 +125,8 @@ describe('Composer', () => {
         await screen.findByRole('listbox');
         textarea.focus();
         textarea.setSelectionRange(3, 3);
-        fireEvent.keyUp(textarea, { key: 'ArrowLeft' });
+        // React looks at the selection again when the press ends.
+        fireEvent.mouseUp(textarea);
         expect(screen.queryByRole('listbox'))
             .toBeNull();
 
@@ -147,8 +148,8 @@ describe('Composer', () => {
             expect(readColored())
                 .toEqual(['/report', '/review']);
         });
-        expect(document.querySelector('.composer-highlight')?.ariaHidden)
-            .toBe('true');
+        expect(document.querySelector('.composer-highlight[aria-hidden="true"]'))
+            .not.toBeNull();
         expect(textarea.className)
             .toContain('has-commands');
         expect(textarea.value)
