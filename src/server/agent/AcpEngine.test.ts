@@ -31,6 +31,8 @@ interface FakeOptions {
     // Answers a request that the stand-in does not know.
     onRequest?: (agent: FakeAcpAgent, message: SentMessage) => void;
     onPrompt?: (agent: FakeAcpAgent, promptId: number) => void;
+    // Runs after the answer to session/new.
+    onNewSession?: (agent: FakeAcpAgent) => void;
 }
 
 // A stand-in for an ACP agent such as `gemini --experimental-acp`. It answers the setup calls, then plays the prompt.
@@ -68,6 +70,12 @@ class FakeAcpAgent extends EventEmitter {
 
     update(update: Record<string, unknown>): void {
         this.say({ method: 'session/update', params: { sessionId: 'session-1', update } });
+    }
+
+    // The text of each prompt so far.
+    promptTexts(): string[] {
+        return this.sent.filter(message => message.method === 'session/prompt')
+            .map(message => (message.params?.prompt as { text: string }[])[0]?.text ?? '');
     }
 
     exit(): void {
@@ -109,6 +117,7 @@ class FakeAcpAgent extends EventEmitter {
             }
 
             this.say({ id: message.id, result: this.options.sessionResult ?? { sessionId: 'session-1' } });
+            this.options.onNewSession?.(this);
         }
 
         if (message.method === 'session/set_mode') {
@@ -143,7 +152,7 @@ class FakeAcpAgent extends EventEmitter {
     }
 }
 
-function makeEngine(options: FakeOptions = {}, authMethodId?: string, askModeId?: string, headlessAuth = false, runModeIds?: { auto: string; yolo: string }): { engine: AcpEngine; agents: FakeAcpAgent[] } {
+function makeEngine(options: FakeOptions = {}, authMethodId?: string, askModeId?: string, headlessAuth = false, runModeIds?: { auto: string; yolo: string }, commandOptions: { workModeId?: string; answersCommandsEarly?: boolean } = {}): { engine: AcpEngine; agents: FakeAcpAgent[] } {
     const agents: FakeAcpAgent[] = [];
     const home = join(mkdtempSync(join(tmpdir(), 'cloudbot-acp-test-')), 'home');
     const engine = new AcpEngine({
@@ -157,6 +166,7 @@ function makeEngine(options: FakeOptions = {}, authMethodId?: string, askModeId?
         headlessAuth,
         askModeId,
         runModeIds,
+        ...commandOptions,
         spawnFunction: () => {
             const agent = new FakeAcpAgent(options);
 
@@ -724,14 +734,134 @@ describe('AcpEngine', () => {
             .toEqual([{ name: 'plan', description: 'Plan first' }]);
     });
 
-    it('runs no command in a new session and does not report it, so the next message starts one with the rules', async () => {
-        const { engine, agents } = makeEngine();
+    it('gives a new session the rules on their own before a command, and does not show the reply to them', async () => {
+        const { engine, agents } = makeEngine({
+            onPrompt: (agent, promptId) => {
+                const isCommand = agent.promptTexts().length > 1;
+
+                agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: isCommand ? 'The plan' : 'OK' } });
+                agent.say({ id: promptId, result: { stopReason: 'end_turn' } });
+            },
+        });
+        const events = await collect(engine.runTurn(makeRequest({ prompt: '/plan a', isCommand: true, systemPrompt: 'You are Ana.' })));
+
+        expect(agents[0]?.promptTexts())
+            .toEqual([expect.stringMatching(/^You are Ana\.\n\n/), '/plan a']);
+        expect(events.filter(event => event.type !== 'activity' && event.type !== 'text_delta'))
+            .toEqual([{ type: 'session', sessionId: 'session-1' }, { type: 'text', text: 'The plan' }, { type: 'turn_finished' }]);
+    });
+
+    it('refuses a tool while the rules go in, without a review', async () => {
+        const reviewToolCall = vi.fn((): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: true }));
+        const answers: SentMessage[] = [];
+        const { engine } = makeEngine({
+            onPrompt: (agent, promptId) => {
+                if (agent.promptTexts().length > 1) {
+                    agent.say({ id: promptId, result: { stopReason: 'end_turn' } });
+
+                    return;
+                }
+
+                askPermission(agent, 906, { toolCallId: '0:c1', kind: 'execute', title: 'Bash', rawInput: { command: 'touch x' } });
+                void agent.answerTo(906)
+                    .then((answer) => {
+                        answers.push(answer);
+                        agent.say({ id: promptId, result: { stopReason: 'end_turn' } });
+                    });
+            },
+        });
+
+        await collect(engine.runTurn(makeRequest({ prompt: '/plan a', isCommand: true, systemPrompt: 'You are Ana.', reviewToolCall })));
+
+        expect(answers[0]?.result)
+            .toEqual({ outcome: { outcome: 'selected', optionId: 'no' } });
+        expect(reviewToolCall)
+            .not.toHaveBeenCalled();
+    });
+
+    it('does not report a session that did not take the rules, so the next message starts one with them', async () => {
+        const { engine, agents } = makeEngine({
+            onPrompt: (agent, promptId) => {
+                agent.say({ id: promptId, result: { stopReason: 'cancelled' } });
+            },
+        });
         const events = await collect(engine.runTurn(makeRequest({ prompt: '/plan a', isCommand: true, systemPrompt: 'You are Ana.' })));
 
         expect(events)
-            .toEqual([{ type: 'turn_error', message: 'Gemini can run a command only after the first message of a chat. Send a normal message first.', isUsageLimit: false }]);
-        expect(agents[0]?.sent.some(message => message.method === 'session/prompt'))
+            .toEqual([{ type: 'turn_error', message: 'Gemini could not start this chat with a command. Send a normal message first.', isUsageLimit: false }]);
+        expect(agents[0]?.promptTexts())
+            .toHaveLength(1);
+    });
+
+    it('says that a command ran when the agent answers with nothing', async () => {
+        const { engine } = makeEngine({
+            capabilities: { loadSession: true },
+            onPrompt: (agent, promptId) => {
+                agent.say({ id: promptId, result: { stopReason: 'end_turn' } });
+            },
+        });
+        const command = await collect(engine.runTurn(makeRequest({ prompt: '/compact now', isCommand: true, sessionId: 'session-1' })));
+        const message = await collect(engine.runTurn(makeRequest({ sessionId: 'session-1' })));
+
+        expect(command)
+            .toContainEqual({ type: 'text', text: 'Gemini ran /compact.' });
+        expect(message.some(event => event.type === 'text'))
             .toBe(false);
+    });
+
+    it.each([
+        ['/init', undefined, 2],
+        ['/init', { totalTokens: 5 }, 1],
+        ['/compact', undefined, 1],
+    ])('waits for the end of %s with the usage %j on an agent that answers early, in %i prompts', async (prompt, usage, count) => {
+        const { engine, agents } = makeEngine({
+            capabilities: { loadSession: true },
+            onPrompt: (agent, promptId) => {
+                agent.say({ id: promptId, result: { stopReason: 'end_turn', ...(usage === undefined ? {} : { usage }) } });
+            },
+        }, undefined, undefined, false, undefined, { answersCommandsEarly: true });
+
+        await collect(engine.runTurn(makeRequest({ prompt, isCommand: true, sessionId: 'session-1' })));
+
+        expect(agents[0]?.promptTexts())
+            .toHaveLength(count);
+    });
+
+    it('starts each turn in the work mode, also after a command left the session in another one', async () => {
+        const sessionResult = { sessionId: 'session-1', modes: { currentModeId: 'plan', availableModes: [{ id: 'agent' }, { id: 'plan' }] } };
+        const { engine, agents } = makeEngine({ sessionResult }, undefined, undefined, false, undefined, { workModeId: 'agent' });
+
+        await collect(engine.runTurn(makeRequest()));
+
+        expect(agents[0]?.sent.filter(message => message.method === 'session/set_mode')
+            .map(message => message.params))
+            .toEqual([{ sessionId: 'session-1', modeId: 'agent' }]);
+    });
+
+    it('lists the commands without a prompt and ends the agent', async () => {
+        const modelCatalogs = new ProviderModelCatalogs();
+        const { engine, agents } = makeEngine({
+            modelCatalogs,
+            provider: 'grok',
+            onNewSession: (agent) => {
+                agent.update({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'compact', description: 'Shorten' }, { name: 'workflow' }] });
+            },
+        });
+
+        await engine.loadCommands();
+
+        expect(modelCatalogs.getCommands('grok'))
+            .toEqual([{ name: 'compact', description: 'Shorten' }]);
+        expect(agents[0]?.promptTexts())
+            .toEqual([]);
+        expect(agents[0]?.stdout.writableEnded)
+            .toBe(true);
+    });
+
+    it('fails to list the commands when no session opens', async () => {
+        const { engine } = makeEngine({ failNewSession: 'disk full', modelCatalogs: new ProviderModelCatalogs(), provider: 'grok' });
+
+        await expect(engine.loadCommands()).rejects.toThrow();
     });
 
     it('stops a turn when the agent switches to a mode that approves calls by itself', async () => {

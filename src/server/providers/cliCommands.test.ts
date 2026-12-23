@@ -21,16 +21,18 @@ describe('readCliCommands', () => {
     });
 
     it('leaves out what does not work in a turn of one CLI, and keeps the name on the others', () => {
-        const listed = [{ name: 'compact' }, { name: 'deep-research' }, { name: 'loop' }, { name: 'plan' }];
+        const listed = [{ name: 'compact' }, { name: 'deep-research' }, { name: 'loop' }, { name: 'plan' }, { name: 'goal' }];
         const namesOn = (provider: ProviderId): string[] => readCliCommands(listed, provider)
             .map(command => command.name);
 
         expect(namesOn('claude'))
-            .toEqual(['compact', 'deep-research', 'loop', 'plan']);
+            .toEqual(['compact', 'deep-research', 'loop', 'plan', 'goal']);
         expect(namesOn('grok'))
-            .toEqual(['compact', 'plan']);
+            .toEqual(['compact', 'plan', 'goal']);
         expect(namesOn('kimi'))
-            .toEqual(['deep-research', 'plan']);
+            .toEqual(['deep-research', 'plan', 'goal']);
+        expect(namesOn('qwen'))
+            .toEqual(['compact', 'deep-research', 'plan']);
     });
 
     it('gives no commands for an answer that is not a list', () => {

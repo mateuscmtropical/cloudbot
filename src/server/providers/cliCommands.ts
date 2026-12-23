@@ -47,6 +47,9 @@ const UNUSABLE_COMMANDS: Partial<Record<ProviderId, ReadonlySet<string>>> = {
     grok: new Set(['deep-research', 'workflow', 'context']),
     // It runs in the background and ends with the process of the turn.
     kimi: new Set(['compact']),
+    // The first one works in turns that Qwen starts by itself after the answer, and the second one sets a timer. Both end with the
+    // process of the turn. Workflows are off in its settings. The last one fills the chat with its progress in JSON.
+    qwen: new Set(['goal', 'autofix-pr', 'workflows', 'insight']),
 };
 
 // These work in the terminal of agy but not in the headless mode that runs a turn: usage ends in an error and compact goes to
@@ -85,7 +88,8 @@ function readCliCommands(value: unknown, provider: ProviderId): CliCommand[] {
 function readAgyCommands(output: string): CliCommand[] {
     const listed: unknown = JSON.parse(output);
 
-    return readCliCommands(listed, 'gemini').filter(command => !AGY_UNUSABLE_COMMANDS.has(command.name.toLowerCase()));
+    return readCliCommands(listed, 'gemini')
+        .filter(command => !isUnusable(command));
 }
 
 // The name in a message such as "/review src". Undefined for any other text.
