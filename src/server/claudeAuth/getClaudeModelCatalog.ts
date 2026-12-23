@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 
 import { buildClaudeCommand } from '../agent/buildClaudeCommand.ts';
 import { isClaudeModel, isEffortLevel, isValidModel } from '../models/modelChoices.ts';
+import { readCliCommands } from '../providers/cliCommands.ts';
 import type { ProviderModelCatalog, ProviderModelOption } from '../providers/ProviderModelCatalogs.ts';
 import type { ClaudeAuthStatusOptions } from './getClaudeAuthStatus.ts';
 
@@ -11,7 +12,7 @@ interface ClaudeModelOptions extends Omit<ClaudeAuthStatusOptions, 'runCommand'>
     runCommand?: RunWithInput;
 }
 
-// The first message of the stream-json protocol. The CLI answers it with its models and starts no turn, since no user
+// The first message of the stream-json protocol. The CLI answers it with its models and slash commands and starts no turn, since no user
 // message follows. Checked with claude 2.1.352.
 const INITIALIZE_LINE = `${JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } })}\n`;
 const MODEL_ARGUMENTS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', ''];
@@ -61,7 +62,7 @@ function readModel(value: unknown): ProviderModelOption[] {
     return id === undefined ? [] : [{ id, label: typeof row.displayName === 'string' ? row.displayName : id, efforts: levels.filter(isEffortLevel) }];
 }
 
-// The models the claude CLI offers in its own picker, or undefined when it lists none.
+// The models the claude CLI offers in its own picker and its slash commands, or undefined when it lists no model.
 async function getClaudeModelCatalog(options: ClaudeModelOptions): Promise<ProviderModelCatalog | undefined> {
     const invocation = buildClaudeCommand(options.claudePath, MODEL_ARGUMENTS, options.agentUser, options.configDir);
     const runCommand = options.runCommand ?? runWithInput;
@@ -75,7 +76,7 @@ async function getClaudeModelCatalog(options: ClaudeModelOptions): Promise<Provi
     const listed = rows.flatMap(readModel);
     const models = listed.filter((model, index) => listed.findIndex(other => other.id === model.id) === index);
 
-    return models.length === 0 ? undefined : { models, defaultModel: null, defaultEffort: null };
+    return models.length === 0 ? undefined : { models, defaultModel: null, defaultEffort: null, commands: readCliCommands(response.commands) };
 }
 
 export { getClaudeModelCatalog };

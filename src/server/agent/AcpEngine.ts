@@ -14,6 +14,7 @@ import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 import { prepareAgentWorkspace } from './prepareAgentWorkspace.ts';
 import { readAcpModelCatalog } from './readAcpModelCatalog.ts';
 import { childPath } from '../childEnvironment.ts';
+import { readCliCommands } from '../providers/cliCommands.ts';
 import type { ProviderModelCatalog, ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
 import type { ProviderId } from '../providers/providerIds.ts';
 
@@ -502,6 +503,13 @@ class AcpEngine implements AgentRunner {
             const update = readRecord(params.update);
             const kind = update.sessionUpdate;
 
+            // An agent lists its slash commands when a session opens, also while it loads an old one.
+            if (kind === 'available_commands_update' && this.options.provider !== undefined && modelRevision !== undefined) {
+                const commands = readCliCommands(update.availableCommands);
+
+                this.options.modelCatalogs?.setCommands(this.options.provider, commands, modelRevision);
+            }
+
             if (isLoading) {
                 return;
             }
@@ -684,6 +692,8 @@ class AcpEngine implements AgentRunner {
                 }
             }
 
+            const isNewSession = sessionId === undefined;
+
             if (sessionId === undefined) {
                 const created = await call('session/new', sessionParams);
                 const createdId = readString(created.result ?? {}, 'sessionId');
@@ -808,13 +818,22 @@ class AcpEngine implements AgentRunner {
                 }
             }
 
+            // A command goes without the rules of the bot, so it needs a session that has them. This one is not reported, so
+            // the next message starts a session with the rules.
+            if (request.isCommand === true && isNewSession) {
+                push({ type: 'turn_error', message: `${this.options.label} can run a command only after the first message of a chat. Send a normal message first.`, isUsageLimit: false });
+
+                return;
+            }
+
             push({ type: 'session', sessionId });
 
             if (isCheck) {
                 return;
             }
 
-            const instructions = request.systemPrompt === undefined ? '' : `${request.systemPrompt}\n\n`;
+            // An agent runs a slash command only when the message starts with it, so nothing goes in front.
+            const instructions = request.systemPrompt === undefined || request.isCommand === true ? '' : `${request.systemPrompt}\n\n`;
             const images = canImage ? (request.images ?? []).map(image => ({ type: 'image', mimeType: image.mediaType, data: image.data })) : [];
 
             if (!canImage && (request.images ?? []).length > 0) {

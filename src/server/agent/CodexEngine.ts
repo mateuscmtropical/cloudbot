@@ -22,6 +22,7 @@ import { writeCodexTurnImages } from './writeCodexTurnImages.ts';
 import type { CodexTurnImages } from './writeCodexTurnImages.ts';
 import { childPath } from '../childEnvironment.ts';
 import type { ProviderModelCatalog, ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
+import { readCliCommands, readCommandName } from '../providers/cliCommands.ts';
 import { readCodexModelCatalog } from './readCodexModelCatalog.ts';
 
 interface CodexEngineOptions {
@@ -142,6 +143,20 @@ async function readAllModelCatalog(call: (method: string, params: Record<string,
     }
 
     return readCodexModelCatalog(allModels);
+}
+
+// The skills that ship with Codex. A skill in the workspace or the home of the bot is left out, since the bot could have
+// written it without the approval card of a CloudBot skill.
+function readBuiltInSkills(answer: CodexMessage): Record<string, unknown>[] {
+    const { data } = readRecord(answer.result);
+    const entries: unknown[] = Array.isArray(data) ? data : [];
+    const skills = entries.flatMap((entry) => {
+        const listed = readRecord(entry).skills;
+
+        return Array.isArray(listed) ? listed.map(readRecord) : [];
+    });
+
+    return skills.filter(skill => skill.scope === 'system' && skill.enabled === true);
 }
 
 function readRecord(value: unknown): Record<string, unknown> {
@@ -666,8 +681,24 @@ class CodexEngine implements AgentRunner {
                 return;
             }
 
+            const listSkills = async (): Promise<Record<string, unknown>[]> => {
+                const answer = await call('skills/list', { cwds: [request.workspaceDir] });
+
+                return readBuiltInSkills(answer);
+            };
+            const skillName = request.isCommand === true ? readCommandName(request.prompt) : undefined;
+            const skills = skillName === undefined ? [] : await listSkills();
+            const skill = skills.find(listed => listed.name === skillName);
+
+            if (skillName !== undefined && skill === undefined) {
+                throw new Error(`Codex no longer offers /${skillName}.`);
+            }
+
+            // Codex runs a skill that is named with a $ and passed as its own input. Checked with codex-cli 0.179.0.
+            const promptText = skill === undefined ? request.prompt : request.prompt.replace('/', () => '$');
+            const skillInputs = skill === undefined ? [] : [{ type: 'skill', name: skill.name, path: skill.path }];
             const imageInputs = imagePaths.map(path => ({ type: 'localImage', path }));
-            const input = [{ type: 'text', text: request.prompt, text_elements: [] }, ...imageInputs];
+            const input = [{ type: 'text', text: promptText, text_elements: [] }, ...skillInputs, ...imageInputs];
             const turnAnswer = await call('turn/start', {
                 threadId,
                 input,
@@ -681,6 +712,19 @@ class CodexEngine implements AgentRunner {
             }
 
             progress.turnId = turnId;
+
+            // Nothing waits for the list, so it never slows a turn. Every open call is answered when the process ends.
+            if (modelRevision !== undefined) {
+                void listSkills()
+                    .then((listed) => {
+                        const commands = readCliCommands(listed);
+
+                        // An error answer has no skills. It leaves the last list.
+                        if (commands.length > 0) {
+                            this.options.modelCatalogs?.setCommands('chatgpt', commands, modelRevision);
+                        }
+                    });
+            }
 
             // The inbox opens once the turn runs. A stop answers every open call with an error, so a steer never hangs the chat.
             if (request.inbox !== undefined) {

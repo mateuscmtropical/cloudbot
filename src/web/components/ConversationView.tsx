@@ -2,6 +2,7 @@ import { Suspense, createElement, useCallback, useEffect, useLayoutEffect, useMe
 import type { ReactElement, ReactNode } from 'react';
 
 import type { BotSummary, ChatMessage, ChatPersonCredentialsEvent, ChatWebhookUrlEvent } from '../../shared/chatTypes.ts';
+import type { SlashCommandSummary } from '../../shared/providerTypes.ts';
 import { nextTap } from '../doubleTap.ts';
 import type { Tap } from '../doubleTap.ts';
 import type { DraftStore } from '../draftStore.ts';
@@ -91,6 +92,8 @@ interface ConversationViewProps {
     onHidePersonCredentials?: (hidden: ChatPersonCredentialsEvent) => void;
     // The other bots and the groups a message can start with, as @name.
     mentionNames?: string[] | undefined;
+    // Reads the skills and CLI commands a message can start with, as /name.
+    loadCommands?: (() => Promise<SlashCommandSummary[]>) | undefined;
 }
 
 // A message kept in place while older messages are added, and where it sat in the viewport.
@@ -155,6 +158,7 @@ function ConversationView({
     personCredentials = [],
     onHidePersonCredentials,
     mentionNames,
+    loadCommands,
 }: ConversationViewProps): ReactElement {
     const messageListRef = useRef<HTMLDivElement>(null);
     const previousBotIdRef = useRef<string | undefined>(undefined);
@@ -559,6 +563,7 @@ function ConversationView({
                 onTypingChange={onTypingChange}
                 sentHistory={sentHistory}
                 mentionNames={mentionNames}
+                loadCommands={loadCommands}
                 onSend={onSend}
                 onStop={onStop}
                 onAttach={onAttach}

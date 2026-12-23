@@ -1984,6 +1984,67 @@ button.list-row {
     cursor: pointer;
 }
 
+.composer-commands {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: min(40vh, 320px);
+    margin: 0 24px 8px;
+    padding: 6px;
+    overflow-y: auto;
+    border: 1px solid var(--color-surface-border);
+    border-radius: 16px;
+    background: var(--color-surface-control);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
+}
+
+.composer-command {
+    display: flex;
+    flex-shrink: 0;
+    gap: 12px;
+    align-items: baseline;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--color-text);
+    font: inherit;
+    font-size: 0.95em;
+    text-align: left;
+    cursor: pointer;
+}
+
+.composer-command:hover,
+.composer-command[aria-selected='true'] {
+    background: var(--color-surface-border);
+}
+
+.composer-command-name {
+    flex-shrink: 0;
+    max-width: 60%;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.composer-command-kind,
+.composer-command-description {
+    font-size: 0.88em;
+    opacity: 0.7;
+}
+
+.composer-command-kind {
+    flex-shrink: 0;
+    order: 1;
+}
+
+.composer-command-description {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 /* Shows while files are dragged over the page. It never takes the pointer, so the drop still reaches the page. */
 .drop-target {
     position: fixed;

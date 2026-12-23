@@ -24,6 +24,13 @@ interface BotProviderSummary {
     permissionMode: PermissionMode;
 }
 
+// One entry of the list that typing / opens: a skill of the bot, or a command of the CLI it runs on now.
+interface SlashCommandSummary {
+    name: string;
+    description: string;
+    kind: 'skill' | 'command';
+}
+
 interface ProviderModelOptionSummary {
     id: string;
     label: string;
@@ -76,4 +83,4 @@ interface ProviderConnectResponse {
     botId: string;
 }
 
-export type { BotProviderSummary, ProviderChoiceSummary, ProviderConnectResponse, ProviderModelOptionSummary, ProviderUsageSummary, ProviderUsageWindow, WorkKindSummary };
+export type { BotProviderSummary, ProviderChoiceSummary, ProviderConnectResponse, ProviderModelOptionSummary, ProviderUsageSummary, ProviderUsageWindow, SlashCommandSummary, WorkKindSummary };

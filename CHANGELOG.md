@@ -21,6 +21,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- Typing `/` at the start of a message lists the skills of the bot and the commands of the CLI it uses now. Typing filters the list, the arrow keys and Enter or a tap pick an entry, and Escape closes it. The names come from the CLI, so another provider shows its own. Commands for sign-in, sessions, models and settings are left out, since CloudBot has its own controls for them. Gemini has no way to list its commands, so it shows only the skills of the bot. A shared group shows only skills too.
 - A file dragged over the page now shows a drop target. A dashed border and "Drop to attach" say the drop will be accepted. A red border says why it will be ignored, while a reply is running or when attaching is off.
 - The provider menu shows the plan usage of each connected provider, like the usage screen of its own CLI: the session and weekly limits, how much is used and when they reset. The bot answers "how much of my plan is left?" with the new read only `provider_usage` tool. Claude (the `/usage` command of the Claude CLI) and ChatGPT (the rate limits of the Codex app server) give real numbers. Any other provider says "Not available for this provider", since its CLI has no usage source.
 - Plan usage now covers GitHub Copilot (premium requests) and Kimi (5 hour, weekly and monthly limits) in the Docker image. CloudBot makes the same call the official CLI makes, with the sign-in that CLI saved for the bot, through a new `usage` action of `cloudbot-provider` that runs as the bot user, so the server never reads the sign-in. These are internal endpoints of the CLIs and may change. When a call fails, the sign-in is missing or the Kimi token has expired, the provider still shows as not available.
@@ -77,6 +78,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- A bot can use a connected app on every provider, and at once after the owner connects it. Before, Gemini and the other CLIs besides Claude and Codex never got the connected apps, and a new chat did not help. The new `app_tools` and `app_call` tools read the apps as they are now. Each call has the same review, cards and blocked tools as before.
 - Finished processes no longer pile up as zombies in the container. The image runs tini as PID 1, which reaps processes left behind by agent CLIs and the browser.
 - The Screen panel no longer stops connecting after the bot has used the browser a few times. TigerVNC counted every readiness check as a failed login and locked out the panel with "Too many security failures". The Try again button now sits on its own line like the other panel buttons.
 - On a phone, New group opens its dialog over the bot list. Cancel goes back to the list instead of the chat.

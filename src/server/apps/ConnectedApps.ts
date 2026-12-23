@@ -13,6 +13,8 @@ import { AppAddressError, checkAppUrl, defaultAppAddressDeps } from './appAddres
 import type { AllowedPrivateHost, AppAddressDeps, CheckedAppUrl } from './appAddress.ts';
 import { pinnedFetch } from './pinnedFetch.ts';
 import { probeAppServer } from './probeAppServer.ts';
+import { callServerTool, listServerTools } from './useAppServer.ts';
+import type { AppCallResult, AppServerTool } from './useAppServer.ts';
 import type { FetchFunction, ProbeResult } from './probeAppServer.ts';
 
 // The read and write parts of the bot secrets that connecting needs.
@@ -73,6 +75,9 @@ function keptConnectionProblem(name: string, probe: ProbeResult): string {
 
     return `The new address of "${name}" did not connect, so its old connection stays. ${problem}`;
 }
+
+// Its message is safe to show to the bot.
+class AppUseError extends Error {}
 
 // Connected servers and their tokens. The bot reaches a server through the app proxy, which adds the token from the vault.
 class ConnectedApps {
@@ -196,6 +201,43 @@ class ConnectedApps {
             });
 
         return configs;
+    }
+
+    // The tools of an app as it is now, read from the server itself.
+    async listTools(name: string): Promise<AppServerTool[]> {
+        return this.withGate(name, listServerTools);
+    }
+
+    // The caller has reviewed the call already, see ChatService.createToolCallReview.
+    async callTool(name: string, toolName: string, input: Record<string, unknown>): Promise<AppCallResult> {
+        return this.withGate(name, address => callServerTool(address, toolName, input));
+    }
+
+    // Runs one use of an app at a proxy address that closes when the use ends.
+    private async withGate<Result>(name: string, use: (address: string) => Promise<Result>): Promise<Result> {
+        const configs = await this.serverConfigs();
+        const config = configs[name];
+
+        if (config?.type !== 'http') {
+            const names = Object.keys(configs);
+            const connectedText = names.length === 0 ? 'No app is connected.' : `Connected apps: ${names.join(', ')}.`;
+
+            throw new AppUseError(`No connected app is named ${name}. ${connectedText}`);
+        }
+
+        const gate = this.deps.proxy.openCallGate(config.url, () => Promise.resolve(undefined));
+
+        if (gate === undefined) {
+            throw new AppUseError(`${name} is not connected any more.`);
+        }
+
+        try {
+            return await use(gate.address);
+        } catch {
+            throw new AppUseError(`${name} could not be reached, or did not answer in time.`);
+        } finally {
+            gate.close();
+        }
     }
 
     // The token is read only for an https address, and only when the saved secret is for the same origin.
@@ -360,5 +402,5 @@ function toSummary(record: ConnectedAppRecord): ConnectedAppSummary {
     };
 }
 
-export { ConnectedApps, NAME_PATTERN, NAME_RULE };
+export { AppUseError, ConnectedApps, NAME_PATTERN, NAME_RULE };
 export type { ConnectInput, ConnectOutcome, ConnectedAppsDeps };

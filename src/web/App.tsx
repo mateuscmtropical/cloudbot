@@ -22,7 +22,7 @@ import type { DraftAttachment } from './components/Composer.tsx';
 import { ConversationView } from './components/ConversationView.tsx';
 import { PullIndicator } from './components/PullIndicator.tsx';
 import { UpdateBanner } from './components/UpdateBanner.tsx';
-import { changeBotMascot, createBot, createChannel, deleteBot, deleteChannel, getChannel, updateChannel, getScreenHolder, listBots, listChannels, listMessages, postChannelMessage, RequestFailedError, stopChannel, sendMessage, stopTurn, submitChoice, submitCode, submitSecret, subscribeToAllBotEvents, subscribeToEvents, uploadAttachments, listUploads, removeUpload, renameBot } from './apiClient.ts';
+import { changeBotMascot, createBot, createChannel, deleteBot, deleteChannel, getChannel, updateChannel, getScreenHolder, listBots, listChannels, listMessages, listSlashCommands, postChannelMessage, RequestFailedError, stopChannel, sendMessage, stopTurn, submitChoice, submitCode, submitSecret, subscribeToAllBotEvents, subscribeToEvents, uploadAttachments, listUploads, removeUpload, renameBot } from './apiClient.ts';
 import { mergeLoadedUploads } from './attachmentChips.ts';
 import { loadSeen, markUnread, saveSeen, unreadChatIds, updateSeen } from './unreadMarks.ts';
 import { applyTabIcon } from './tabIcon.ts';
@@ -1380,6 +1380,7 @@ function App(): ReactElement {
     const selectedBot = bots.find(bot => bot.id === selectedBotId);
 
     // Stable, because a new function restarts the swipe listeners and loses a drag in progress.
+    const loadCommands = useCallback(() => (selectedBotId === undefined ? Promise.resolve([]) : listSlashCommands(selectedBotId)), [selectedBotId]);
     const setIsBotDetailsOpen = useCallback((isOpen: boolean) => {
         if (isOpen) {
             setIsBotListOpen(false);
@@ -1694,6 +1695,7 @@ function App(): ReactElement {
                                             )}
                                     bots={bots}
                                     mentionNames={mentionNames}
+                                    loadCommands={loadCommands}
                                     mascotState={liveMascotState}
                                     onTypingChange={setIsOwnerTyping}
                                     messages={visibleMessages}

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 
+import type { SlashCommandSummary } from '../../shared/providerTypes.ts';
 import type { DraftAttachment } from './Composer.tsx';
 import { Composer } from './Composer.tsx';
 
@@ -14,7 +15,13 @@ interface RenderOptions {
     onRemoveAttachment?: (attachmentId: string) => void;
     sentHistory?: string[];
     mentionNames?: string[];
+    loadCommands?: () => Promise<SlashCommandSummary[]>;
 }
+
+const COMMANDS: SlashCommandSummary[] = [
+    { name: 'report', description: 'Weekly report', kind: 'skill' },
+    { name: 'review', description: 'Review the diff', kind: 'command' },
+];
 
 function renderComposer(options: RenderOptions = {}): HTMLTextAreaElement {
     render(
@@ -29,6 +36,7 @@ function renderComposer(options: RenderOptions = {}): HTMLTextAreaElement {
             onRemoveAttachment={options.onRemoveAttachment ?? vi.fn()}
             sentHistory={options.sentHistory}
             mentionNames={options.mentionNames}
+            loadCommands={options.loadCommands}
         />,
     );
 
@@ -38,6 +46,74 @@ function renderComposer(options: RenderOptions = {}): HTMLTextAreaElement {
 describe('Composer', () => {
     afterEach(() => {
         cleanup();
+    });
+
+    it('opens a list on /, filters it, and the keys pick an entry without sending', async () => {
+        const onSend = vi.fn();
+        const textarea = renderComposer({ onSend, sentHistory: ['old'], loadCommands: () => Promise.resolve(COMMANDS) });
+
+        fireEvent.change(textarea, { target: { value: '/' } });
+        expect(await screen.findAllByRole('option'))
+            .toHaveLength(2);
+
+        fireEvent.keyDown(textarea, { key: 'ArrowDown' });
+        expect(screen.getByRole('option', { selected: true }).textContent)
+            .toContain('/review');
+
+        fireEvent.change(textarea, { target: { value: '/rep' } });
+        expect(screen.getByRole('option', { selected: true }).textContent)
+            .toContain('/report');
+
+        fireEvent.keyDown(textarea, { key: 'Enter' });
+        expect(textarea.value)
+            .toBe('/report ');
+        expect(screen.queryByRole('listbox'))
+            .toBeNull();
+        expect(onSend)
+            .not.toHaveBeenCalled();
+
+        fireEvent.keyDown(textarea, { key: 'Enter' });
+        expect(onSend)
+            .toHaveBeenCalledWith('/report');
+    });
+
+    it('closes the command list with Escape, and a tap picks an entry and keeps the focus', async () => {
+        const textarea = renderComposer({ loadCommands: () => Promise.resolve(COMMANDS) });
+
+        fireEvent.change(textarea, { target: { value: '/' } });
+        await screen.findByRole('listbox');
+        fireEvent.keyDown(textarea, { key: 'Escape' });
+        expect(screen.queryByRole('listbox'))
+            .toBeNull();
+
+        fireEvent.change(textarea, { target: { value: '' } });
+        fireEvent.change(textarea, { target: { value: '/rev' } });
+
+        const option = await screen.findByRole('option');
+
+        // False means the press was prevented, so the message box keeps the focus.
+        expect(fireEvent.mouseDown(option))
+            .toBe(false);
+        fireEvent.click(option);
+        expect(textarea.value)
+            .toBe('/review ');
+        expect(document.activeElement)
+            .toBe(textarea);
+    });
+
+    it('shows no list when nothing matches, and Enter sends the text', async () => {
+        const onSend = vi.fn();
+        const textarea = renderComposer({ onSend, loadCommands: () => Promise.resolve(COMMANDS) });
+
+        fireEvent.change(textarea, { target: { value: '/' } });
+        await screen.findByRole('listbox');
+        fireEvent.change(textarea, { target: { value: '/zzz' } });
+        expect(screen.queryByRole('listbox'))
+            .toBeNull();
+
+        fireEvent.keyDown(textarea, { key: 'Enter' });
+        expect(onSend)
+            .toHaveBeenCalledWith('/zzz');
     });
 
     it('attaches files dropped on the page, and ignores them while a turn runs', () => {

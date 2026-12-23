@@ -42,6 +42,8 @@ const SKIP_TOOL_NAMES = new Set([
     'mcp__cloudbot__browser_allowed_hosts',
     'mcp__cloudbot__browser_remove_host',
     'mcp__cloudbot__app_list',
+    // It only reads what an app offers. app_call is reviewed as the tool of the app it runs, see readAppCall.
+    'mcp__cloudbot__app_tools',
     'mcp__cloudbot__app_remove',
     'mcp__cloudbot__integration_list',
     'mcp__cloudbot__rule_list',

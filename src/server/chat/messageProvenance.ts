@@ -76,5 +76,13 @@ function labelTurnText(source: MessageSource, text: string, author?: string): st
     return `${label}\n${body}`;
 }
 
-export { LABEL_CLOSE, LABEL_OPEN, buildMessageLabel, describeProvenance, labelTurnText, stripLabelMarks };
+// The text the owner wrote, without its label. Undefined for a text of anyone else. Nobody can fake the label, since its
+// brackets are removed from every text.
+function readOwnerText(labeledText: string): string | undefined {
+    const ownerLabel = labelTurnText('chat', '');
+
+    return labeledText.startsWith(ownerLabel) ? labeledText.slice(ownerLabel.length) : undefined;
+}
+
+export { LABEL_CLOSE, LABEL_OPEN, buildMessageLabel, describeProvenance, labelTurnText, readOwnerText, stripLabelMarks };
 export type { MessageSource, Provenance };

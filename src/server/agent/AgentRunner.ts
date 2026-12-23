@@ -40,6 +40,8 @@ interface TurnRequest {
     provider?: ProviderId;
     workspaceDir: string;
     prompt: string;
+    // The prompt starts with a slash command of the CLI, so an engine must not put text in front of it.
+    isCommand?: boolean;
     sessionId?: string;
     // A model id, or null for a provider default. Unset keeps the engine default.
     model?: string | null;
