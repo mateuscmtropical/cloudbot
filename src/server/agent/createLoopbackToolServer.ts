@@ -53,6 +53,8 @@ interface LoopbackTurn {
     noteToolUse(toolUseId: string, toolName: string, input: unknown): void;
     // Ends the review of a call whose reply the owner paused. The call can no longer run.
     withdrawCall(toolUseId: string): void;
+    // The owner said something new, so a call the owner denied before may be asked again.
+    forgetRefusals(): void;
     // Writes a file into the turn folder with the turn's file mode, and returns its path.
     writeFile(name: string, text: string): string;
     // For an engine that reviews a call itself, such as Codex: the one tools/call with this id, name and input may run once.
@@ -748,6 +750,9 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
                         call.allowed = false;
                         call.withdrawal.abort();
                     }
+                },
+                forgetRefusals(): void {
+                    state.refusedCalls.clear();
                 },
                 writeFile(name: string, text: string): string {
                     const path = join(folder, name);

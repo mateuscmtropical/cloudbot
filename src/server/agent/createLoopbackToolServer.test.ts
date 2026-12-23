@@ -264,6 +264,56 @@ describe('loopback tool server', () => {
         turn.release();
     });
 
+    it('asks again for a denied call once the owner has said something new', async () => {
+        const review = vi.fn((): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: false, reason: 'The owner denied this action.', isOwnerDenial: true }));
+        const turn = server.grantTurn({ tools: [], reviewToolCall: review });
+
+        turn.noteToolUse('toolu_first', 'Bash', { command: 'rm -rf build' });
+        await postMcp(turn, promptCall({ tool_name: 'Bash', input: { command: 'rm -rf build' }, tool_use_id: 'toolu_first' }));
+        turn.forgetRefusals();
+        turn.noteToolUse('toolu_second', 'Bash', { command: 'rm -rf build' });
+        await postMcp(turn, promptCall({ tool_name: 'Bash', input: { command: 'rm -rf build' }, tool_use_id: 'toolu_second' }));
+
+        expect(review)
+            .toHaveBeenCalledTimes(2);
+        turn.release();
+    });
+
+    it('ends the review of a withdrawn call and refuses it, even when a yes comes late', async () => {
+        const handler = vi.fn(() => Promise.resolve({ content: [] }));
+        const signals: AbortSignal[] = [];
+        const turn = server.grantTurn({
+            tools: [{ ...echoTool(), handler }],
+            reviewToolCall: (_call, signal) => {
+                signals.push(signal);
+
+                return new Promise((resolve) => {
+                    signal.addEventListener('abort', () => {
+                        resolve({ isAllowed: true });
+                    });
+                });
+            },
+        });
+
+        turn.noteToolUse(TOOL_CALL_ID, 'mcp__cloudbot__echo', { text: 'hi' });
+        const prompting = postMcp(turn, promptCall({ tool_name: 'mcp__cloudbot__echo', input: { text: 'hi' }, tool_use_id: TOOL_CALL_ID }));
+
+        await vi.waitFor(() => {
+            expect(signals)
+                .toHaveLength(1);
+        });
+        turn.withdrawCall(TOOL_CALL_ID);
+        const prompt = await prompting;
+
+        await postMcp(turn, toolCall('echo', { text: 'hi' }, TOOL_CALL_ID));
+
+        expect(resultText(prompt.json))
+            .toMatchObject({ behavior: 'deny' });
+        expect(handler)
+            .not.toHaveBeenCalled();
+        turn.release();
+    });
+
     it('reviews a different command after a denial, and the same command again in a new turn', async () => {
         const review = vi.fn((): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: false, reason: 'The owner denied this action.', isOwnerDenial: true }));
         const firstTurn = server.grantTurn({ tools: [], reviewToolCall: review });

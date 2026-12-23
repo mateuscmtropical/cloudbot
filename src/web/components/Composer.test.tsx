@@ -116,7 +116,7 @@ describe('Composer', () => {
             .toHaveBeenCalledWith('/zzz');
     });
 
-    it('attaches files dropped on the page, and ignores them while a turn runs', () => {
+    it('attaches files dropped on the page, also while a turn runs, and ignores them when attaching is off', () => {
         const onAttach = vi.fn();
         const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
         const dropFile = (): Event => {
@@ -136,6 +136,11 @@ describe('Composer', () => {
             .toHaveBeenCalledWith([file]);
 
         rerender(<Composer {...props} isRunning />);
+        dropFile();
+        expect(onAttach)
+            .toHaveBeenCalledTimes(2);
+
+        rerender(<Composer {...props} isRunning canAttach={false} />);
         onAttach.mockClear();
 
         // The browser must still not open the file in place of the app.

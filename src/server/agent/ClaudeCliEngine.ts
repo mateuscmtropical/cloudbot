@@ -595,7 +595,10 @@ class ClaudeCliEngine implements AgentRunner {
             const uuid = randomUUID();
             const followUp = buildFollowUpMessage(message, uuid);
 
-            work.addMessage(uuid, message.onRead);
+            work.addMessage(uuid, () => {
+                turn.forgetRefusals();
+                message.onRead?.();
+            });
             stdin.write(followUp);
             releaseMainAgent();
 

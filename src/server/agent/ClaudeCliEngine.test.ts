@@ -73,6 +73,7 @@ function makeLoopback(): { loopback: LoopbackToolServer; grants: LoopbackTurnGra
             notes.push(`${toolUseId}:${toolName}`);
         },
         withdrawCall: () => undefined,
+        forgetRefusals: () => undefined,
         writeFile(name: string): string {
             return join(folder, name);
         },
@@ -800,6 +801,7 @@ describe('ClaudeCliEngine process handling', () => {
                 settingsPath: '/t/settings.json',
                 noteToolUse: () => undefined,
                 withdrawCall: () => undefined,
+                forgetRefusals: () => undefined,
                 writeFile(name: string, text: string): string {
                     written.set(name, text);
 
