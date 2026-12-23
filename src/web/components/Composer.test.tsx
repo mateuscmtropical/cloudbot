@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 
@@ -99,6 +99,66 @@ describe('Composer', () => {
             .toBe('/review ');
         expect(document.activeElement)
             .toBe(textarea);
+    });
+
+    it('opens the list in the middle of the text, and the picked entry replaces only the word that was typed', async () => {
+        const textarea = renderComposer({ loadCommands: () => Promise.resolve(COMMANDS) });
+
+        fireEvent.change(textarea, { target: { value: 'please run /rev on it', selectionStart: 15, selectionEnd: 15 } });
+
+        const option = await screen.findByRole('option');
+
+        fireEvent.click(option);
+        expect(textarea.value)
+            .toBe('please run /review on it');
+        expect(textarea.selectionStart)
+            .toBe('please run /review '.length);
+        expect(screen.queryByRole('listbox'))
+            .toBeNull();
+    });
+
+    it('closes the list when the caret leaves the word, so the arrow keys and Enter work as usual', async () => {
+        const onSend = vi.fn();
+        const textarea = renderComposer({ onSend, loadCommands: () => Promise.resolve(COMMANDS) });
+
+        fireEvent.change(textarea, { target: { value: 'please run /rev' } });
+        await screen.findByRole('listbox');
+        textarea.focus();
+        textarea.setSelectionRange(3, 3);
+        fireEvent.keyUp(textarea, { key: 'ArrowLeft' });
+        expect(screen.queryByRole('listbox'))
+            .toBeNull();
+
+        fireEvent.keyDown(textarea, { key: 'Enter' });
+        expect(onSend)
+            .toHaveBeenCalledWith('please run /rev');
+    });
+
+    it('colors the commands it knows, anywhere in the text, and hides the copy from a screen reader', async () => {
+        const textarea = renderComposer({ loadCommands: () => Promise.resolve(COMMANDS) });
+        const readColored = (): (string | null)[] => {
+            const colored = document.querySelectorAll('.composer-highlight-command');
+
+            return Array.from(colored, element => element.textContent);
+        };
+
+        fireEvent.change(textarea, { target: { value: '/report then /review, not /etc/hosts or a/review' } });
+        await waitFor(() => {
+            expect(readColored())
+                .toEqual(['/report', '/review']);
+        });
+        expect(document.querySelector('.composer-highlight')?.ariaHidden)
+            .toBe('true');
+        expect(textarea.className)
+            .toContain('has-commands');
+        expect(textarea.value)
+            .toBe('/report then /review, not /etc/hosts or a/review');
+
+        fireEvent.change(textarea, { target: { value: 'nothing here' } });
+        expect(document.querySelector('.composer-highlight'))
+            .toBeNull();
+        expect(textarea.className)
+            .not.toContain('has-commands');
     });
 
     it('shows no list when nothing matches, and Enter sends the text', async () => {

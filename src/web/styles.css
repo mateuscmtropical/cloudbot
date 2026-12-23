@@ -10,6 +10,8 @@
     --color-text: #f5f5f7;
     --color-text-muted: #8e8e93;
     --color-accent: #2f80ed;
+    /* The accent, lighter, so a / command in the message box is easy to read on a control. */
+    --color-command: #62a8ff;
     --color-switch-on: #d51f78;
     --color-danger: #e5484d;
     --color-success: #3fb27f;
@@ -2098,7 +2100,38 @@ button.list-row {
     outline-offset: 2px;
 }
 
+/* The message box and the colored copy behind it. The two wrap a line at the same place, so their text rules match. */
+.composer-text {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+}
+
+.composer-input,
+.composer-highlight {
+    font: inherit;
+    line-height: 1.4;
+    letter-spacing: normal;
+    line-break: auto;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+
+.composer-highlight {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    user-select: none;
+}
+
+.composer-highlight-command {
+    color: var(--color-command);
+}
+
 .composer-input {
+    position: relative;
     flex: 1;
     min-width: 0;
     min-height: 24px;
@@ -2108,10 +2141,30 @@ button.list-row {
     outline: none;
     background: transparent;
     color: inherit;
-    font: inherit;
-    line-height: 1.4;
     resize: none;
     overflow-y: auto;
+}
+
+/* Only the fill goes, so the caret keeps its color. The selection is see-through, since the words are behind it. */
+.composer-input.has-commands {
+    -webkit-text-fill-color: transparent;
+}
+
+.composer-input.has-commands::selection {
+    background: color-mix(in srgb, var(--color-accent) 55%, transparent);
+    -webkit-text-fill-color: transparent;
+}
+
+/* A high contrast mode of the system picks its own colors, so the plain text comes back. */
+@media (forced-colors: active) {
+    .composer-highlight {
+        display: none;
+    }
+
+    .composer-input.has-commands,
+    .composer-input.has-commands::selection {
+        -webkit-text-fill-color: currentcolor;
+    }
 }
 
 .composer-mic {
