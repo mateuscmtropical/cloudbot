@@ -11,7 +11,7 @@ import { AcpEngine, namesProtectedFolder, toReviewedCall } from './AcpEngine.ts'
 import { ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
 import type { ProviderId } from '../providers/providerIds.ts';
 import type { AgentEvent } from './AgentEvent.ts';
-import type { ToolCallDecision, TurnRequest } from './AgentRunner.ts';
+import type { ToolCallDecision, TurnInbox, TurnRequest } from './AgentRunner.ts';
 
 interface SentMessage {
     id?: number;
@@ -28,6 +28,8 @@ interface FakeOptions {
     sessionResult?: Record<string, unknown>;
     modelCatalogs?: ProviderModelCatalogs;
     provider?: ProviderId;
+    // Answers a request that the stand-in does not know.
+    onRequest?: (agent: FakeAcpAgent, message: SentMessage) => void;
     onPrompt?: (agent: FakeAcpAgent, promptId: number) => void;
 }
 
@@ -120,6 +122,10 @@ class FakeAcpAgent extends EventEmitter {
         if (message.method === 'session/load') {
             this.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'old reply' } });
             this.say({ id: message.id, result: {} });
+        }
+
+        if (message.method === '_session/steering') {
+            this.options.onRequest?.(this, message);
         }
 
         if (message.method === 'session/prompt' && message.id !== undefined) {
@@ -394,6 +400,91 @@ describe('AcpEngine', () => {
             .toEqual([{ outcome: { outcome: 'selected', optionId: 'yes' } }, { outcome: { outcome: 'selected', optionId: 'yes' } }, { outcome: { outcome: 'selected', optionId: 'no' } }]);
         expect(reviewToolCall)
             .toHaveBeenCalledTimes(1);
+    });
+
+    it('gives a message to an agent that takes one in the middle of a prompt, and shows its answer as a reply of its own', async () => {
+        const read: string[] = [];
+        const inbox: TurnInbox = {};
+        let promptId = 0;
+
+        inbox.onOpen = () => {
+            void inbox.deliver?.({ text: 'second', onRead: () => {
+                read.push('second');
+            } });
+        };
+
+        const { engine, agents } = makeEngine({
+            capabilities: { _meta: { steering: { supported: true } } },
+            onPrompt: (agent, id) => {
+                promptId = id;
+                agent.update({ sessionUpdate: 'agent_message_chunk', messageId: 'reply-1', content: { type: 'text', text: 'First.' } });
+            },
+            onRequest: (agent, message) => {
+                agent.say({ id: message.id, result: { outcome: 'injected' } });
+                // The answer to the message comes later than the answer to the call, as with a real agent.
+                setTimeout(() => {
+                    agent.update({ sessionUpdate: 'agent_message_chunk', messageId: 'reply-2', content: { type: 'text', text: 'Second.' } });
+                    agent.say({ id: promptId, result: { stopReason: 'end_turn' } });
+                }, 10);
+            },
+        });
+        const events = await collect(engine.runTurn(makeRequest({ inbox })));
+
+        expect(agents[0]?.sent.find(message => message.method === '_session/steering')?.params)
+            .toEqual({ sessionId: 'session-1', prompt: [{ type: 'text', text: 'second' }] });
+        expect(events.filter(event => event.type === 'text'))
+            .toEqual([{ type: 'text', text: 'First.' }, { type: 'text', text: 'Second.' }]);
+        expect(read)
+            .toEqual(['second']);
+        expect(inbox.deliver)
+            .toBeUndefined();
+    });
+
+    it('keeps a message unread when the owner stops the turn before the agent saw it', async () => {
+        const read: string[] = [];
+        const inbox: TurnInbox = {};
+        const abortController = new AbortController();
+        const { engine, agents } = makeEngine({
+            capabilities: { _meta: { steering: { supported: true } } },
+            onPrompt: (agent) => {
+                agent.update({ sessionUpdate: 'tool_call', toolCallId: 'tool-1', title: 'Wait', kind: 'execute', status: 'pending' });
+            },
+            onRequest: (agent, message) => {
+                agent.say({ id: message.id, result: { outcome: 'injected' } });
+            },
+        });
+
+        inbox.onOpen = () => {
+            const delivered = inbox.deliver?.({ text: 'second', onRead: () => {
+                read.push('second');
+            } });
+
+            void Promise.resolve(delivered)
+                .then(() => {
+                    const agent = agents[0];
+                    const promptId = agent?.sent.find(message => message.method === 'session/prompt')?.id;
+
+                    abortController.abort();
+                    agent?.update({ sessionUpdate: 'tool_call_update', toolCallId: 'tool-1', status: 'failed' });
+                    agent?.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Info: Operation cancelled by user' } });
+                    agent?.say({ id: promptId, result: { stopReason: 'cancelled' } });
+                });
+        };
+        await collect(engine.runTurn(makeRequest({ inbox, abortSignal: abortController.signal })));
+
+        expect(read)
+            .toEqual([]);
+    });
+
+    it('takes no message in the middle of a prompt for an agent that has no way for it', async () => {
+        const inbox: TurnInbox = { onOpen: vi.fn() };
+        const { engine } = makeEngine();
+
+        await collect(engine.runTurn(makeRequest({ inbox })));
+
+        expect(inbox.onOpen).not.toHaveBeenCalled();
+        expect(inbox.deliver)
+            .toBeUndefined();
     });
 
     it('refuses a client method it does not offer', async () => {

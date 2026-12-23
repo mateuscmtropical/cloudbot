@@ -2,6 +2,7 @@ import { join } from 'node:path';
 
 import { childPath } from '../childEnvironment.ts';
 import { AcpEngine } from '../agent/AcpEngine.ts';
+import type { AcpMidTurnMethod } from '../agent/AcpInbox.ts';
 import { AgyEngine } from '../agent/AgyEngine.ts';
 import type { AgentEvent } from '../agent/AgentEvent.ts';
 import type { AgentRunner, TurnRequest } from '../agent/AgentRunner.ts';
@@ -69,6 +70,9 @@ interface AcpProviderSpec {
     // The session modes for the owner's auto and yolo choices. A CLI without them takes flags in docker/cloudbot-provider.
     // ponytail: local mode has no wrapper, so a CLI without runModeIds stays in its asking mode there. Docker is the real target.
     runModeIds?: { auto: string; yolo: string } | undefined;
+    // How the CLI takes a message in the middle of a prompt, see AcpInbox. OpenCode and Copilot say it themselves. The Gemini CLI
+    // and Cursor end the running prompt when another comes, and Kimi and Vibe refuse it, so their messages wait for the next turn.
+    midTurnMethod?: AcpMidTurnMethod | undefined;
     signIn?: AcpSignInSpec | undefined;
     apiKey?: AcpApiKeySpec | undefined;
 }
@@ -169,6 +173,7 @@ const ACP_PROVIDERS: AcpProviderSpec[] = [
         id: 'grok',
         label: 'Grok',
         protectedFolders: ['.grok'],
+        midTurnMethod: 'interject',
         signIn: { site: 'xAI', authMethodId: 'cached_token', headlessAuth: true },
         apiKey: {
             site: 'the xAI console',
@@ -209,6 +214,7 @@ const ACP_PROVIDERS: AcpProviderSpec[] = [
         // Qwen Code starts in auto, where a model approves calls by itself.
         askModeId: 'default',
         runModeIds: { auto: 'auto', yolo: 'yolo' },
+        midTurnMethod: 'drain',
         apiKey: {
             site: 'Alibaba Cloud Model Studio',
             secretName: 'DASHSCOPE_API_KEY',
@@ -409,7 +415,7 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                     label: spec.label, command, args, homeFor: () => home, loopback: options.loopback, launch,
                     provider: spec.id, modelCatalogs: options.modelCatalogs,
                     authMethodId: spec.signIn.authMethodId, headlessAuth: spec.signIn.headlessAuth,
-                    askModeId: spec.askModeId, runModeIds: spec.runModeIds, protectedFolders: spec.protectedFolders,
+                    askModeId: spec.askModeId, runModeIds: spec.runModeIds, midTurnMethod: spec.midTurnMethod, protectedFolders: spec.protectedFolders,
                 });
         const keySpec = spec.apiKey;
         const canUseKey = keySpec !== undefined;
@@ -436,6 +442,7 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                         environment: variant.environment(proxy.url),
                         askModeId: spec.askModeId,
                         runModeIds: spec.runModeIds,
+                        midTurnMethod: spec.midTurnMethod,
                         protectedFolders: spec.protectedFolders,
                     });
 
