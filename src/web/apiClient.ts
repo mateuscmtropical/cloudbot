@@ -1,4 +1,5 @@
 import type { ActionLogRecord } from '../shared/actionLogTypes.ts';
+import type { MemoryBackupOverview, MemoryBackupResult, MemoryRestoreResult } from '../shared/memoryBackupTypes.ts';
 import type { BotMemory, BotRule, BotSummary, ChatEvent, ChatMessage, PendingUpload, ScreenHolderName, ScreenViewName, ThreadSummary } from '../shared/chatTypes.ts';
 import type { MessageSearchHit } from '../shared/searchTypes.ts';
 import type { BitwardenStatus, BitwardenTestResult } from '../shared/bitwarden.ts';
@@ -827,9 +828,32 @@ function listActionLog(botId?: string, decision?: string): Promise<ActionLogReco
     return requestJson<ActionLogRecord[]>(`${API_ROOT}/action-log${query}`, {});
 }
 
+// Local and optional Google Drive backups of ai-memory.
+function getMemoryBackups(includeDrive = false): Promise<MemoryBackupOverview> {
+    const suffix = includeDrive ? '?includeDrive=1' : '';
+
+    return requestJson<MemoryBackupOverview>(`${API_ROOT}/memory/backups${suffix}`, {});
+}
+
+function createMemoryBackup(): Promise<MemoryBackupResult> {
+    return postJson<MemoryBackupResult>(`${API_ROOT}/memory/backups`, {});
+}
+
+function restoreLocalMemoryBackup(fileName: string): Promise<MemoryRestoreResult> {
+    return postJson<MemoryRestoreResult>(`${API_ROOT}/memory/backups/restore`, { source: 'local', fileName });
+}
+
+function restoreDriveMemoryBackup(fileId: string): Promise<MemoryRestoreResult> {
+    return postJson<MemoryRestoreResult>(`${API_ROOT}/memory/backups/restore`, { source: 'drive', fileId });
+}
+
 export type { EffortLevel, LimitBound, LimitsResponse, MessagePageRequest, ModelSettings, ModelSettingsResponse, NewRuleRequest, WorkChoiceInput };
 export {
     listActionLog,
+    getMemoryBackups,
+    createMemoryBackup,
+    restoreLocalMemoryBackup,
+    restoreDriveMemoryBackup,
     RequestFailedError,
     listConnectedApps,
     getBitwardenStatus,

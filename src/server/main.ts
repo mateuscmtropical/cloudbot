@@ -55,6 +55,8 @@ import { DesktopSupervisor, buildDesktopCommand } from './desktop/DesktopSupervi
 import { OnDemandDesktop, isDesktopReady } from './desktop/OnDemandDesktop.ts';
 import type { DesktopHold } from './desktop/OnDemandDesktop.ts';
 import { createAiMemoryService } from './memory/AiMemoryService.ts';
+import { AiMemoryBackupService } from './memory/AiMemoryBackupService.ts';
+import { GoogleDriveBackupClient } from './memory/GoogleDriveBackupClient.ts';
 import { BotStore } from './store/BotStore.ts';
 import { ChannelStore } from './store/ChannelStore.ts';
 import { BrowserAllowStore } from './store/BrowserAllowStore.ts';
@@ -751,6 +753,16 @@ if (browserGate !== undefined && desktop === undefined) {
 }
 
 aiMemory?.start();
+const memoryBackups = aiMemory === undefined
+    ? undefined
+    : new AiMemoryBackupService({
+            dataDir,
+            aiMemory,
+            driveClient: new GoogleDriveBackupClient({ connectedApps }),
+            settings,
+        });
+
+memoryBackups?.startSchedule();
 localBrowser?.start();
 
 // A private address must fail at the gate. The browser tools stay off until it does, also for a reused browser.
@@ -820,7 +832,7 @@ await rm(voiceWorkDir, { recursive: true, force: true });
 
 const voicePrograms = config.voicePrograms;
 const transcribeVoice = createVoiceTranscriber({ workDir: voiceWorkDir, programs: voicePrograms });
-const app = createApp({ actionLog, appUpdater: peopleAdmin, transcribeVoice, push: { store: pushSubscriptionStore, publicKey: pushNotifier.publicKey }, version, publicUrl: config.publicUrl, publicBaseUrl: config.publicBaseUrl, hubConfig, agentUser, maxUploadBytes: config.maxUploadBytes, access, passkeys, hubSecret: hubConfig?.secret, hubRole: hubConfig?.role, personName: hubConfig?.personName, peopleAdmin, groupsAdmin: peopleAdmin, chatService, channelStore, botStore, ruleStore, routineStore, modelStore, providerModelCatalogs, workSettings, providers: providerTools, setupBotId: firstBot.id, limitStore, webhookStore, webhookRefusals, webhookDeliveries, watchStore, triggerStore, connectedApps, appOAuth, bitwardenVault, githubSecrets: botSecrets, whatsappStore, whatsappSecrets: botSecrets, isReady: () => setup.isDone(), screen, screenView: desktop === undefined ? 'screencast' : 'vnc' });
+const app = createApp({ actionLog, memoryBackups, appUpdater: peopleAdmin, transcribeVoice, push: { store: pushSubscriptionStore, publicKey: pushNotifier.publicKey }, version, publicUrl: config.publicUrl, publicBaseUrl: config.publicBaseUrl, hubConfig, agentUser, maxUploadBytes: config.maxUploadBytes, access, passkeys, hubSecret: hubConfig?.secret, hubRole: hubConfig?.role, personName: hubConfig?.personName, peopleAdmin, groupsAdmin: peopleAdmin, chatService, channelStore, botStore, ruleStore, routineStore, modelStore, providerModelCatalogs, workSettings, providers: providerTools, setupBotId: firstBot.id, limitStore, webhookStore, webhookRefusals, webhookDeliveries, watchStore, triggerStore, connectedApps, appOAuth, bitwardenVault, githubSecrets: botSecrets, whatsappStore, whatsappSecrets: botSecrets, isReady: () => setup.isDone(), screen, screenView: desktop === undefined ? 'screencast' : 'vnc' });
 
 // With no session yet there is no owner, so a new setup link is printed on every start.
 // Only the hash of the code is stored, so a link lost in an earlier run is replaced, not reprinted.
@@ -872,6 +884,7 @@ function shutdown(): void {
     appTriggerScheduler.stop();
     emailPoller.stop();
     desktop?.stop();
+    memoryBackups?.stopSchedule();
     aiMemory?.stop();
     localBrowser?.stop();
     gateController.abort();
