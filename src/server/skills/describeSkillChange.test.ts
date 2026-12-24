@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { classifyToolCall } from '../approvals/classifyToolCall.ts';
 import { createToolCallReviewer } from '../approvals/createToolCallReviewer.ts';
@@ -115,13 +115,9 @@ describe('skill approvals', () => {
 
     it('builds the card through the reviewer, and refuses when the reviewer has no card builder', async () => {
         const withBuilder = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
             describeSkillChange: (id, change, input) => describeSkillChange(skillStore, id, change, input),
         });
         const withoutBuilder = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{"category":"other","decision":"allow","summary":"","reason":""}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
         });
 
         const asked = await withBuilder(botId, { toolName: 'mcp__cloudbot__skill_add', input: SKILL }, signal);

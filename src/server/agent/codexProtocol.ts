@@ -1,4 +1,5 @@
 import type { PermissionMode } from '../../shared/permissionModes.ts';
+import { COMPACT_AT_TOKENS } from './compactionLimits.ts';
 
 // The parts of the Codex app-server protocol that CloudBot uses. The shapes come from the bindings that
 // `codex app-server generate-ts` writes for codex-cli 0.163.0, cut down to the fields read here. Every message is
@@ -23,12 +24,14 @@ const CODEX_TOOL_TOKEN_VARIABLE = 'CLOUDBOT_TOOLS_TOKEN';
 // Codex passes its own environment to the commands it runs, so both of these reach a command unless they are excluded
 // (seen with codex-cli 0.163.0). A command holding the loopback token could reach the bot's tools. A command reading
 // CODEX_HOME could read the config or sign-in folder. Both variables are kept out of every command.
+// Codex compacts at the token limit, or at 90% of the context of the model when that is lower.
 const CODEX_LOCKED_CONFIG = [
     'web_search="disabled"',
     'features.view_image=false',
     'features.multi_agent=false',
     'features.goals=false',
     `shell_environment_policy.exclude=["${CODEX_TOOL_TOKEN_VARIABLE}","CODEX_HOME"]`,
+    `model_auto_compact_token_limit=${String(COMPACT_AT_TOKENS)}`,
 ];
 
 type CodexRequestId = string | number;

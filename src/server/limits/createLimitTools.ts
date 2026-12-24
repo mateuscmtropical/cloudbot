@@ -16,7 +16,7 @@ interface LimitToolResult {
 
 const LIMITS_SET_TOOL_NAME = 'limits_set';
 const LIMITS_SET_TOOL_FULL_NAME = `mcp__${PROFILE_SERVER_NAME}__${LIMITS_SET_TOOL_NAME}`;
-const LIMITS_SET_DESCRIPTION = 'Change the limits on your turns. Pass only the fields the owner asked to change. chatMinutes, routineMinutes: the time a turn may work, in minutes, from 1 to 1440. chatUsd, routineUsd: the estimated spending per turn in US dollars, from 0.01 to 1000. The agent and the review agent are each held to the spending limit, so a turn can spend up to twice the limit. chatSteps, routineSteps: the agent steps per turn, from 1 to 1000. Pass null to remove a limit. Chat fields limit chat turns. Routine fields limit routine, webhook and watch turns. When a limit stops a turn, the owner sees which limit it was. Do it yourself when the owner asks, and do not ask follow-up questions when a sensible value works.';
+const LIMITS_SET_DESCRIPTION = 'Change the limits on your turns. Pass only the fields the owner asked to change. chatMinutes, routineMinutes: the time a turn may work, in minutes, from 1 to 1440. chatUsd, routineUsd: the estimated spending per turn in US dollars, from 0.01 to 1000. chatSteps, routineSteps: the agent steps per turn, from 1 to 1000. Pass null to remove a limit. Chat fields limit chat turns. Routine fields limit routine, webhook and watch turns. When a limit stops a turn, the owner sees which limit it was. Do it yourself when the owner asks, and do not ask follow-up questions when a sensible value works.';
 
 const NULLABLE_NUMBER = z.number()
     .nullable()

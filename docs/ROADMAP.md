@@ -36,8 +36,7 @@ starts.
 ## v0.3: safe autonomy
 
 - Permissions in plain language, with allow and block lists.
-- A review agent before sensitive actions. Messages sent on your behalf,
-  purchases and bookings always need your approval.
+- Approval cards before sensitive actions, and the permission check of each provider.
 - Routines, scheduled from the chat.
 - Event triggers: watch a page, webhooks.
 - Spending and time limits per task and per routine.

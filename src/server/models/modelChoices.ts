@@ -6,9 +6,9 @@ const MODEL_ALIASES: readonly string[] = ['fable', 'opus', 'sonnet', 'haiku'];
 // gemini-4-hydrogen-low. The pattern keeps any other text away from the CLI.
 const MODEL_ID_PATTERN = /^(claude|gemini)-[a-z0-9.-]+$/;
 const MAX_MODEL_LENGTH = 100;
-// chat, routines, checkins, webhooks and review pick the model of a turn. search, browsing and documents are
+// chat, routines, checkins and webhooks pick the model of a turn. search, browsing and documents are
 // helper agents, and a null choice for one of them means the bot has no helper for that work.
-const MODEL_KINDS = ['chat', 'routines', 'checkins', 'webhooks', 'review', 'search', 'browsing', 'documents'] as const;
+const MODEL_KINDS = ['chat', 'routines', 'checkins', 'webhooks', 'search', 'browsing', 'documents'] as const;
 // The levels of the claude CLI --effort option.
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 // The kind and the field name the web app and the tool use for its effort. The order is the panel's order.
@@ -17,7 +17,6 @@ const EFFORT_FIELDS = [
     ['routines', 'routinesEffort'],
     ['checkins', 'checkinsEffort'],
     ['webhooks', 'webhooksEffort'],
-    ['review', 'reviewEffort'],
     ['search', 'searchEffort'],
     ['browsing', 'browsingEffort'],
     ['documents', 'documentsEffort'],
@@ -32,7 +31,6 @@ interface ModelChoices {
     routines: string | null;
     checkins: string | null;
     webhooks: string | null;
-    review: string | null;
     search: string | null;
     browsing: string | null;
     documents: string | null;
@@ -44,7 +42,6 @@ interface EffortChoices {
     routines: EffortLevel | null;
     checkins: EffortLevel | null;
     webhooks: EffortLevel | null;
-    review: EffortLevel | null;
     search: EffortLevel | null;
     browsing: EffortLevel | null;
     documents: EffortLevel | null;
@@ -56,7 +53,6 @@ interface EffortFields {
     routinesEffort: EffortLevel | null;
     checkinsEffort: EffortLevel | null;
     webhooksEffort: EffortLevel | null;
-    reviewEffort: EffortLevel | null;
     searchEffort: EffortLevel | null;
     browsingEffort: EffortLevel | null;
     documentsEffort: EffortLevel | null;
@@ -113,7 +109,6 @@ function parseModelInput(payload: unknown): ModelChoices | ModelInputError {
         routines: toChoice(fields.routines),
         checkins: toChoice(fields.checkins),
         webhooks: toChoice(fields.webhooks),
-        review: toChoice(fields.review),
         search: toChoice(fields.search),
         browsing: toChoice(fields.browsing),
         documents: toChoice(fields.documents),
@@ -152,7 +147,6 @@ function parseEffortInput(payload: unknown): EffortChoices | ModelInputError {
         routines: toEffortChoice(fields.routinesEffort),
         checkins: toEffortChoice(fields.checkinsEffort),
         webhooks: toEffortChoice(fields.webhooksEffort),
-        review: toEffortChoice(fields.reviewEffort),
         search: toEffortChoice(fields.searchEffort),
         browsing: toEffortChoice(fields.browsingEffort),
         documents: toEffortChoice(fields.documentsEffort),
@@ -165,7 +159,6 @@ function toEffortFields(efforts: EffortChoices): EffortFields {
         routinesEffort: efforts.routines,
         checkinsEffort: efforts.checkins,
         webhooksEffort: efforts.webhooks,
-        reviewEffort: efforts.review,
         searchEffort: efforts.search,
         browsingEffort: efforts.browsing,
         documentsEffort: efforts.documents,

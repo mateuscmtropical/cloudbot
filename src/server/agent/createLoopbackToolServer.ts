@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { z } from 'zod/v4';
 
 import type { ToolCall, ToolCallDecision } from './AgentRunner.ts';
+import { CLAUDE_AUTO_COMPACT_WINDOW } from './compactionLimits.ts';
+import { prepareAgyReviewCall } from './reviewAgyCall.ts';
 
 // One tool of the bot's MCP server, served to the CLI.
 interface LoopbackTool {
@@ -37,6 +39,8 @@ interface LoopbackTurnGrant {
     // For an engine whose hook sees a call to the bot's own tools under a wrapper, such as agy's call_mcp_tool. Returns
     // the tool name and its arguments, so the hook review covers the call and the tools/call that follows runs at once.
     readOwnToolCall?: ((toolName: string, input: unknown) => OwnToolCall | undefined) | undefined;
+    // False in Auto and YOLO: the CLI judges its own tools there, so CloudBot does not make it ask about each one.
+    asksEachBuiltIn?: boolean | undefined;
 }
 
 interface OwnToolCall {
@@ -62,6 +66,11 @@ interface LoopbackTurn {
     // The address and the token of the turn, for an engine that does not read the MCP config file.
     mcpUrl: string;
     token: string;
+    // Review-only endpoint and token for agy hooks started from a bot's shell. Cannot access /mcp or MCP tools.
+    agyReviewUrl: string;
+    agyReviewToken: string;
+    // Environment variables for non-Agy engines to pass to their CLI so shell-started agy calls review through this turn.
+    agyReviewEnvironment: Record<string, string>;
     release(): void;
 }
 
@@ -98,16 +107,26 @@ interface TurnState {
     preApprovedCalls: string[];
     folder: string;
     fileMode: number;
+    reviewToken: string;
     isReleased: boolean;
     controller: AbortController;
 }
 
-// Built-in tools the CLI may offer. --tools takes this list, and every entry is also an ask rule, so each call is decided.
+// Known built-in tools kept as baseline ask rules. Every built-in the CLI offers, including tools outside this list
+// and future tools, is also forced to ask by the PreToolUse hook written into settings.json.
 const BUILTIN_TOOLS = ['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'Task', 'WebFetch', 'WebSearch', 'Write'];
 // The CLI calls the Task tool Agent in its prompt call, so the alias is asked as well and matched to Task.
 const TOOL_NAME_ALIASES: Record<string, string> = { Agent: 'Task' };
 // Built-in tools whose description argument is only a label for the person.
-const LABELLED_TOOLS = ['Bash', 'Task'];
+const LABELLED_TOOLS = ['Bash', 'PowerShell', 'Task'];
+// Returned by the PreToolUse hook so every tool call, including built-ins outside BUILTIN_TOOLS and future tools,
+// reaches --permission-prompt-tool instead of being auto-allowed by the CLI.
+const PRE_TOOL_USE_ASK_OUTPUT = JSON.stringify({
+    hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'ask',
+    },
+});
 // The permission prompt tool. The CLI calls it for each ask-rule call. The model never sees it (--disallowedTools).
 const APPROVE_TOOL_NAME = 'approve';
 const AGENT_TURN_ROOT = '/var/lib/cloudbot-turns';
@@ -151,6 +170,12 @@ const approveArgumentsSchema = z.object({
     tool_name: stringSchema,
     input: unknownSchema.optional(),
     tool_use_id: stringSchema.optional(),
+});
+
+// The shell-started agy hook request: only the tool name and its arguments.
+const agyReviewRequestSchema = z.object({
+    tool_name: stringSchema.min(1),
+    input: unknownSchema.optional(),
 });
 
 // The CLI sends the tool use id of the call in the request's _meta. Codex sends it as callId (seen with codex-cli 0.163.0).
@@ -617,7 +642,74 @@ async function answerMcp(serverName: string, turn: TurnState, body: string, resp
     writeJson(response, 200, { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found.' } });
 }
 
-function dropTurn(turn: TurnState, turns: Map<string, TurnState>, token: string): void {
+async function answerAgyReview(serverName: string, turn: TurnState, body: string, response: ServerResponse): Promise<void> {
+    const parsedJson = parseJson(body);
+    const parsedBody = agyReviewRequestSchema.safeParse(parsedJson);
+
+    if (!parsedBody.success || isApproveTool(parsedBody.data.tool_name)) {
+        writeJson(response, 400, { behavior: 'deny', message: REVIEW_FAILED_REASON, decision: 'deny', reason: REVIEW_FAILED_REASON });
+
+        return;
+    }
+
+    const call = prepareAgyReviewCall(parsedBody.data.tool_name, parsedBody.data.input ?? {}, serverName);
+
+    if (turn.grant.disallowedTools?.includes(call.toolName) === true || turn.grant.disallowedTools?.includes(parsedBody.data.tool_name) === true) {
+        writeJson(response, 200, { behavior: 'deny', message: BLOCKED_REASON, decision: 'deny', reason: BLOCKED_REASON });
+
+        return;
+    }
+
+    const refusalKey = refusalKeyOf(call.toolName, call.input);
+
+    if (turn.refusedCalls.has(refusalKey)) {
+        writeJson(response, 200, { behavior: 'deny', message: REPEATED_REFUSAL_REASON, decision: 'deny', reason: REPEATED_REFUSAL_REASON });
+
+        return;
+    }
+
+    const disconnectController = new AbortController();
+    const onClose = (): void => {
+        if (!response.writableEnded) {
+            disconnectController.abort();
+        }
+    };
+
+    if (response.destroyed || response.socket?.destroyed === true) {
+        disconnectController.abort();
+    } else {
+        response.once('close', onClose);
+    }
+
+    const reviewSignal = AbortSignal.any([turn.controller.signal, disconnectController.signal]);
+    const decision = await decideCall(turn.grant.reviewToolCall, { ...call, isUnasked: true }, reviewSignal);
+
+    response.off('close', onClose);
+
+    if (disconnectController.signal.aborted || response.socket?.destroyed !== false) {
+        return;
+    }
+
+    if (isReleasedNow(turn)) {
+        writeJson(response, 200, { behavior: 'deny', message: TURN_ENDED_REASON, decision: 'deny', reason: TURN_ENDED_REASON });
+
+        return;
+    }
+
+    if (!decision.isAllowed && decision.isOwnerDenial === true) {
+        turn.refusedCalls.add(refusalKey);
+    }
+
+    if (!decision.isAllowed) {
+        writeJson(response, 200, { behavior: 'deny', message: decision.reason, decision: 'deny', reason: decision.reason });
+
+        return;
+    }
+
+    writeJson(response, 200, { behavior: 'allow', decision: 'auto_approve' });
+}
+
+function dropTurn(turn: TurnState, turns: Map<string, TurnState>, reviewTurns: Map<string, TurnState>, token: string): void {
     if (turn.isReleased) {
         return;
     }
@@ -625,7 +717,29 @@ function dropTurn(turn: TurnState, turns: Map<string, TurnState>, token: string)
     turn.isReleased = true;
     turn.controller.abort();
     turns.delete(token);
+    reviewTurns.delete(turn.reviewToken);
     rmSync(turn.folder, { recursive: true, force: true });
+}
+
+// Drains stdin so the CLI never hits EPIPE, then tells Claude Code to route the call to --permission-prompt-tool.
+// POSIX avoids Node so an isolated agent user needs no permission on the server's Node binary; Windows uses a tiny
+// script inside the turn folder because cmd.exe has neither cat nor printf.
+function buildPreToolUseHookCommand(folder: string, fileMode: number, platform: NodeJS.Platform = process.platform): string {
+    if (platform !== 'win32') {
+        return `cat >/dev/null; printf '%s\\n' '${PRE_TOOL_USE_ASK_OUTPUT}'`;
+    }
+
+    const hookScriptPath = join(folder, 'ask-hook.cjs');
+    const hookScript = [
+        'process.stdin.resume();',
+        `process.stdin.on('end', () => { process.stdout.write(${JSON.stringify(`${PRE_TOOL_USE_ASK_OUTPUT}\n`)}); });`,
+        '',
+    ].join('\n');
+
+    writeFileSync(hookScriptPath, hookScript, { mode: fileMode });
+    chmodSync(hookScriptPath, fileMode);
+
+    return `"${process.execPath}" "${hookScriptPath}"`;
 }
 
 async function startLoopbackToolServer(serverName: string, options: LoopbackServerOptions = {}): Promise<LoopbackToolServer> {
@@ -633,6 +747,7 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
     const folderMode = options.agentReadable ? TURN_FOLDER_MODE : PRIVATE_FOLDER_MODE;
     const fileMode = options.agentReadable ? AGENT_FILE_MODE : PRIVATE_FILE_MODE;
     const turns = new Map<string, TurnState>();
+    const reviewTurns = new Map<string, TurnState>();
     // Set once the server listens. A request whose Host is another name is a page in the owner's browser, so it is refused.
     let expectedHost = '';
 
@@ -646,7 +761,7 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
         // Only the path is matched, as a string. Parsing the raw target with URL throws on paths such as //, which would kill the server.
         const [path = ''] = (request.url ?? '/').split('?');
 
-        if (path !== '/mcp') {
+        if (path !== '/mcp' && path !== '/agy-review') {
             writeJson(response, 404, { error: 'Not found.' });
 
             return;
@@ -670,6 +785,35 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
 
         const authorization = request.headers.authorization ?? '';
         const token = authorization.replace(/^Bearer /, '');
+
+        if (path === '/agy-review') {
+            const reviewToken = authorization.startsWith('Bearer ') ? authorization.slice('Bearer '.length) : '';
+
+            readBody(request)
+                .then(async (body) => {
+                    // The turn is looked up after the body is read, so a turn released during the upload is refused.
+                    const turn = reviewTurns.get(reviewToken);
+
+                    if (turn === undefined || turn.isReleased) {
+                        writeJson(response, 401, { behavior: 'deny', message: TURN_ENDED_REASON, decision: 'deny', reason: TURN_ENDED_REASON });
+
+                        return;
+                    }
+
+                    await answerAgyReview(serverName, turn, body, response);
+                })
+                .catch((error: unknown) => {
+                    if (error instanceof BodyTooLargeError) {
+                        writeJson(response, 413, { error: 'The request body is too large.' });
+
+                        return;
+                    }
+
+                    writeJson(response, 500, { error: 'The request could not be read.' });
+                });
+
+            return;
+        }
 
         readBody(request)
             .then(async (body) => {
@@ -712,28 +856,39 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
         grantTurn(grant: LoopbackTurnGrant): LoopbackTurn {
             const token = randomBytes(32)
                 .toString('hex');
+            const reviewToken = randomBytes(32)
+                .toString('hex');
             const folderPrefix = join(turnRoot, 'cloudbot-turn-');
             const folder = mkdtempSync(folderPrefix);
             const mcpConfigPath = join(folder, 'mcp.json');
             const settingsPath = join(folder, 'settings.json');
-            const state: TurnState = { grant, calls: new Map(), refusedCalls: new Set(), preApprovedCalls: [], folder, fileMode, isReleased: false, controller: new AbortController() };
+            const state: TurnState = { grant, calls: new Map(), refusedCalls: new Set(), preApprovedCalls: [], folder, fileMode, reviewToken, isReleased: false, controller: new AbortController() };
             const headers = { Authorization: `Bearer ${token}` };
             const loopbackServer = { [serverName]: { type: 'http', url: `${baseUrl}/mcp`, headers, timeout: OWNER_CALL_TIMEOUT_MS } };
             const remoteNames = Object.keys(grant.remoteServers ?? {});
             const mcpConfig = { mcpServers: { ...grant.remoteServers, ...loopbackServer } };
-            // Every built-in and every MCP server is an ask rule, so the prompt tool decides each call.
-            const askRules = [...BUILTIN_TOOLS, ...Object.keys(TOOL_NAME_ALIASES), `mcp__${serverName}`, ...remoteNames.map(name => `mcp__${name}`)];
-            const settings = { permissions: { ask: askRules } };
 
             chmodSync(folder, folderMode);
+            // In Ask, the known built-ins are ask rules, and the PreToolUse hook makes every other tool of the CLI ask too.
+            // The MCP servers ask in every mode, since the loopback server runs a call only after its decision.
+            const asksEachBuiltIn = grant.asksEachBuiltIn !== false;
+            const builtInRules = asksEachBuiltIn ? [...BUILTIN_TOOLS, ...Object.keys(TOOL_NAME_ALIASES)] : [];
+            const askRules = [...builtInRules, `mcp__${serverName}`, ...remoteNames.map(name => `mcp__${name}`)];
+            const hooks = asksEachBuiltIn
+                ? { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: buildPreToolUseHookCommand(folder, fileMode) }] }] }
+                : undefined;
+            // The window holds for the main agent and for each of its subagents.
+            const settings = { permissions: { ask: askRules }, autoCompactWindow: CLAUDE_AUTO_COMPACT_WINDOW, ...(hooks === undefined ? {} : { hooks }) };
             const mcpText = JSON.stringify(mcpConfig);
             const settingsText = JSON.stringify(settings);
+            const agyReviewUrl = `${baseUrl}/agy-review`;
 
             writeFileSync(mcpConfigPath, mcpText, { mode: fileMode });
             writeFileSync(settingsPath, settingsText, { mode: fileMode });
             chmodSync(mcpConfigPath, fileMode);
             chmodSync(settingsPath, fileMode);
             turns.set(token, state);
+            reviewTurns.set(reviewToken, state);
 
             return {
                 folder,
@@ -773,14 +928,20 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
                 },
                 mcpUrl: `${baseUrl}/mcp`,
                 token,
+                agyReviewUrl,
+                agyReviewToken: reviewToken,
+                agyReviewEnvironment: {
+                    CLOUDBOT_AGY_REVIEW_URL: agyReviewUrl,
+                    CLOUDBOT_AGY_REVIEW_TOKEN: reviewToken,
+                },
                 release(): void {
-                    dropTurn(state, turns, token);
+                    dropTurn(state, turns, reviewTurns, token);
                 },
             };
         },
         close(): Promise<void> {
             turns.forEach((state, token) => {
-                dropTurn(state, turns, token);
+                dropTurn(state, turns, reviewTurns, token);
             });
 
             return new Promise((resolve, reject) => {

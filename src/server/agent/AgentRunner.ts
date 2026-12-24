@@ -13,7 +13,7 @@ interface AgentDefinition {
     effort?: string | undefined;
 }
 
-// A remote MCP server of the owner, written to the CLI as one entry of its MCP config.
+// A remote MCP server of the owner or the local ai-memory server, written to the CLI as one entry of its MCP config.
 type McpServerConfig
     = | { type?: 'stdio' | undefined; command: string; args?: string[] | undefined; env?: Record<string, string> | undefined }
         | { type: 'http' | 'sse'; url: string; headers?: Record<string, string> | undefined };
@@ -28,6 +28,8 @@ interface TurnImage {
 interface ToolCall {
     toolName: string;
     input: unknown;
+    // The CLI did not ask about this call. The hook of agy sends every call, so in Auto only the calls that always ask get a card.
+    isUnasked?: true;
 }
 
 // isAllowed false refuses the call. The reason goes to the model.
@@ -55,6 +57,7 @@ interface TurnRequest {
     // Helper agents the main turn can hand work to. Each has its own model and tools.
     agents?: Record<string, AgentDefinition>;
     systemPrompt?: string;
+    // Connected remote MCP servers and, on non-helper turns when available, the local ai-memory server under "memory".
     mcpServers?: Record<string, McpServerConfig>;
     // Bot tools served over the loopback MCP endpoint. The CLI calls them.
     tools?: LoopbackTool[];

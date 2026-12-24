@@ -11,8 +11,8 @@ interface TestSetup {
     setConnected: (providers: ProviderId[]) => void;
 }
 
-const NO_MODELS: ModelChoices = { chat: null, routines: null, review: null, browsing: null, documents: null, search: null, checkins: null, webhooks: null };
-const NO_EFFORTS: EffortChoices = { chat: null, routines: null, review: null, browsing: null, documents: null, search: null, checkins: null, webhooks: null };
+const NO_MODELS: ModelChoices = { chat: null, routines: null, browsing: null, documents: null, search: null, checkins: null, webhooks: null };
+const NO_EFFORTS: EffortChoices = { chat: null, routines: null, browsing: null, documents: null, search: null, checkins: null, webhooks: null };
 
 function setup(chatProvider: ProviderId = 'claude', connectedAtStart: ProviderId[] = ['claude', 'gemini', 'kimi']): TestSetup {
     const values = new Map<string, string>();
@@ -132,8 +132,6 @@ describe('WorkSettings', () => {
             .toBeDefined();
         expect(await workSettings.save('bot-1', 'routines', { provider: 'grok', model: null, effort: null }))
             .toBeDefined();
-        expect(await workSettings.save('bot-1', 'review', { provider: 'kimi', model: null, effort: null }))
-            .toBe('Review runs only on Claude, ChatGPT or Gemini.');
         expect((await workSettings.read('bot-1', 'routines')).followsChat)
             .toBe(true);
     });
@@ -181,14 +179,11 @@ describe('WorkSettings', () => {
         const { workSettings } = setup('claude', ['claude', 'kimi']);
         const summaries = await workSettings.describe('bot-1');
         const routines = summaries.find(summary => summary.kind === 'routines');
-        const review = summaries.find(summary => summary.kind === 'review');
 
         expect(summaries.map(summary => summary.kind))
             .toEqual(WORK_KINDS);
         expect(routines?.choosableProviders)
             .toEqual(['claude', 'kimi']);
-        expect(review?.choosableProviders)
-            .toEqual(['claude']);
     });
 
     it('offers the model options of each provider the owner may pick', async () => {
@@ -219,7 +214,7 @@ describe('WorkSettings', () => {
             .toBe('claude-opus-5-5');
     });
 
-    it('shows the chat model for work that runs on the chat, but not for a review', async () => {
+    it('shows a chosen model for that kind of work and the chat default for the others', async () => {
         const { workSettings } = setup();
 
         await workSettings.noteDefaultModel('claude', 'claude-opus-5-5');
@@ -227,11 +222,11 @@ describe('WorkSettings', () => {
 
         const summaries = await workSettings.describe('bot-1');
         const routines = summaries.find(summary => summary.kind === 'routines');
-        const review = summaries.find(summary => summary.kind === 'review');
+        const documents = summaries.find(summary => summary.kind === 'documents');
 
         expect(routines?.usedModel)
             .toBe('Sonnet');
-        expect(review?.usedModel)
+        expect(documents?.usedModel)
             .toBe('claude-opus-5-5');
     });
 });

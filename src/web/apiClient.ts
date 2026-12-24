@@ -457,12 +457,10 @@ type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 interface ModelSettings {
     chat: string | null;
     routines: string | null;
-    review: string | null;
     browsing: string | null;
     documents: string | null;
     chatEffort: EffortLevel | null;
     routinesEffort: EffortLevel | null;
-    reviewEffort: EffortLevel | null;
     browsingEffort: EffortLevel | null;
     documentsEffort: EffortLevel | null;
 }

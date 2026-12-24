@@ -6,7 +6,7 @@ import type { ProviderModelCatalog, ProviderModelCatalogs, ProviderModelOption }
 import { PROVIDER_LABELS, isProviderId } from './providerIds.ts';
 import type { ProviderId } from './providerIds.ts';
 
-const WORK_KINDS = ['search', 'browsing', 'documents', 'routines', 'checkins', 'webhooks', 'review'] as const;
+const WORK_KINDS = ['search', 'browsing', 'documents', 'routines', 'checkins', 'webhooks'] as const;
 
 type WorkKind = typeof WORK_KINDS[number];
 
@@ -55,12 +55,9 @@ const WORK_LABELS: Record<WorkKind, string> = {
     checkins: 'Check-ins',
     webhooks: 'Webhooks',
     routines: 'Routines',
-    review: 'Review',
     browsing: 'Browsing',
     documents: 'Documents',
 };
-// Only these have a one shot review model. The others stay out of the list instead of failing each review.
-const REVIEW_PROVIDERS: ProviderId[] = ['claude', 'chatgpt', 'gemini'];
 // What the menu offers until the claude CLI has listed its models: the aliases it takes, by name.
 const CLAUDE_MODELS: ProviderModelOption[] = MODEL_ALIASES.map(id => ({
     id,
@@ -112,11 +109,6 @@ class WorkSettings {
     // Returns the problem, or undefined when the change was saved. Nothing is saved when any part is refused.
     async save(botId: string, kind: WorkKind, change: WorkChange): Promise<string | undefined> {
         const { provider, model, effort } = change;
-
-        if (provider !== null && kind === 'review' && !REVIEW_PROVIDERS.includes(provider)) {
-            return 'Review runs only on Claude, ChatGPT or Gemini.';
-        }
-
         const problem = await this.checkChoice(botId, change);
 
         if (problem !== undefined) {
@@ -205,11 +197,6 @@ class WorkSettings {
             return { provider, followsChat, model: stored.model, effort: stored.effort };
         }
 
-        // A review should stay quick, so it does not take the model of a chat on another provider.
-        if (kind === 'review') {
-            return { provider, followsChat, model: null, effort: null };
-        }
-
         const chat = await this.readChat(botId, provider);
 
         return { provider, followsChat, model: chat.model, effort: chat.effort };
@@ -246,14 +233,14 @@ class WorkSettings {
     private async describeKind(botId: string, kind: WorkKind, chat: ChatChoice, connected: ProviderId[]): Promise<WorkKindSummary> {
         const choice = await this.readWith(botId, kind, connected);
         const options = choice.provider === 'claude' ? claudeModelOptions(choice.model, this.options.modelCatalogs?.get('claude')) : this.options.modelCatalogs?.get(choice.provider)?.models ?? [];
-        // With no model of its own, work on the chat's provider runs on the chat's model. A review runs on its own.
-        const usesChat = kind !== 'review' && choice.provider === chat.provider;
+        // With no model of its own, work on the chat's provider runs on the chat's model.
+        const usesChat = choice.provider === chat.provider;
         const defaultName = await this.defaultModelName(choice.provider);
         const usedModel = choice.model ?? (usesChat ? chat.model : null) ?? defaultName;
         const usedLabel = options.find(option => option.id === usedModel)?.label ?? usedModel;
         const canChooseModel = choice.provider === 'claude' || !choice.followsChat;
         const selectedOption = options.find(option => option.id === (choice.model ?? defaultName));
-        const choosable = this.choosableProviders(kind, connected);
+        const choosable = this.choosableProviders(connected);
 
         return {
             kind,
@@ -267,17 +254,17 @@ class WorkSettings {
             selectedEffort: choice.effort,
             modelOptions: canChooseModel ? options : [],
             effortOptions: !canChooseModel ? [] : selectedOption?.efforts ?? (choice.provider === 'claude' ? [...EFFORT_LEVELS] : []),
-            allowedProviders: kind === 'review' ? REVIEW_PROVIDERS : null,
+            allowedProviders: null,
             choosableProviders: choosable,
             providerModels: this.providerModelsOf(choosable),
         };
     }
 
-    // The providers the owner may pick for a kind: available and signed in, and for a review only one that reviews.
-    private choosableProviders(kind: WorkKind, connected: ProviderId[]): ProviderId[] {
+    // The providers the owner may pick for a kind: available and signed in.
+    private choosableProviders(connected: ProviderId[]): ProviderId[] {
         const available = this.options.available();
 
-        return available.filter(provider => connected.includes(provider) && (kind !== 'review' || REVIEW_PROVIDERS.includes(provider)));
+        return available.filter(provider => connected.includes(provider));
     }
 
     // The model options each of these providers offers, keyed by provider id.
@@ -318,5 +305,5 @@ class WorkSettings {
     }
 }
 
-export { CLAUDE_MODELS, REVIEW_PROVIDERS, WORK_KINDS, WorkSettings, claudeModelOptions };
+export { CLAUDE_MODELS, WORK_KINDS, WorkSettings, claudeModelOptions };
 export type { WorkChange, WorkChoice, WorkKind, WorkSettingsOptions };

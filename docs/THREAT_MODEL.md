@@ -23,7 +23,7 @@ links to it instead of repeating it. To report a problem, read the
 The main threat is prompt injection. Text that the bot reads can talk it into
 acting against the owner. CloudBot assumes this will sometimes work. So the
 protections sit outside the model: separate Unix users, the vault, proxies, an
-address gate, a command floor and owner approvals.
+address gate and owner approvals.
 
 ### Message labels
 
@@ -49,8 +49,7 @@ needs the session cookie.
 | Vault and proxies | The bot reading the API key, the GitHub token, app tokens and the secrets it asked for | The bot using those proxies |
 | Address gate | The browser, page watches and connected apps reaching private addresses | The bot's shell and the CLI's own WebFetch tool |
 | Owner rules | Tools the owner named in a block rule | Intent that no tool name captures |
-| Command floor | A fixed list of destructive commands and reads of the vault files | Commands built at run time |
-| Review agent | Calls a model judges unsafe. Sends, purchases and bookings always ask. | A model that is fooled |
+| Permission check of the provider | What the CLI of the provider judges unsafe, in Ask and Auto | A model that is fooled, and everything in YOLO |
 | Owner approval | Any call that waits for the owner | An owner who approves without reading |
 | Turn limits | Runaway time, steps and spending | Anything, while the limits are unset. That is the default. |
 
@@ -103,10 +102,8 @@ both. Local mode is for development.
 - The bot gets your environment, minus every `ANTHROPIC_` variable and
   `CLAUDE_CODE_OAUTH_TOKEN`. Other tokens in your environment reach it.
 - The vault files are in the data folder, which your account can read. The vault
-  keeps nothing from the bot here. Only the floor, which refuses commands that
-  name `vault.key` or `vault.json`, stands in the way.
-- The floor protects the Docker data folders by their fixed paths. It does not
-  guard your own data folder against a delete.
+  keeps nothing from the bot here, and CloudBot refuses no command that reads
+  or deletes them.
 - CloudBot's Claude login lives in `<data dir>/claude-config`, so it never
   replaces the login of your own Claude Code.
 - The browser tools use an installed Chrome, Chromium or Edge with its own
@@ -168,18 +165,16 @@ addresses out of the collection that the bot may use.
 
 Accepted limit, shared with `browser_type_secret`. Once a value is typed, it sits in the field of
 the page. Chromium runs as `bot` and listens for DevTools on `127.0.0.1:9222`, so a shell command
-of the bot could read the field through that port. Such a command still goes through the tool call
-review, and the owner approved the login and the site first. The fill keeps the value out of the
+of the bot could read the field through that port. The owner
+approved the login and the site first. The fill keeps the value out of the
 chat, the tool results and the logs. It does not hide it from a bot that sets out to read the page.
 The same holds for the desktop tools. They act on the whole screen as `bot`, so they can open
-Chromium's own menus too. Each click, key and typing is reviewed, and typed text passes the same
-command floor as a shell command. See [Desktop tools](ARCHITECTURE.md#desktop-tools).
+Chromium's own menus too. See [Desktop tools](ARCHITECTURE.md#desktop-tools).
 
 The subscription login is not in the vault. Each provider's CLI keeps it in the
 home of the `bot` user. CloudBot never reads, copies or stores it. The bot
-runs as the same user, so in Docker its shell can read those files. A tool call
-that names a CLI's sign-in or config folder is refused before the review, but
-this is a text match, and a path built at run time is not caught.
+runs as the same user, so in Docker its shell can read those files. CloudBot
+does not refuse a call that names those folders.
 
 ## What stops the bot from doing harm
 
@@ -198,62 +193,19 @@ can propose a change with a tool, and the owner approves it. A rule that names
 no tool is advice to the model and not a barrier. A misspelled tool name blocks
 nothing. See [Owner rules](ARCHITECTURE.md#owner-rules).
 
-CloudBot also always disallows the CLI built-ins that operate separate CLI
-services. The list covers `CronCreate`, `CronDelete`, `CronList`,
-`ScheduleWakeup`, `RemoteTrigger`, `PushNotification`, `SendMessage`,
-`ListAgents`, `Workflow`, `Monitor`, `EnterWorktree`, `ExitWorktree`,
-`DesignSync`, `ReportFindings`, `TaskStop`, `NotebookEdit`, `PowerShell` and
-`Skill`. The same fixed list reaches every main turn and helper agent. Owner
-blocks are added to it. CloudBot's own shell, file, web, helper and MCP tools
-stay available under their existing review rules. CLI skills are not loaded by
-CloudBot.
+CloudBot takes no other tool of the CLI away. The bot can use every tool its CLI offers.
 
-### Command floor
+### Permission check
 
-Before any rule, approval or model, a fixed floor refuses a short list of
-commands. It cannot be lifted by a rule, an approval or a model choice. It
-refuses:
+CloudBot does not judge calls with a model of its own and refuses no command. The CLI of the
+provider does that check, and the owner picks how strict it is per bot: Ask, Auto or YOLO. A
+question of the CLI becomes a card for the owner. Connector tools with a word such as send,
+buy or pay, shell commands that mail or post data out, and a few CloudBot tools ask in Ask
+and Auto. In YOLO nothing is checked. agy in Auto runs everything except those. See
+[How a call is decided](ARCHITECTURE.md#how-a-call-is-decided).
 
-- A recursive delete of the disk root, the homes or the CloudBot data folders.
-- A format of a disk, or a write to a disk device.
-- A fork bomb.
-- Stopping, disabling or editing the CloudBot service or container.
-- Any write into `/etc/systemd/system`.
-- Any read, copy or search of the vault files.
-
-The floor is a floor and not a shell parser. See
-[Command floor](ARCHITECTURE.md#command-floor) for the full list and for what it
-does not see.
-
-### Review agent
-
-After the floor, `classifyToolCall` sorts the call:
-
-- Reading tools, tools that only change the bot's own profile or ask the owner
-  for something, and handing work to a helper run without a review. Each helper
-  call is reviewed on its own.
-- A connector tool whose name has a word like send, reply, purchase, buy, pay,
-  checkout, book or order always asks the owner. So does a `Bash` command that
-  mails or posts data out, and a call with an input over 10000 characters.
-- A few CloudBot tools always ask the owner: allowing a private host, connecting
-  an app, creating or deleting a bot, creating or changing an integration,
-  changing a rule and changing a limit.
-- Every other call goes to the review model.
-
-The review model is one call with no tools, no settings files, no saved session
-and one turn. It sees the call, the owner rules and the last six chat lines.
-Webhook bodies, page watches and messages from other bots are labeled as not the
-owner. It answers with a category and a decision. A purchase or a booking
-always becomes a question for the owner. A message, a remote write or a system
-change runs when the owner asked for it in their own chat message, and asks
-otherwise. An answer that is not valid sends the question to the owner. When
-Claude is not signed in, the review runs on Codex with the ChatGPT sign-in in a
-read-only turn that never asks, and then on agy as the bot user, whose hook
-refuses every tool. When no review model answers in 60 seconds, the call runs.
-This is a deliberate trade: without any review model, prompt injection is
-stopped only by the command floor, the always-ask tools and the sensitive data
-check. See
-[Review agent](ARCHITECTURE.md#review-agent).
+This is a deliberate trade. A command that deletes the home of the bot or its workspaces is
+stopped only by the provider's check. The vault stays closed to the bot by Unix users in Docker.
 
 ### Owner approval
 
@@ -390,8 +342,8 @@ These are accepted today. A report about one of them is out of scope in the
 
 - The shell is not behind the address gate. It can reach whatever the container
   can reach, such as private networks and the provider's metadata address. The
-  CLI's WebFetch tool is not behind the gate either. Both go through the review
-  like other tools.
+  CLI's WebFetch tool is not behind the gate either. Both follow the
+  Permissions choice of the bot.
 - All bots share one Unix account. They can read each other's workspaces, the
   upload folders, the Chromium profile and the environment of each other's
   shell. One bot can use another bot's GitHub access for reads. Only writes ask
@@ -407,29 +359,21 @@ These are accepted today. A report about one of them is out of scope in the
   limits count the spending that the Claude CLI reports. Other providers have
   no spending limit yet.
 - A provider CLI other than Claude decides which of its tools ask first. Its
-  questions are reviewed, but a tool that the CLI runs without asking is not
+  questions reach the owner, but a tool that the CLI runs without asking is not
   seen. Mistral Vibe and opencode are set to ask for every tool.
 - The memory of a bot is `MEMORY.md` in its workspace, and the bot writes it.
   Text from a web page can end up there and come back in later turns.
 
 ### The checks
 
-- The floor does not see commands built at run time, such as variables,
-  `$(...)` or encoded text. It does not read a script piped into a shell. It
-  also refuses some harmless commands. See
-  [Command floor](ARCHITECTURE.md#command-floor).
-- The review is a model reading text that the bot wrote. It can be wrong or
-  misled. The always-ask rule for connectors is a name and pattern check and not
-  a proof.
-- A card for a call that the model reviewed shows one sentence. The model wrote
-  it, and the owner does not see the raw input. The cards listed under
-  [Owner approval](#owner-approval) show the whole content.
+- The always-ask rule for connectors is a name and pattern check and not a proof.
+- A card for a question of the CLI shows the tool and its input. An input too long to
+  show is named as such on the card.
 - An approved script of an integration can send its secret to any address it can
   reach. The runner has more limits, listed in
   [API integrations](ARCHITECTURE.md#api-integrations), and it has not been run
   end to end on a real host.
-- The spending limit holds the agent and the review agent separately, so a turn
-  can spend up to twice the limit. Secure input does not pause the time limit.
+- Secure input does not pause the time limit.
 - These rest on the CLI documentation and were not checked against a live CLI:
   that the CLI enforces `disallowedTools` inside a helper agent, and that
   helper calls reach the approval route.

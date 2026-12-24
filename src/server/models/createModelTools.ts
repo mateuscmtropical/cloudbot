@@ -17,7 +17,7 @@ interface ModelToolResult {
 
 const MODELS_SET_TOOL_NAME = 'models_set';
 const MODELS_SET_TOOL_FULL_NAME = `mcp__${PROFILE_SERVER_NAME}__${MODELS_SET_TOOL_NAME}`;
-const MODELS_SET_DESCRIPTION = 'Change the model and effort the owner picked for your work. Pass only the fields the owner asked to change. On Claude, chat, routines, checkins, webhooks and review take a model alias (haiku, sonnet, opus or fable) or a full claude- model id. search, browsing and documents take the same, and they also take null for no helper. Pass null for the default model. Claude effort fields take low, medium, high, xhigh or max, and null for the default. On another provider, chat takes one exact model ID from that provider\'s advertised model list, and chatEffort takes one effort advertised for the selected model. A provider with no advertised models keeps its default. When the owner changes a model without naming an effort, keep a saved effort if that model offers it, and otherwise use the provider default effort. Do not ask the owner follow-up questions when a default works.';
+const MODELS_SET_DESCRIPTION = 'Change the model and effort the owner picked for your work. Pass only the fields the owner asked to change. On Claude, chat, routines, checkins and webhooks take a model alias (haiku, sonnet, opus or fable) or a full claude- model id. search, browsing and documents take the same, and they also take null for no helper. Pass null for the default model. Claude effort fields take low, medium, high, xhigh or max, and null for the default. On another provider, chat takes one exact model ID from that provider\'s advertised model list, and chatEffort takes one effort advertised for the selected model. A provider with no advertised models keeps its default. When the owner changes a model without naming an effort, keep a saved effort if that model offers it, and otherwise use the provider default effort. Do not ask the owner follow-up questions when a default works.';
 
 const MODEL_FIELD = z.string()
     .nullable()
@@ -30,7 +30,6 @@ const MODELS_SET_SHAPE = {
     routines: MODEL_FIELD,
     checkins: MODEL_FIELD,
     webhooks: MODEL_FIELD,
-    review: MODEL_FIELD,
     search: MODEL_FIELD,
     browsing: MODEL_FIELD,
     documents: MODEL_FIELD,
@@ -38,7 +37,6 @@ const MODELS_SET_SHAPE = {
     routinesEffort: EFFORT_FIELD,
     checkinsEffort: EFFORT_FIELD,
     webhooksEffort: EFFORT_FIELD,
-    reviewEffort: EFFORT_FIELD,
     searchEffort: EFFORT_FIELD,
     browsingEffort: EFFORT_FIELD,
     documentsEffort: EFFORT_FIELD,
@@ -99,7 +97,6 @@ function describeChoices(choices: ModelChoices, efforts: EffortChoices): string 
         `routines ${describeKind(choices.routines, efforts.routines, 'default model')}`,
         `checkins ${describeKind(choices.checkins, efforts.checkins, 'routines model')}`,
         `webhooks ${describeKind(choices.webhooks, efforts.webhooks, 'routines model')}`,
-        `review ${describeKind(choices.review, efforts.review, 'default model')}`,
         `search ${describeKind(choices.search, efforts.search, 'no helper')}`,
         `browsing ${describeKind(choices.browsing, efforts.browsing, 'no helper')}`,
         `documents ${describeKind(choices.documents, efforts.documents, 'no helper')}`,

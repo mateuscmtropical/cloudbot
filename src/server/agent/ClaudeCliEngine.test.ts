@@ -80,6 +80,9 @@ function makeLoopback(): { loopback: LoopbackToolServer; grants: LoopbackTurnGra
         allowCall: () => undefined,
         mcpUrl: 'http://127.0.0.1:1/mcp',
         token: 'fake-token',
+        agyReviewUrl: 'http://127.0.0.1:1/agy-review',
+        agyReviewToken: 'fake-review-token',
+        agyReviewEnvironment: {},
         release(): void {
             releases += 1;
         },
@@ -214,13 +217,12 @@ describe('buildCliArguments', () => {
             .toEqual(['--add-dir', '/uploads']);
     });
 
-    it('lists only the built-in tools the server knows, and hides the prompt tool from the model', () => {
+    it('does not restrict built-in tools with --tools, and hides the prompt tool from the model', () => {
         const args = buildCliArguments(makeRequest(), files);
-        const tools = args[args.indexOf('--tools') + 1] ?? '';
         const disallowedToolIndex = args.indexOf('--disallowedTools');
 
-        expect(tools.split(','))
-            .toEqual(['Bash', 'Edit', 'Glob', 'Grep', 'Read', 'Task', 'WebFetch', 'WebSearch', 'Write']);
+        expect(args)
+            .not.toContain('--tools');
         expect(args.slice(disallowedToolIndex + 1))
             .toEqual(['mcp__cloudbot__approve', ...buildCliDisallowedTools([])]);
     });
@@ -810,6 +812,9 @@ describe('ClaudeCliEngine process handling', () => {
                 allowCall: () => undefined,
                 mcpUrl: 'http://127.0.0.1:1/mcp',
                 token: 'fake-token',
+                agyReviewUrl: 'http://127.0.0.1:1/agy-review',
+                agyReviewToken: 'fake-review-token',
+                agyReviewEnvironment: {},
                 release: () => undefined,
             }),
             close: () => Promise.resolve(),

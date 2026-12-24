@@ -4,7 +4,6 @@ import { GITHUB_SITE } from '../../shared/githubToken.ts';
 import type { BotSecrets } from '../secrets/BotSecrets.ts';
 import { GITHUB_TOKEN_NAME } from '../secrets/serverOnlySecretNames.ts';
 import { hasHiddenCode } from '../text/isHiddenCode.ts';
-import { findSensitiveRefusal } from '../sensitive/sensitiveNumbers.ts';
 
 const GITHUB_GIT_ORIGIN = 'https://github.com';
 const GITHUB_API_ORIGIN = 'https://api.github.com';
@@ -399,14 +398,6 @@ function classifyGithubRequest(method: string, requestTarget: string, body: Buff
 
     if (gitMatch?.groups !== undefined) {
         return classifyGit(method, target, gitMatch.groups, body);
-    }
-
-    // A card, CPF or SSN number in the body is never sent to GitHub, whatever the address or the method.
-    const bodyText = body.toString('utf8');
-    const sensitiveRefusal = findSensitiveRefusal(bodyText);
-
-    if (sensitiveRefusal !== undefined) {
-        return refuse(sensitiveRefusal, FORBIDDEN_STATUS);
     }
 
     if (target.pathname === GRAPHQL_PATH) {

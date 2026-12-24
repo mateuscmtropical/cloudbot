@@ -1,8 +1,8 @@
 import type { ToolCall, ToolCallDecision } from '../agent/AgentRunner.ts';
 import type { ChatMessage, ChoiceBody } from '../../shared/chatTypes.ts';
-import { findSensitiveOutboundRefusal } from '../sensitive/guardOutboundCall.ts';
 import type { AuditNote } from '../logs/ActionLog.ts';
-import { checkCommandFloor } from './commandFloor.ts';
+
+type PermissionMode = 'auto' | 'ask' | 'yolo';
 
 type ToolCallVerdict
     = | { decision: 'allow' }
@@ -13,9 +13,8 @@ type ToolCallVerdict
         | { decision: 'deny'; reason: string };
 
 // Decides what happens to one tool call. A throw is treated as ask.
-// The signal is the turn's. A review that the turn no longer needs can be stopped with it.
-// The channel id is set for a channel turn. The review then reads the channel, not the bot's own chat.
-type ToolCallReviewer = (botId: string, call: ToolCall, signal?: AbortSignal, channelId?: string) => Promise<ToolCallVerdict>;
+// The permission mode decides whether the call runs or waits for the owner.
+type ToolCallReviewer = (botId: string, call: ToolCall, signal?: AbortSignal, channelId?: string, permissionMode?: PermissionMode) => Promise<ToolCallVerdict>;
 
 // How the gate talks to the chat. close sets the chosen option and returns the stored message.
 interface ApprovalChat {
@@ -100,27 +99,22 @@ class ApprovalGate {
     }
 
     // Every decision about a tool call passes here. The audit note, when given, gets who decided and why for the action log.
-    async review(botId: string, call: ToolCall, signal: AbortSignal, channelId?: string, audit: AuditNote = {}): Promise<ToolCallDecision> {
-        // Checked before the reviewer and the classifier, so no engine can send a card, CPF or SSN number out unseen.
-        const sensitiveRefusal = findSensitiveOutboundRefusal(call.toolName, call.input);
-
-        if (sensitiveRefusal !== undefined) {
-            Object.assign(audit, { decision: 'blocked', decidedBy: 'block list', reason: sensitiveRefusal });
-
-            return { isAllowed: false, reason: sensitiveRefusal };
-        }
-
-        const verdict = await this.readVerdict(botId, call, signal, channelId);
+    async review(
+        botId: string,
+        call: ToolCall,
+        signal: AbortSignal,
+        channelId?: string,
+        audit: AuditNote = {},
+        permissionMode?: PermissionMode,
+    ): Promise<ToolCallDecision> {
+        const verdict = await this.readVerdict(botId, call, signal, channelId, permissionMode);
 
         if (verdict.decision === 'allow') {
             return { isAllowed: true };
         }
 
         if (verdict.decision === 'deny') {
-            // The command floor is the block list. Any other refusal comes from the review agent or a card builder.
-            const isBlocked = checkCommandFloor(call) !== undefined;
-
-            Object.assign(audit, { decision: isBlocked ? 'blocked' : 'refused', decidedBy: isBlocked ? 'block list' : 'review agent', reason: verdict.reason });
+            Object.assign(audit, { decision: 'refused', decidedBy: 'approval check', reason: verdict.reason });
 
             return { isAllowed: false, reason: verdict.reason };
         }
@@ -162,9 +156,17 @@ class ApprovalGate {
         }
     }
 
-    private async readVerdict(botId: string, call: ToolCall, signal: AbortSignal, channelId?: string): Promise<ToolCallVerdict> {
+    private async readVerdict(
+        botId: string,
+        call: ToolCall,
+        signal: AbortSignal,
+        channelId?: string,
+        permissionMode?: PermissionMode,
+    ): Promise<ToolCallVerdict> {
         try {
-            return await this.reviewer(botId, call, signal, channelId);
+            return permissionMode === undefined
+                ? await this.reviewer(botId, call, signal, channelId)
+                : await this.reviewer(botId, call, signal, channelId, permissionMode);
         } catch {
             // A reviewer that fails must not let the call through, so the owner decides. The card shows the whole call,
             // or says it is too long, so the owner never approves a call they cannot read.
@@ -254,4 +256,4 @@ class ApprovalGate {
 }
 
 export { ApprovalGate, DEFAULT_APPROVAL_TIMEOUT_MS, buildApprovalBody };
-export type { ApprovalChat, ApprovalGateOptions, ToolCallReviewer, ToolCallVerdict };
+export type { ApprovalChat, ApprovalGateOptions, PermissionMode, ToolCallReviewer, ToolCallVerdict };

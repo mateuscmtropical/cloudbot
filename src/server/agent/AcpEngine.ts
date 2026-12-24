@@ -12,9 +12,12 @@ import type { AgentRunner, ToolCall, ToolCallDecision, TurnRequest } from './Age
 import { signalProcessTree } from './ClaudeCliEngine.ts';
 import type { SignalAction, SpawnFunction } from './ClaudeCliEngine.ts';
 import type { LoopbackToolServer, LoopbackTurn } from './createLoopbackToolServer.ts';
+import { AI_MEMORY_SERVER_NAME, normalizeAiMemoryToolCall } from '../../shared/aiMemory.ts';
 import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 import { prepareAgentWorkspace } from './prepareAgentWorkspace.ts';
 import { readAcpModelCatalog } from './readAcpModelCatalog.ts';
+import { readRecord, readString, toReviewedCall } from './reviewAcpCall.ts';
+import type { AcpToolCall } from './reviewAcpCall.ts';
 import { childPath } from '../childEnvironment.ts';
 import { readCliCommands, readCommandName } from '../providers/cliCommands.ts';
 import type { ProviderModelCatalog, ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
@@ -28,9 +31,6 @@ interface AcpEngineOptions {
     args: string[];
     // The HOME of the agent for a bot. CloudBot owns the folder, and the agent keeps its sign-in and config there.
     homeFor: (botId: string) => string;
-    // Folders the agent loads its sign-in and config from, as absolute paths or folder names such as .gemini. A question
-    // that names one is refused without a review, since a write there could run a program without a review next turn.
-    protectedFolders?: string[] | undefined;
     // The session mode that asks before each tool, for an agent whose default mode accepts some calls by itself.
     askModeId?: string | undefined;
     // The session modes of the owner's other choices, for a CLI that takes them over ACP. Others read CLOUDBOT_PERMISSION_MODE in docker/cloudbot-provider.
@@ -74,17 +74,6 @@ interface AcpMessage {
     error?: { message?: string };
 }
 
-interface AcpToolCall {
-    toolCallId?: string;
-    title?: string;
-    kind?: string | null;
-    name?: string;
-    status?: string;
-    rawInput?: unknown;
-    locations?: { path?: string }[];
-    content?: unknown;
-}
-
 interface AcpPermissionOption {
     optionId: string;
     kind: string;
@@ -114,35 +103,7 @@ const COMPACT_COMMAND = 'compact';
 const SELF_APPROVING_MODE = /yolo|auto|accept|bypass|allow|trust/i;
 const CANCEL_GRACE_MS = 8000;
 const PRIVATE_FOLDER_MODE = 0o700;
-// The input fields that hold the text a file edit writes, not a path or a command.
-const EDIT_TEXT_FIELDS = new Set(['content', 'text', 'new_string', 'old_string', 'newText', 'oldText', 'new_str', 'old_str']);
 const REVIEW_FAILED_REASON = 'CloudBot could not review this call, so it was refused.';
-
-function readRecord(value: unknown): Record<string, unknown> {
-    return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {};
-}
-
-function readString(record: Record<string, unknown>, ...names: string[]): string | undefined {
-    const found = names.map(name => record[name])
-        .find(value => typeof value === 'string');
-
-    return typeof found === 'string' ? found : undefined;
-}
-
-// The text a question shows, such as Kimi's "Requesting approval to Running: <command>". Some agents put the command
-// only there. A diff gives its path, not its text.
-function readContentText(toolCall: AcpToolCall): string | undefined {
-    const items = Array.isArray(toolCall.content) ? toolCall.content as unknown[] : [];
-    const texts = items.map((item) => {
-        const record = readRecord(item);
-        const inner = readRecord(record.content);
-
-        return record.type === 'diff' ? readString(record, 'path') : readString(inner, 'text');
-    })
-        .filter(text => text !== undefined);
-
-    return texts.length === 0 ? undefined : texts.join('\n');
-}
 
 // Agents that send no kind, or `other`, name the tool in the title, such as Kimi's Bash or Write.
 const KIND_BY_TITLE: Record<string, string> = {
@@ -153,33 +114,6 @@ const KIND_BY_TITLE: Record<string, string> = {
     fetchurl: 'fetch', web_fetch: 'fetch',
 };
 
-// The ACP tool kind decides which CloudBot rule reviews the call, so the command floor checks commands and paths
-// the same way as for Claude. A kind the engine does not know is reviewed under its own name, with all it shows.
-function toReviewedCall(toolCall: AcpToolCall): ToolCall {
-    const input = readRecord(toolCall.rawInput);
-    const path = toolCall.locations?.[0]?.path ?? readString(input, 'path', 'file_path', 'filePath', 'filepath', 'absolute_path', 'abs_path', 'file');
-    const title = toolCall.title ?? '';
-    const shown = readContentText(toolCall);
-
-    switch (toolCall.kind) {
-        case 'execute':
-            return { toolName: 'Bash', input: { command: readString(input, 'command', 'cmd', 'script') ?? shown ?? title } };
-        case 'edit':
-            return { toolName: 'Write', input: { ...input, file_path: path ?? shown ?? '' } };
-        case 'delete':
-            return { toolName: 'Bash', input: { command: `rm -- ${path ?? shown ?? title}` } };
-        case 'move':
-            return { toolName: 'Bash', input: { command: `mv -- ${shown ?? title}` } };
-        case 'read':
-            return { toolName: 'Read', input: { file_path: path ?? shown ?? title } };
-        case 'search':
-            return { toolName: 'Grep', input: { pattern: readString(input, 'pattern', 'query') ?? shown ?? title, ...(path === undefined ? {} : { path }) } };
-        case 'fetch':
-            return { toolName: 'WebFetch', input: { url: readString(input, 'url') ?? shown ?? title } };
-        default:
-            return { toolName: `acp__${toolCall.name ?? 'other'}`, input: { title, input, ...(shown === undefined ? {} : { shown }) } };
-    }
-}
 // Agents name an MCP tool after its server, in a form that differs by agent, such as cloudbot_name, mcp_cloudbot_name or cloudbot-name.
 // The CloudBot tool server reviews each of these calls with its real name, so the permission question for one needs no second review.
 function isOwnToolCall(toolCall: AcpToolCall, ownToolNames: string[]): boolean {
@@ -187,6 +121,21 @@ function isOwnToolCall(toolCall: AcpToolCall, ownToolNames: string[]): boolean {
         .replaceAll(/[^a-z0-9]+/g, '_'));
 
     return ownToolNames.some(ownName => shownNames.some(shown => shown.includes(`cloudbot_${ownName}`)));
+}
+
+// Normalizes an ACP MCP call targeting the memory server to mcp__memory__<tool> so classifyToolCall applies the same
+// five-tool skip list on ACP providers as on Claude, Codex and agy.
+function readAcpMemoryToolCall(toolCall: AcpToolCall): ToolCall | undefined {
+    const candidate = toolCall.name !== undefined && toolCall.name.trim() !== '' ? toolCall.name : toolCall.title;
+
+    if (candidate === undefined || candidate.trim() === '') {
+        return undefined;
+    }
+
+    const name = candidate.trim();
+    const input = readRecord(toolCall.rawInput);
+
+    return normalizeAiMemoryToolCall(name, input);
 }
 
 // Some agents send an unset field as null, which must not replace what an earlier update said.
@@ -223,38 +172,6 @@ function withKind(toolCall: AcpToolCall): AcpToolCall {
     const kind = byTitle ?? (command === undefined ? undefined : 'execute');
 
     return kind === undefined ? toolCall : { ...toolCall, kind };
-}
-
-function escapeForPattern(text: string): string {
-    return text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-// This is a floor, not a parser. A path the command builds at run time gets past it, and the review still sees it.
-function namesProtectedFolder(toolCall: AcpToolCall, protectedFolders: string[]): boolean {
-    // The text a file edit writes is left out, so a README line or a .gitignore entry that names a folder is reviewed.
-    const rawInput = readRecord(toolCall.rawInput);
-    const kept = Object.entries(rawInput)
-        .filter(([name]) => !EDIT_TEXT_FIELDS.has(name));
-    const input = Object.fromEntries(kept);
-    const named = { title: toolCall.title, locations: toolCall.locations, input, shown: readContentText(toolCall) };
-    const text = JSON.stringify(named)
-        .replaceAll('\\\\', '/')
-        // Escaped line breaks and tabs in the JSON text separate words as spaces do.
-        .replaceAll(/\\[nrt]/g, ' ')
-        .toLowerCase();
-
-    return protectedFolders.some((folder) => {
-        const name = folder.toLowerCase();
-
-        if (name.startsWith('/')) {
-            return text.includes(name);
-        }
-
-        // A bare name matches unless a word character, a dot or a dash touches it, so `>.gemini/a` and `cd .gemini;` match.
-        const pattern = new RegExp(`(?<![\\w.-])${escapeForPattern(name)}(?![\\w-])`);
-
-        return pattern.test(text);
-    });
 }
 
 // The current mode of a new or loaded session, from its modes or its mode config option.
@@ -349,9 +266,15 @@ class AcpEngine implements AgentRunner {
 
         const tools = request.tools ?? [];
         const reviewToolCall = request.reviewToolCall ?? ((): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: false, reason: REVIEW_FAILED_REASON }));
-        const toolTurn = this.options.loopback === undefined || tools.length === 0
+        const toolTurn = this.options.loopback === undefined
             ? undefined
-            : this.options.loopback.grantTurn({ tools, reviewToolCall, disallowedTools: request.disallowedTools, offersPromptTool: false, reviewsEachCall: true });
+            : this.options.loopback.grantTurn({
+                    tools,
+                    reviewToolCall,
+                    disallowedTools: request.disallowedTools,
+                    offersPromptTool: false,
+                    reviewsEachCall: true,
+                });
 
         try {
             yield* this.runProcess(request, toolTurn, reviewToolCall, 'turn');
@@ -414,7 +337,15 @@ class AcpEngine implements AgentRunner {
         }
 
         const permissionMode = request.permissionMode ?? 'ask';
-        const environment = { PATH: childPath(), ...this.options.environment, ...request.extraEnvironment, CLOUDBOT_PERMISSION_MODE: permissionMode, ...(home === undefined ? {} : { HOME: home }) };
+        const agyReviewEnvironment = toolTurn === undefined ? {} : toolTurn.agyReviewEnvironment;
+        const environment = {
+            PATH: childPath(),
+            ...this.options.environment,
+            ...request.extraEnvironment,
+            ...agyReviewEnvironment,
+            CLOUDBOT_PERMISSION_MODE: permissionMode,
+            ...(home === undefined ? {} : { HOME: home }),
+        };
         const spawnFunction = launch?.spawnFunction ?? this.options.spawnFunction ?? spawn;
         const signalChild = this.options.signalProcess ?? launch?.signalProcess ?? ((target: ChildProcess, action: SignalAction) => {
             signalProcessTree(target, action, undefined);
@@ -460,6 +391,8 @@ class AcpEngine implements AgentRunner {
         let isSendingRules = false;
         // A command such as compact can end without a word. The chat then says that it ran.
         let hasOutput = false;
+        // True only after the session attaches the local memory MCP server over HTTP.
+        let hasMemoryServer = false;
         // Takes the messages the owner sends while the prompt runs. Unset when the agent has no way for that.
         let midTurn: AcpInbox | undefined;
         const commandsListed = Promise.withResolvers<true>();
@@ -534,18 +467,20 @@ class AcpEngine implements AgentRunner {
             }
 
             const isOverLimit = request.maxSteps !== undefined && permissionCount > request.maxSteps;
-            const isProtected = namesProtectedFolder(toolCall, this.options.protectedFolders ?? []);
-            const reviewed = toReviewedCall(toolCall);
+            const baseReviewed = toReviewedCall(toolCall);
+            const memoryCall = hasMemoryServer && baseReviewed.toolName.startsWith('acp__')
+                ? readAcpMemoryToolCall(toolCall)
+                : undefined;
+            const reviewed = memoryCall ?? baseReviewed;
             const review = (): Promise<ToolCallDecision> => {
                 const reviewing = reviewToolCall(reviewed, reviewController.signal)
                     .catch(() => ({ isAllowed: false as const, reason: REVIEW_FAILED_REASON }));
 
                 return withTimeout(reviewing, this.options.reviewTimeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS, { isAllowed: false, reason: REVIEW_FAILED_REASON });
             };
-            const refusal = isOverLimit ? 'The step limit was reached.' : 'This call names a folder that holds the sign-in or config of the agent.';
             const ownToolNames = (request.tools ?? []).map(tool => tool.name);
             const isOwnTool = reviewed.toolName.startsWith('acp__') && isOwnToolCall(toolCall, ownToolNames);
-            const decision: ToolCallDecision = isOverLimit || isProtected ? { isAllowed: false, reason: refusal } : isOwnTool ? { isAllowed: true } : await review();
+            const decision: ToolCallDecision = isOverLimit ? { isAllowed: false, reason: 'The step limit was reached.' } : isOwnTool ? { isAllowed: true } : await review();
             const optionId = pickOption(options, decision.isAllowed && !request.abortSignal.aborted);
 
             // Without a matching option the question is cancelled, which the agent treats as a refusal.
@@ -609,7 +544,9 @@ class AcpEngine implements AgentRunner {
 
                 remember(toolCall);
                 hasOutput = true;
-                const reviewed = toReviewedCall(toolCall);
+                const merged = toolCall.toolCallId === undefined ? toolCall : (knownCalls.get(toolCall.toolCallId) ?? toolCall);
+                const baseReviewed = toReviewedCall(merged);
+                const reviewed = (hasMemoryServer && baseReviewed.toolName.startsWith('acp__') ? readAcpMemoryToolCall(merged) : undefined) ?? baseReviewed;
 
                 push({ type: 'tool_started', toolUseId: toolCall.toolCallId ?? '', toolName: reviewed.toolName, input: reviewed.input });
 
@@ -745,9 +682,25 @@ class AcpEngine implements AgentRunner {
             const canLoad = capabilities.loadSession === true;
             const canHttpMcp = readRecord(capabilities.mcpCapabilities).http === true;
             const canImage = readRecord(capabilities.promptCapabilities).image === true;
-            const mcpServers = toolTurn !== undefined && canHttpMcp
-                ? [{ type: 'http', name: PROFILE_SERVER_NAME, url: toolTurn.mcpUrl, headers: [{ name: 'Authorization', value: `Bearer ${toolTurn.token}` }] }]
+            const memoryServerConfig = request.mcpServers?.[AI_MEMORY_SERVER_NAME];
+            const memoryMcpServer = purpose === 'turn' && canHttpMcp && memoryServerConfig?.type === 'http'
+                ? [{
+                        type: 'http',
+                        name: AI_MEMORY_SERVER_NAME,
+                        url: memoryServerConfig.url,
+                        headers: Object.entries(memoryServerConfig.headers ?? {})
+                            .map(([name, value]) => ({ name, value })),
+                    }]
                 : [];
+
+            hasMemoryServer = memoryMcpServer.length > 0;
+            const hasOwnTools = (request.tools?.length ?? 0) > 0;
+            const mcpServers = [
+                ...(toolTurn !== undefined && hasOwnTools && canHttpMcp
+                    ? [{ type: 'http', name: PROFILE_SERVER_NAME, url: toolTurn.mcpUrl, headers: [{ name: 'Authorization', value: `Bearer ${toolTurn.token}` }] }]
+                    : []),
+                ...memoryMcpServer,
+            ];
             const sessionParams = { cwd: request.workspaceDir, mcpServers };
             let sessionId = canLoad ? request.sessionId : undefined;
             let startMode: string | undefined;
@@ -1028,5 +981,5 @@ class AcpEngine implements AgentRunner {
     }
 }
 
-export { AcpEngine, namesProtectedFolder, toReviewedCall };
+export { AcpEngine, readAcpMemoryToolCall, toReviewedCall };
 export type { AcpEngineOptions, AcpLaunch };

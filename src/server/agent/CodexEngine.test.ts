@@ -227,7 +227,7 @@ describe('buildCodexArguments', () => {
 
     it('runs the app server with the built-ins that have no approval turned off, and the tool token and CODEX_HOME kept out of commands', () => {
         expect(buildCodexArguments([]))
-            .toEqual(['app-server', '-c', 'web_search="disabled"', '-c', 'features.view_image=false', '-c', 'features.multi_agent=false', '-c', 'features.goals=false', '-c', 'shell_environment_policy.exclude=["CLOUDBOT_TOOLS_TOKEN","CODEX_HOME"]']);
+            .toEqual(['app-server', '-c', 'web_search="disabled"', '-c', 'features.view_image=false', '-c', 'features.multi_agent=false', '-c', 'features.goals=false', '-c', 'shell_environment_policy.exclude=["CLOUDBOT_TOOLS_TOKEN","CODEX_HOME"]', '-c', 'model_auto_compact_token_limit=400000']);
     });
 });
 
@@ -537,25 +537,6 @@ describe('CodexEngine', () => {
             .toMatchObject({ result: { decision: 'accept' } });
     });
 
-    it('declines a patch inside the Codex home without a review', async () => {
-        const review = vi.fn((): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: true }));
-        const { engine, servers, home } = makeEngine((server) => {
-            server.say({ method: 'item/started', params: { item: { type: 'fileChange', id: 'call_2', status: 'inProgress', changes: [{ path: join(home, 'config.toml'), kind: { type: 'add' }, diff: 'x' }] } } });
-            server.say({ id: 'approval-1', method: 'item/fileChange/requestApproval', params: { itemId: 'call_2', reason: null, grantRoot: null } });
-            setTimeout(() => {
-                completeTurn(server);
-            }, 20);
-        });
-
-        await collect(engine.runTurn(makeRequest({ reviewToolCall: review })));
-        const answer = servers[0]?.sent.find(message => (message as { id?: unknown }).id === 'approval-1');
-
-        expect(review)
-            .not.toHaveBeenCalled();
-        expect(answer)
-            .toMatchObject({ result: { decision: 'decline' } });
-    });
-
     it('declines every call when the turn has no review', async () => {
         const { engine, servers } = makeEngine((server) => {
             server.say({ id: 'approval-1', method: 'item/commandExecution/requestApproval', params: { kind: 'command', itemId: 'call_1', command: 'ls' } });
@@ -680,6 +661,9 @@ describe('CodexEngine', () => {
                     allowCall: () => undefined,
                     mcpUrl: 'http://127.0.0.1:5555/mcp',
                     token: 'fake-loopback-token',
+                    agyReviewUrl: 'http://127.0.0.1:5555/agy-review',
+                    agyReviewToken: 'fake-review-token',
+                    agyReviewEnvironment: {},
                     release: () => {
                         releases += 1;
                     },
@@ -727,6 +711,9 @@ describe('CodexEngine', () => {
                     allowCall: () => undefined,
                     mcpUrl: 'http://127.0.0.1:5555/mcp',
                     token: 'fake-loopback-token',
+                    agyReviewUrl: 'http://127.0.0.1:5555/agy-review',
+                    agyReviewToken: 'fake-review-token',
+                    agyReviewEnvironment: {},
                     release: () => undefined,
                 };
             },

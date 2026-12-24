@@ -102,6 +102,7 @@ import { REQUEST_SECRET_TOOL_FULL_NAME, createRequestSecretTool } from '../secre
 import type { ConnectedApps } from '../apps/ConnectedApps.ts';
 import { APP_TOOL_FULL_NAMES, createAppTools, isAppCallBlocked, readAppCall } from '../apps/createAppTools.ts';
 import type { AiMemoryService } from '../memory/AiMemoryService.ts';
+import { MemoryReminderTracker, MemoryWriteAttemptTracker, isSessionResetCommand, replacePromptReminder } from '../memory/MemoryReminder.ts';
 import { AI_MEMORY_SERVER_NAME } from '../../shared/aiMemory.ts';
 import {
     REQUEST_SCREEN_TOOL_FULL_NAME,
@@ -874,6 +875,11 @@ function reportBackgroundError(error: unknown): void {
     console.error('The chat queue failed outside a request', error);
 }
 
+// Read through a function, since the signal can change during an await and the type checker does not see that.
+function isAborted(signal: AbortSignal): boolean {
+    return signal.aborted;
+}
+
 // Turns one agent event into the stored conversation and the live events.
 // Deltas are sent live but never stored. A finished text block is stored and sent
 // as a message, so the UI replaces the draft with it and never shows the text twice.
@@ -916,6 +922,7 @@ class ChatService {
     private readonly triggerDeps: SourceDeps | undefined;
     private readonly connectedApps: ConnectedApps | undefined;
     private readonly aiMemory: Pick<AiMemoryService, 'serverConfig'> | undefined;
+    private readonly memoryReminders = new MemoryReminderTracker();
     private readonly browserAllowStore: BrowserAllowStore | undefined;
     private readonly webhookStore: WebhookStore | undefined;
     private readonly webhookRefusals: WebhookRefusalLog | undefined;
@@ -969,7 +976,7 @@ class ChatService {
     private readonly turnDeadlines = new Map<string, TurnDeadline>();
     // Stall watch of the running turn of each bot. It fires when the turn sends no agent event for a while.
     private readonly stallWatches = new Map<string, StallWatchdog>();
-    // Estimated spending of the review agent in the running turn of each bot.
+    // Estimated spending of the helpers on another provider in the running turn of each bot.
     private readonly reviewSpend = new Map<string, number>();
     // Bots whose screen is held by the owner for a request of theirs. Their clock waits until the screen is back.
     private readonly screenWaitBots = new Set<string>();
@@ -2313,6 +2320,7 @@ class ChatService {
         this.listenersByBot.delete(botId);
         this.pendingPeopleCredentialsByBot.delete(botId);
         this.recordedSteps.delete(botId);
+        this.memoryReminders.clear(botId);
 
         // A deleted bot's recording ends now. Its steps are dropped.
         if (this.activeRecording?.botId === botId) {
@@ -3956,9 +3964,9 @@ class ChatService {
         await this.saveAndPublish(botId, 'system', { kind: 'text', text: reasonText });
     }
 
-    // Counts the estimated cost of a review call in the running turn. The turn stops once the review spending passes its limit.
+    // Counts the estimated cost of a helper run in the running turn. The turn stops once that spending passes its limit.
     // The main agent's spending is limited by the CLI. Its cost is not known until the CLI reports it, so it is not added here.
-    // The cost counts only for the turn that asked for the review. A review of an earlier or stopped turn is dropped.
+    // The cost counts only for the turn that asked for it. A run of an earlier or stopped turn is dropped.
     recordReviewCost(botId: string, costUsd: number, turnSignal?: AbortSignal): void {
         const runningController = this.runningTurns.get(botId);
 
@@ -4750,10 +4758,14 @@ class ChatService {
             );
             // The servers the owner connected are read for each turn, so a change applies to the next message.
             const connectedServers = this.connectedApps === undefined ? {} : await this.connectedApps.serverConfigs();
-            // The memory server is offered only while it answers, so a turn never waits for it. Its calls are not reviewed,
-            // since its data stays in the container. The bot's id is its project in that memory.
+            // The memory server is offered only while it answers, so a turn never waits for it. Only the five known
+            // memory tools run without a card. The bot's id is its project in that memory.
             const memoryServer = this.aiMemory?.serverConfig();
             const remoteServers = memoryServer === undefined ? connectedServers : { ...connectedServers, [AI_MEMORY_SERVER_NAME]: memoryServer };
+            // Silent turns (compaction flush, skill review) never advance or consume the one-shot memory reminder.
+            const aiMemoryReminder = isSilentSource(turn.source)
+                ? undefined
+                : this.memoryReminders.nextReminder(botId, memoryServer !== undefined);
             const images = readTurnImages(uploads);
             // The upload folder is passed on every turn, so earlier uploads stay readable by path.
             const additionalDirectories = [this.uploadDirFor(botId)];
@@ -4852,6 +4864,7 @@ class ChatService {
                 hasEmail: this.emailAccountService !== undefined && this.emailSender !== undefined,
                 hasWhatsApp: this.whatsapp !== undefined,
                 aiMemoryProject: memoryServer === undefined ? undefined : sharedId,
+                aiMemoryReminder,
                 connectedAppNames: this.connectedApps === undefined || this.approvals === undefined ? undefined : Object.keys(connectedServers),
                 ownerRules,
                 skills,
@@ -4934,7 +4947,17 @@ class ChatService {
 
             if (firstAttempt.failureText !== undefined && turnState.limit === undefined && !isSilentSource(turn.source)) {
                 await this.botStore.setSessionId(botId, null);
-                lastAttempt = await this.runAttempt(turnContext, null, turnState);
+                this.memoryReminders.recordCompactionOrRestart(botId);
+                const restartReminder = this.memoryReminders.nextReminder(botId, memoryServer !== undefined);
+                const retryProfilePrompt = replacePromptReminder(profilePrompt, aiMemoryReminder, restartReminder);
+                const retryTurnContext: TurnContext = restartReminder === undefined
+                    ? turnContext
+                    : {
+                            ...turnContext,
+                            systemPrompt: memoryBlock === undefined ? retryProfilePrompt : `${retryProfilePrompt}\n\n${memoryBlock}`,
+                        };
+
+                lastAttempt = await this.runAttempt(retryTurnContext, null, turnState);
             }
 
             hasFailed = lastAttempt.failureText !== undefined;
@@ -4943,6 +4966,15 @@ class ChatService {
             // A stopped flush needs no check here, since the engine returns at once for a request that is already aborted.
             if (turn.source === 'compact' && !hasFailed && !turnState.hasError && turnState.limit === undefined) {
                 await this.compactFlushedSession(turnContext);
+            } else if (
+                turnContext.isCommand
+                && !hasFailed
+                && !turnState.hasError
+                && turnState.limit === undefined
+                && !isAborted(abortController.signal)
+                && isSessionResetCommand(turnContext.prompt)
+            ) {
+                this.memoryReminders.recordCompactionOrRestart(botId);
             }
         } catch (error: unknown) {
             hasFailed = true;
@@ -5130,14 +5162,15 @@ class ChatService {
         const bot = await this.botStore.getById(turnContext.botId);
         const sessionId = bot?.sessionId ?? null;
 
-        if (sessionId === null) {
+        if (sessionId === null || this.runner.compactSession === undefined) {
             return;
         }
 
         try {
             const compactRequest = await this.buildTurnRequest(turnContext, sessionId);
 
-            await this.runner.compactSession?.(compactRequest);
+            await this.runner.compactSession(compactRequest);
+            this.memoryReminders.recordCompactionOrRestart(turnContext.botId);
         } catch (error: unknown) {
             console.error('Could not compact the session of a bot.', error);
         }
@@ -5199,7 +5232,7 @@ class ChatService {
                 return Promise.resolve({ isAllowed: true });
             }
 
-            return approvals.review(botId, call, signal, channelId, audit);
+            return approvals.review(botId, call, signal, channelId, audit, permissionMode);
         };
     }
 
@@ -5226,8 +5259,8 @@ class ChatService {
         return approvals.ask(laneId, summary, detail, runningTurn.signal);
     }
 
-    // A write the GitHub proxy holds, such as a push. It takes the same review as a tool call, so a push the owner asked for
-    // runs without a card. Only a running turn can be asked, so without one the write is refused.
+    // A write the GitHub proxy holds, such as a push. It runs in YOLO and asks the owner in Auto and Ask.
+    // Only a running turn can be asked, so without one the write is refused.
     async reviewGithubWrite(botId: string, summary: string, detail: string | undefined): Promise<boolean> {
         const approvals = this.approvals;
         // The proxy knows the bot, not the thread. With several threads running, the card goes to the first one.
@@ -5239,12 +5272,20 @@ class ChatService {
         }
 
         const bot = await this.botStore.getById(botId);
+        const permissionMode = readPermissionMode(bot?.permissionMode);
 
-        if (readPermissionMode(bot?.permissionMode) === 'yolo') {
+        if (permissionMode === 'yolo') {
             return true;
         }
 
-        const decision = await approvals.review(laneId, { toolName: GITHUB_WRITE_TOOL_NAME, input: { summary, detail } }, runningTurn.signal);
+        const decision = await approvals.review(
+            laneId,
+            { toolName: GITHUB_WRITE_TOOL_NAME, input: { summary, detail } },
+            runningTurn.signal,
+            undefined,
+            undefined,
+            permissionMode,
+        );
 
         return decision.isAllowed;
     }
@@ -5497,6 +5538,7 @@ class ChatService {
     private async runAttempt(turnContext: TurnContext, sessionId: string | null, turnState: TurnState): Promise<AttemptOutcome> {
         const { botId } = turnContext;
         const toolNamesById = new Map<string, string>();
+        const memoryWrites = new MemoryWriteAttemptTracker();
         const turnRequest = await this.buildTurnRequest(turnContext, sessionId);
         const isResumeAttempt = sessionId !== null;
         let hasSession = false;
@@ -5508,12 +5550,25 @@ class ChatService {
                 this.stallWatches.get(botId)
                     ?.touch();
 
+                if (agentEvent.type === 'tool_started') {
+                    memoryWrites.onToolStarted(agentEvent.toolUseId, agentEvent.toolName, agentEvent.input);
+                }
+
+                if (agentEvent.type === 'tool_finished' && memoryWrites.onToolFinished(agentEvent.toolUseId, agentEvent.isError)) {
+                    this.memoryReminders.recordMemoryWrite(botId);
+                }
+
                 if (agentEvent.type === 'session') {
                     hasSession = true;
                     turnState.agentStarted = true;
 
                     if (turnContext.isSideSession) {
                         continue;
+                    }
+
+                    // Some engines (such as ACP) open a fresh session inline when the saved session cannot be loaded.
+                    if (isResumeAttempt && agentEvent.sessionId !== sessionId) {
+                        this.memoryReminders.recordCompactionOrRestart(botId);
                     }
                 }
 

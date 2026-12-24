@@ -326,6 +326,6 @@ describe('ChatService work on its own provider', () => {
         expect(JSON.stringify(result))
             .toContain('chat: Claude, model claude-opus-5-5');
         expect(JSON.stringify(result))
-            .toContain('review: Claude, model claude-opus-5-5');
+            .toContain('routines: Claude, model claude-opus-5-5');
     });
 });

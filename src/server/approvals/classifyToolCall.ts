@@ -1,9 +1,10 @@
+import { AI_MEMORY_AUTO_ALLOWED_FULL_NAMES } from '../../shared/aiMemory.ts';
 import type { ToolCall } from '../agent/AgentRunner.ts';
 import { EMAIL_SEND_TOOL_FULL_NAME, EMAIL_SETUP_TOOL_FULL_NAME } from '../email/emailToolNames.ts';
 
 const GITHUB_WRITE_TOOL_NAME = 'github_write';
 
-// owner-only always waits for the owner. always-ask waits unless the review sees that the owner asked for it.
+// owner-only and always-ask wait for the owner in auto and ask modes; owner-only is elevated.
 type ToolCallClass = 'skip' | 'owner-only' | 'always-ask' | 'review';
 
 // Tools that only read, look, hand a result to the owner or edit the bot's own profile, which the owner asks for in the chat. They never need a review.
@@ -91,11 +92,7 @@ const SKIP_TOOL_NAMES = new Set([
     'mcp__cloudbot__meeting_record_stop',
     // The memory server runs inside the container and keeps its data there, so these need no review. Other tools of that
     // server are reviewed like any connector. A saved app cannot take the name, see ConnectedApps.
-    'mcp__memory__memory_query',
-    'mcp__memory__memory_read_page',
-    'mcp__memory__memory_write_page',
-    'mcp__memory__memory_handoff_begin',
-    'mcp__memory__memory_handoff_accept',
+    ...AI_MEMORY_AUTO_ALLOWED_FULL_NAMES,
 ]);
 
 // Letting the browser reach a private host always needs the owner's approval, whatever the rules say.
@@ -139,6 +136,10 @@ const ALWAYS_ASK_TOOL_NAMES = new Set([
     'mcp__cloudbot__limits_set',
     // A new provider gets the bot's next messages and files, so the owner approves the switch.
     'mcp__cloudbot__provider_use',
+    // Sends a notification outside CloudBot's own notification flow, so the owner approves it unless requested.
+    'PushNotification',
+    // Starts a remote cloud agent outside the VPS, so the owner approves it unless requested.
+    'RemoteTrigger',
 ]);
 
 // The tools of the bot itself have fixed names. Any other tool is an outside connector.
@@ -180,6 +181,12 @@ const CURL_COMMAND_PATTERN = /\bcurl\b/i;
 const CURL_BODY_FLAG_PATTERN = /\s-[a-zA-Z]*[dFTX]|\s--(data|form|upload-file|json|request)/;
 const WGET_COMMAND_PATTERN = /\bwget\b/i;
 const WGET_POST_FLAG_PATTERN = /\s--(post|method)/;
+// PowerShell cmdlets that send HTTP bodies or mail out of the host.
+const POWERSHELL_WEB_COMMAND_PATTERN = /\b(invoke-restmethod|invoke-webrequest)\b/i;
+const POWERSHELL_BODY_FLAG_PATTERN = /\s-(body|infile|method|form)\b/i;
+const POWERSHELL_MAIL_COMMAND_PATTERN = /\bsend-mailmessage\b/i;
+// Built-in shell tools that execute a command string from input.command.
+const SHELL_TOOL_NAMES = new Set(['Bash', 'PowerShell']);
 // The patterns above are linear, but a very long command is not worth scanning and goes to the owner.
 const MAX_SCANNED_COMMAND_LENGTH = 10_000;
 
@@ -192,7 +199,9 @@ function isOutboundCommand(command: string): boolean {
 
     const isWgetPost = WGET_COMMAND_PATTERN.test(command) && WGET_POST_FLAG_PATTERN.test(command);
 
-    return isCurlWithBody || isWgetPost || MAIL_COMMAND_PATTERN.test(command);
+    const isPowerShellWeb = POWERSHELL_WEB_COMMAND_PATTERN.test(command) && POWERSHELL_BODY_FLAG_PATTERN.test(command);
+
+    return isCurlWithBody || isWgetPost || isPowerShellWeb || MAIL_COMMAND_PATTERN.test(command) || POWERSHELL_MAIL_COMMAND_PATTERN.test(command);
 }
 
 function splitIntoWords(toolName: string): string[] {
@@ -251,11 +260,11 @@ function classifyToolCall(call: ToolCall): ToolCallClass {
         return 'always-ask';
     }
 
-    if (call.toolName === 'Bash' && isOutboundCommand(command)) {
+    if (SHELL_TOOL_NAMES.has(call.toolName) && isOutboundCommand(command)) {
         return 'always-ask';
     }
 
-    // Built in tools and the bot's own tools are judged by the reviewer, which reads their input.
+    // Built-in tools and the bot's own tools are class review: bot-own tools run, others ask in auto and ask modes.
     if (!call.toolName.startsWith('mcp__') || call.toolName.startsWith(OWN_TOOL_PREFIX)) {
         return 'review';
     }

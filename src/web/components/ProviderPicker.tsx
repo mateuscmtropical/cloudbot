@@ -30,7 +30,7 @@ interface ProviderPickerProps {
 type ListState = 'loading' | 'ready' | 'failed';
 
 const PERMISSION_NOTES: Record<PermissionMode, string> = {
-    ask: 'The bot stops before tools, and each call is reviewed.',
+    ask: 'The bot stops before tools and asks you.',
     auto: 'The AI runs what it judges safe by itself. Your Block rules only see what it still asks about.',
     yolo: 'Nothing is checked and your Block rules do not apply. A web page or a message can make the bot delete, send or spend. You take that risk.',
 };

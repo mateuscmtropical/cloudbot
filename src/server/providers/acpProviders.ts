@@ -65,7 +65,6 @@ interface AcpProviderSpec {
     id: AcpProviderId;
     label: string;
     // Folders the CLI loads its sign-in or config from, see AcpEngine. A question that names one is refused.
-    protectedFolders: string[];
     // The session mode that asks before each tool, when the default mode does not.
     askModeId?: string | undefined;
     // The session modes for the owner's auto and yolo choices. A CLI without them takes flags in docker/cloudbot-provider.
@@ -107,7 +106,6 @@ interface AcpProviders {
 }
 
 const PLACEHOLDER_KEY = 'cloudbot-key-proxy';
-const OPENCODE_FOLDERS = ['.opencode', 'opencode.json', 'opencode.jsonc', '.config/opencode', '.local/share/opencode'];
 const BEARER: KeyHeader = { name: 'authorization', prefix: 'Bearer ' };
 // How long a sign-in check is trusted, so a turn does not start the CLI twice.
 const STATUS_CACHE_MS = 5 * 60 * 1000;
@@ -147,7 +145,6 @@ const ACP_PROVIDERS: AcpProviderSpec[] = [
     {
         id: 'gemini',
         label: 'Gemini',
-        protectedFolders: ['.gemini'],
         askModeId: 'default',
         // The Gemini CLI has no real auto mode. Accepting edits is the closest, and commands still reach the review.
         runModeIds: { auto: 'autoEdit', yolo: 'yolo' },
@@ -166,7 +163,6 @@ const ACP_PROVIDERS: AcpProviderSpec[] = [
     {
         id: 'copilot',
         label: 'GitHub Copilot',
-        protectedFolders: ['.copilot', '.github/hooks'],
         // Its /plan leaves the session in the plan mode.
         workModeId: 'https://agentclientprotocol.com/protocol/session-modes#agent',
         signIn: { site: 'GitHub' },
@@ -174,13 +170,11 @@ const ACP_PROVIDERS: AcpProviderSpec[] = [
     {
         id: 'cursor',
         label: 'Cursor',
-        protectedFolders: ['.cursor', '.config/cursor'],
         signIn: { site: 'Cursor', authMethodId: 'cursor_login' },
     },
     {
         id: 'grok',
         label: 'Grok',
-        protectedFolders: ['.grok'],
         midTurnMethod: 'interject',
         signIn: { site: 'xAI', authMethodId: 'cached_token', headlessAuth: true },
         apiKey: {
@@ -197,7 +191,6 @@ const ACP_PROVIDERS: AcpProviderSpec[] = [
     {
         id: 'mistral',
         label: 'Mistral',
-        protectedFolders: ['.vibe'],
         askModeId: 'ask',
         // Vibe does not offer its smart-approve agent over ACP. Accepting edits is the closest, and commands still reach the review.
         runModeIds: { auto: 'accept-edits', yolo: 'auto-approve' },
@@ -218,7 +211,6 @@ const ACP_PROVIDERS: AcpProviderSpec[] = [
     {
         id: 'qwen',
         label: 'Qwen',
-        protectedFolders: ['.qwen'],
         // Qwen Code starts in auto, where a model approves calls by itself.
         askModeId: 'default',
         runModeIds: { auto: 'auto', yolo: 'yolo' },
@@ -235,7 +227,6 @@ const ACP_PROVIDERS: AcpProviderSpec[] = [
     {
         id: 'kimi',
         label: 'Kimi',
-        protectedFolders: ['.kimi', '.kimi-code'],
         askModeId: 'default',
         // The names cross over in Kimi Code. Its yolo is Ask When Needed, which asks about risky actions. Its auto is Never Ask.
         runModeIds: { auto: 'yolo', yolo: 'auto' },
@@ -258,7 +249,6 @@ const ACP_PROVIDERS: AcpProviderSpec[] = [
     {
         id: 'opencode',
         label: 'OpenCode',
-        protectedFolders: OPENCODE_FOLDERS,
         answersCommandsEarly: true,
         signIn: { site: 'OpenCode', isFree: true },
         apiKey: {
@@ -433,7 +423,7 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
         const home = join(options.dataDir, 'providers', spec.id, 'home');
         // The Gemini subscription runs on agy, which has no ACP mode. It needs the Docker wrapper, so local mode has none.
         const agyEngine = spec.signIn?.usesAgy === true && launch !== undefined
-            ? new AgyEngine({ label: spec.label, command: PROVIDER_AGENT_WRAPPER, args: [spec.id, 'agy'], launch, loopback: options.loopback, protectedFolders: [...spec.protectedFolders, '.agents'], models: options.agyModels, loadCommands: () => offerAgyCommands(options.modelCatalogs, spec.id, options.readAgyCommands) })
+            ? new AgyEngine({ label: spec.label, command: PROVIDER_AGENT_WRAPPER, args: [spec.id, 'agy'], launch, loopback: options.loopback, models: options.agyModels, loadCommands: () => offerAgyCommands(options.modelCatalogs, spec.id, options.readAgyCommands) })
             : undefined;
         const signInEngine = spec.signIn === undefined || spec.signIn.usesAgy === true
             ? undefined
@@ -441,7 +431,7 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                     label: spec.label, command, args, homeFor: () => home, loopback: options.loopback, launch,
                     provider: spec.id, modelCatalogs: options.modelCatalogs,
                     authMethodId: spec.signIn.authMethodId, headlessAuth: spec.signIn.headlessAuth,
-                    askModeId: spec.askModeId, runModeIds: spec.runModeIds, midTurnMethod: spec.midTurnMethod, workModeId: spec.workModeId, answersCommandsEarly: spec.answersCommandsEarly, protectedFolders: spec.protectedFolders,
+                    askModeId: spec.askModeId, runModeIds: spec.runModeIds, midTurnMethod: spec.midTurnMethod, workModeId: spec.workModeId, answersCommandsEarly: spec.answersCommandsEarly,
                 });
         const keySpec = spec.apiKey;
         const canUseKey = keySpec !== undefined;
@@ -471,7 +461,6 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                         midTurnMethod: spec.midTurnMethod,
                         workModeId: spec.workModeId,
                         answersCommandsEarly: spec.answersCommandsEarly,
-                        protectedFolders: spec.protectedFolders,
                     });
 
                     return [variant.method, engine] as const;

@@ -101,15 +101,15 @@ keeps the volumes and the install folder. Docker stays installed. Back up the
   form into a vault. The bot uses them without being able to read them.
 - **Fill logins from Bitwarden.** Connect your Bitwarden vault in Connect apps with an API key and your master password. The bot can then type a website login into the page that is open. It never sees the values, it can fill only the site that the login is saved for, and you approve each login in the chat.
 - **Take meeting notes.** Give the bot a Google Meet link and ask it to take notes. It joins as a guest from its own browser, knocks again when Google Meet refuses, says who it is in the meeting chat, and transcribes the call on the server with a local model. When you ask it to leave, or the meeting ends, it posts a summary with the action items and shares the transcript.
-- **Ask before it acts.** Rules written in plain language, and a review step
-  before sensitive actions such as sending a message or paying.
+- **Ask before it acts.** Rules written in plain language, and a Permissions choice per bot:
+  Ask, Auto (the provider's own check decides) or YOLO (nothing is checked).
 - **Run routines.** Scheduled tasks, tasks that run once at a set time, and tasks started by events.
 - **Morning brief and quiet check-ins.** Ask in the chat for a daily brief of what matters, or for a check-in every few hours on your apps and accounts. A check-in messages you only when something needs you, and a run that finds nothing leaves no trace in the chat. Check-ins run on a small model unless you pick one for routines, and they follow the routines limits.
 - **React to your apps.** Say "when a new issue opens on this repo, do this" or "when a mail from Ana arrives, tell me" and the bot sets up the trigger itself from an app you already connected. CloudBot checks GitHub, Gmail or Google Calendar every 15 minutes, and the bot wakes only when something new appears. The owner can pause or delete a trigger from the bot profile.
 - **Wake it from outside.** Webhooks: a URL that another service calls to send the bot a message. A call with a delivery id is not queued twice within 24 hours, and the refused calls are listed for the owner.
 - **Give a bot its own mailbox.** Tell it the provider's IMAP and SMTP settings in chat, approve the settings, then enter the password through the secure form. New mail arrives as an outside-data task. Each send waits for approval of the full recipient list, subject and text. Attachments are not supported.
 - **Send instructions from WhatsApp.** Connect the official Meta WhatsApp Business Cloud API in the chat. Only your number is accepted. Replies stay in the web app. Existing push notices arrive when notifications are enabled. CloudBot never sends WhatsApp messages. See the [WhatsApp setup guide](docs/WHATSAPP.md).
-- **Set limits.** Optional time, spending and step limits per turn, one set for chat and one for routines. A stopped turn says which limit it hit. The agent and the review agent are each held to the spending limit, so a turn can spend up to twice the limit. The spending is an estimate, and a subscription is not billed by it.
+- **Set limits.** Optional time, spending and step limits per turn, one set for chat and one for routines. A stopped turn says which limit it hit. The spending is an estimate, and a subscription is not billed by it.
 - **API integrations.** The bot writes a script that calls an outside API and runs it with your key from the vault. The key does not reach the model or the logs, and a changed script waits for your approval.
 - **Skills and commands with `/`.** Type `/` in the message box to pick a skill of the bot or a command of the CLI it uses now.
 - **Connect apps.** Pick from a catalog of 75 apps in the app panel, a grid sorted by name, filter it by category, search or the apps you connected, and sign in on the app's own page, with no token to paste. A custom app works the same when its server offers that sign-in. Otherwise the bot asks for a token in the chat. GitHub works the same after the admin makes a free GitHub OAuth app once, see [docs/GITHUB.md](docs/GITHUB.md), and takes an access token until then. You can also ask the bot in chat. A connected app works at once in every chat, whatever provider the bot uses. The panel shows each app's state and lets you remove it. Most apps show their logo, bundled with CloudBot, so the browser calls no other site. Gmail, Calendar, Drive, Docs, Sheets and Colab each have their own card, and Connect opens Google's authorization page. They run through Google's own servers and need a Google Cloud client that the admin sets once, see [docs/GOOGLE.md](docs/GOOGLE.md).
@@ -136,8 +136,8 @@ The full plan, version by version, is in the [roadmap](docs/ROADMAP.md).
 
 CloudBot never talks to a model on its own. Each turn runs in the provider's
 official CLI, installed from the provider's own package or installer and never
-modified. Every tool call the CLI asks for goes through the same review,
-whichever provider runs the bot.
+modified. The CLI checks its own tool calls, and what it asks about
+becomes a card for you.
 
 | Provider | CLI | Subscription | API key |
 | --- | --- | --- | --- |
@@ -160,11 +160,6 @@ whichever provider runs the bot.
   them.
 - An API key stays in CloudBot's vault. The CLI gets a local key proxy address
   and a dummy key, so the bot cannot read the real key.
-- The review of each call runs on the review provider you pick in the chat
-  header's provider menu. Without a pick it tries Claude, ChatGPT and Gemini in
-  that order, among the ones you connected. With none of them connected, a call
-  runs without that review. Dangerous commands are still blocked, and the
-  actions that always need you still ask.
 - "none" means the CLI has no sign-in or key that CloudBot can run safely. A
   Copilot or Cursor token cannot go through the key proxy, so it is not offered.
   Qwen Code no longer has a free account sign-in.

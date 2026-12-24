@@ -30,11 +30,6 @@ import { SetupAccess } from './access/SetupAccess.ts';
 import { HubClient } from './people/HubClient.ts';
 import { PasskeyService } from './access/PasskeyService.ts';
 import { buildSetupLink } from './access/setupLinkUrl.ts';
-import { createAgyReviewModel } from './approvals/createAgyReviewModel.ts';
-import { createCodexReviewModel } from './approvals/createCodexReviewModel.ts';
-import { skipAfterFailure } from './approvals/skipAfterFailure.ts';
-import { createClaudeReviewModel } from './approvals/createClaudeReviewModel.ts';
-import { createReviewChain } from './approvals/createReviewChain.ts';
 import { WorkSettings } from './providers/WorkSettings.ts';
 import { ConnectedProviders } from './providers/ConnectedProviders.ts';
 import { ProviderUsage, parseAgyUsage, parseClaudeUsage, parseClaudeUsageData, parseCodexRateLimits, parseCopilotUsage, parseKimiUsage } from './providers/ProviderUsage.ts';
@@ -43,8 +38,6 @@ import { getProviderUsageBody, runProviderAction } from './providers/getProvider
 import type { ProviderUsageWindow } from '../shared/providerTypes.ts';
 import { getClaudeUsageData, getClaudeUsageText } from './claudeAuth/getClaudeUsage.ts';
 import { getCodexUsage } from './codexAuth/getCodexUsage.ts';
-import { PROVIDER_AGENT_WRAPPER, codexAgentLaunch, wrapperAgentLaunch } from './agent/codexAgentLaunch.ts';
-import { createReviewContextReader } from './approvals/createReviewContextReader.ts';
 import { createToolCallReviewer } from './approvals/createToolCallReviewer.ts';
 import { ChatService } from './chat/ChatService.ts';
 import { describeRuleChange } from './rules/describeRuleChange.ts';
@@ -53,8 +46,6 @@ import { createApp } from './createApp.ts';
 import { ScreenHolder } from './desktop/ScreenHolder.ts';
 import { DEFAULT_VNC_PORT, attachVncProxy } from './desktop/attachVncProxy.ts';
 import { DESKTOP_DEVTOOLS_URL } from './desktop/BrowserControl.ts';
-import { describeBrowserTarget } from './desktop/createBrowserTools.ts';
-import { describeDesktopTarget } from './desktop/createDesktopTools.ts';
 import { DESKTOP_INPUT_PATH, DesktopInput } from './desktop/DesktopInput.ts';
 import { MobileSites } from './desktop/MobileSites.ts';
 import { attachScreencast } from './desktop/attachScreencast.ts';
@@ -426,31 +417,7 @@ const integrationService = integrationUser === undefined
             },
             cleanup: () => runCleanup(integrationUser),
         });
-// The review model has no tools, so it runs as the server user. The environment object is shared, so a change of sign-in reaches it.
-const askClaudeReview = createClaudeReviewModel({
-    pathToClaudeCodeExecutable: claudePath, environment, workingDirectory: dataDir,
-});
-// An owner who connected only ChatGPT or Gemini has no Claude sign-in, so a failed Claude review is tried again on
-// Codex and then on agy. Both run only through the Docker wrappers, so without an agent user there is no second try.
-const askCodexReview = agentUser === undefined ? undefined : createCodexReviewModel({ launch: codexAgentLaunch(agentUser) });
-const askAgyReview = agentUser === undefined
-    ? undefined
-    : createAgyReviewModel({ launch: wrapperAgentLaunch(agentUser, PROVIDER_AGENT_WRAPPER), command: PROVIDER_AGENT_WRAPPER, args: ['gemini', 'agy-review'], models: agyModels });
-const askReviewModel = createReviewChain({
-    claude: skipAfterFailure(askClaudeReview),
-    ...(askCodexReview === undefined ? {} : { chatgpt: skipAfterFailure(askCodexReview) }),
-    ...(askAgyReview === undefined ? {} : { gemini: skipAfterFailure(askAgyReview) }),
-});
 const toolCallReviewer = createToolCallReviewer({
-    askModel: askReviewModel,
-    readContext: createReviewContextReader({
-        ruleStore,
-        messageStore,
-        modelStore,
-        workSettings,
-        channelStore,
-        workspaceFor: botId => agentUser === undefined ? join(dataDir, 'workspaces', botId) : agentWorkspacePath(botId, AGENT_WORKSPACE_ROOT),
-    }),
     // The card of an integration change shows its script, so the owner approves what runs. Set only with integrations.
     describeChange: integrationService === undefined ? undefined : (botId, mode, input) => integrationService.describeChange(botId, mode, input),
     // The rule card and the bot delete check read the stores and the chat service, which is defined below. The calls happen later, in a turn.
@@ -461,17 +428,6 @@ const toolCallReviewer = createToolCallReviewer({
     describeBotImport: (botId, input) => chatService.describeBotImport(botId, input),
     describeGalleryInstall: (botId, input) => chatService.describeGalleryInstall(botId, input),
     describeGalleryShare: botId => chatService.describeGalleryShare(botId),
-    // A click, a key or typing is reviewed with the element it hits, so the review can tell a chat row from a send button.
-    // A desktop click, key or typing is reviewed with the window it hits.
-    describeBrowserTarget: async (call) => {
-        const browserTarget = browser === undefined ? undefined : await describeBrowserTarget(browser, call);
-
-        return browserTarget ?? (desktopInput === undefined ? undefined : await describeDesktopTarget(desktopInput, call));
-    },
-    // The review cost counts against the spending limit of the turn that asked for the review.
-    reportCost: (botId, costUsd, turnSignal) => {
-        chatService.recordReviewCost(botId, costUsd, turnSignal);
-    },
 });
 // The bot's git and gh reach GitHub only through this proxy. It needs openssl for its loopback certificate, so without it GitHub routing is off.
 const githubCertificate = await createLoopbackCertificate()

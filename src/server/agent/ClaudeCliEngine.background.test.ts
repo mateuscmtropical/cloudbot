@@ -103,6 +103,7 @@ describe('ClaudeCliEngine background work', () => {
         const loopback: LoopbackToolServer = {
             grantTurn: () => ({
                 folder, mcpConfigPath: '', settingsPath: '', mcpUrl: 'http://127.0.0.1:1/mcp', token: 'fake-token',
+                agyReviewUrl: 'http://127.0.0.1:1/agy-review', agyReviewToken: 'fake-review-token', agyReviewEnvironment: {},
                 noteToolUse: () => undefined, forgetRefusals: () => undefined, writeFile: name => join(folder, name), allowCall: () => undefined, release: () => undefined,
                 withdrawCall: (toolUseId) => {
                     withdrawn.push(toolUseId);

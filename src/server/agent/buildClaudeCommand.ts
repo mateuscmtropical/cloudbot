@@ -20,7 +20,7 @@ function validateAgentIsolation(agentUser: string | undefined, nodeEnv: string |
 }
 
 // Local mode gives the CLI its own config folder, so CloudBot's login never replaces the owner's Claude Code login.
-// The path is absolute, because turns and the review model run with different working directories.
+// The path is absolute, because turns run with different working directories.
 function localClaudeConfigDir(dataDir: string): string {
     const absoluteDataDir = resolve(dataDir);
 

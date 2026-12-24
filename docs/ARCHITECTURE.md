@@ -331,9 +331,8 @@ Like the browser tools, every desktop tool refuses while the owner holds the
 screen. A click, a key or typing is reviewed. The review gets the name of the
 top visible window at the point, read from the stacking order of openbox, or
 the window with the focus. A window name can be a page title, and it is framed
-as data. Text typed on the desktop can go into a terminal, so the command floor
-and the outbound command check read it like a Bash command, and a card or ID
-number in it is refused like in `browser_type`. The screenshot and the wheel
+as data. Text typed on the desktop can go into a terminal, so the
+outbound command check reads it like a Bash command. The screenshot and the wheel
 skip the review. The first action of a turn opens the Screen panel, like
 `browser_open`.
 
@@ -576,8 +575,8 @@ memory with the turn, and the first event of each new connection carries it, so
 a reload shows it and a restart of the server clears it. A helper of `helper_run`
 is added by the chat service itself, on any provider. No other CLI reports its
 own subagents to CloudBot: Codex runs with `features.multi_agent=false`, since its
-helper agents have no approval for each call. The engine of the Antigravity CLI
-refuses its subagents. Version 1 of the Agent Client Protocol has no message for a
+helper agents have no approval for each call. The Antigravity CLI
+can start subagents, but does not report them. Version 1 of the Agent Client Protocol has no message for a
 subagent, so one that such a CLI starts is not counted.
 
 When the
@@ -602,6 +601,18 @@ bot counts as busy for the whole run, so the hub keeps it awake. A new message,
 a turn or a delete cancels the timer. A flush that fails or hits a usage limit
 skips the compaction. A failure of either is logged and never shown. Only
 Claude and ChatGPT compact, so the other providers never arm the timer.
+
+During a turn the CLI itself compacts when the context reaches about 400,000
+tokens (`COMPACT_AT_TOKENS` in `compactionLimits.ts`). For Claude the limit is
+`autoCompactWindow` in the settings file that CloudBot writes for each turn, and
+it holds for the main agent and for each subagent. The CLI compacts 33,000
+tokens below that window, so the file says 433,000. For Codex it is
+`model_auto_compact_token_limit` in the locked config. Both CLIs take the lower
+of this limit and what the model allows, so a Claude model with 200,000 tokens
+compacts at about 167,000, and Codex at 90% of the context of the model. The
+Gemini gets the same limit through `AGY_CLI_AUTO_COMPACT_OVERRIDE`, taken from
+the agy release notes and not measured yet. The other providers keep the point
+their CLI chooses.
 
 Routes are under `/api/bots`: list bots, list and send messages, stop a turn,
 and `GET /events`. The event stream sends a `turn` event on connect, then the
@@ -1002,14 +1013,13 @@ set up, it tells the model to ask the owner to connect Bitwarden in Connect apps
 
 `src/server/sensitive/` finds three kinds of number. A payment card number has 13 to 19 digits, has a known brand prefix and length (Visa 16 or 19 digits, Mastercard 16, Amex 15, UnionPay 16 to 19, Maestro 12 to 19, and the others in `sensitiveNumbers.ts`), passes the Luhn check, and may have up to two spaces, dots, dashes, underscores, slashes or non-breaking spaces between groups. A run right after `+`, `tel:` or `wa.me/` is not a card. A run inside a hex id of 32 characters or more, such as a git sha, is not a card. Zero-width characters are removed before matching. A CPF has valid check digits and is either in the dotted form (ddd.ddd.ddd-dd) or 11 plain digits right after the word CPF, so phone numbers are not taken for one. A US Social Security number has the dashed form, and areas that are never issued are not matched.
 
-- `ApprovalGate.review` checks each tool call first, before the reviewer and the classifier, so every engine gets the check. A call is outbound when it is browser typing or opening, `bot_send`, `integration_run`, `watch_create`, `bot_create`, `routine_create`, `WebFetch`, `WebSearch`, any outside connector tool, or a Bash command that sends data (curl with a body, a mail command, or a GitHub CLI write). A call that is outbound and holds such a number is refused with a short reason.
-- The reason names the kind of number and never the number. It tells the bot to ask the owner for the value with `request_secret`. The owner sees the reason on the tool's line in the chat. `request_secret` itself is not checked, because its value goes through the secure form.
+- CloudBot does not refuse a tool call that holds such a number. The system prompt tells the bot to ask for it with `request_secret`.
 - `share_file` scans a text file of up to 5 MB and copies the same bytes it scanned. Binary files and bigger files are copied without a scan.
 - The GitHub proxy refuses a request whose body holds such a number, for any method. Git smart HTTP paths (`info/refs`, `git-upload-pack`, `git-receive-pack`) are not scanned, because their bodies are packs. A push is shown to the owner by its refs.
 - Bot text is masked where it is stored and where it streams. All digits except the last four become `*`. The stream masker holds back a trailing run of digits and spaces until the text after it arrives, so a number that comes in pieces is masked too. A CPF label is held back too, so a streamed CPF is masked live. The held digits are cleared when a turn starts and when it ends, so nothing crosses into the next turn. Only the bot's text and its tool summaries are masked.
-- Health and personal finance details, and page text that asks the bot to send data elsewhere, have no pattern. The system prompt and the review prompt cover them.
+- Health and personal finance details, and page text that asks the bot to send data elsewhere, have no pattern. The system prompt covers them.
 
-Known gaps: the body of a file passed to a Bash command is not scanned, only the command text. Bash coverage is best effort: only curl with a body, wget with post, mail commands and GitHub CLI writes are seen, not other ways to send data from a shell, such as python or nc. A number split across two tool calls, such as one call per group, is not seen. Other message kinds, such as choices and links, are not masked.
+Known gaps: a number split across two messages is not seen. Other message kinds, such as choices and links, are not masked.
 
 ## Skills
 
@@ -1101,9 +1111,9 @@ reviewed like other setting changes, because it is not on the skip list in
 `classifyToolCall`.
 
 `ModelStore` keeps one row per bot in the `bot_models` table, with a choice for
-each kind of work: `chat`, `routines`, `checkins`, `webhooks`, `review`,
+each kind of work: `chat`, `routines`, `checkins`, `webhooks`,
 `search`, `browsing` and `documents` (migration `0033_work_routing` added the
-three new ones). A null choice keeps the CLI default. For `search`, `browsing`
+three new ones). The old `review_model` and `review_effort` columns stay in the table and are not read. A null choice keeps the CLI default. For `search`, `browsing`
 and `documents` a null choice means no helper agent. A choice is an alias the CLI accepts (`fable`, `opus`,
 `sonnet` or `haiku`, listed in `MODEL_ALIASES`) or a full id that matches
 `^claude-[a-z0-9.-]+$`. `parseModelInput` checks both. The routes `GET` and
@@ -1114,7 +1124,7 @@ Effort has the same kinds. Each kind has an `effort` column in the same
 `bot_models` row (`chat_effort`, `routines_effort`, and so on, added by the
 migration `0007_effort`). A null effort is the CLI default. A level is one of
 `low`, `medium`, `high`, `xhigh` or `max` (`EFFORT_LEVELS`). The JSON fields
-are flat (`chatEffort`, `reviewEffort`, ...). `ModelStore` reads them with
+are flat (`chatEffort`, `routinesEffort`, ...). `ModelStore` reads them with
 `getEfforts` and writes them with `setEfforts`, so the model and effort
 methods never overwrite each other. `GET` also returns `effortLevels`. A `PUT`
 parses the models and the efforts before either is saved, so one bad level
@@ -1150,11 +1160,10 @@ every web search to the helper, so searching does not spend the chat provider's
 quota. Only connected providers can be chosen for a kind of work or a routine.
 A kind whose provider is disconnected follows the chat again. The `source` of a turn
 (`chat`, `routine`, `checkin`, `webhook` or `bot`) is stored with the queued turn, so a turn that
-waits keeps its choice after a restart. The review model is read with the owner
-rules on each review call.
+waits keeps its choice after a restart.
 
 The effort follows the same rule (`chooseTurnEffort`) and goes to the CLI
-`--effort` option. The review call gets the review effort, and each helper gets
+`--effort` option. Each helper gets
 its own effort in the `--agents` file. An unset effort is left out, so the
 CLI default applies.
 
@@ -1174,18 +1183,13 @@ Each limit has its own mechanism:
 
 - Time: `TurnDeadline` counts the working time of the turn. It holds while the
   turn waits on the owner. `ApprovalGate.onOwnerWait` reports an approval card,
-  and `ScreenHolder.onChange` reports a screen handoff. The model review of a
-  call is not owner wait.
+  and `ScreenHolder.onChange` reports a screen handoff. 
 - Steps: the CLI `--max-turns` option. The CLI reports `error_max_turns`, which
   becomes a `turn_limit` event with `limit: 'steps'`.
 - Spending: the CLI `--max-budget-usd` option, reported as `error_max_budget_usd`.
-  The CLI `total_cost_usd` covers the main loop only, so the review agent cost
-  is added through `reportReviewCost` and `recordReviewCost`. The turn stops
-  when the review spend alone passes the cap. The two costs are not combined.
-  The agent and the review agent are each held to the spending limit, so a turn
-  can spend up to twice the limit. A review cost counts only for the turn that
-  asked for it. A review that returns after its turn stopped is dropped, and
-  stopping a turn also cancels its running review.
+  The CLI `total_cost_usd` covers the main loop only, so the cost of
+  a helper on another provider is added through `recordReviewCost`. The turn stops
+  when that spend alone passes the cap. The two costs are not combined.
 
 When a limit stops a turn, `stopTurnWithReason` aborts it and saves a system
 message. For a limit, `describeLimitStop` builds the message. It names the limit
@@ -1217,8 +1221,7 @@ aborts the turn, and the chat says that it sent nothing for 10 minutes. A turn
 that already stopped, by Stop or by a limit, gets no second message. The watch
 stops when the turn finishes, so no timer is left behind.
 
-Known gaps: a model review does not count as owner wait. It has a 60 second
-timeout, so it stays well under the stall period. A runner that ignores its abort
+Known gap: a runner that ignores its abort
 signal still holds the queue, because the watch only aborts the turn.
 
 ## Task board
@@ -1227,7 +1230,7 @@ Each bot has a board of tasks in the tasks table: id, bot_id, channel_id (empty 
 
 ### CLI engine gate and known limits
 
-The CLI engine (`ClaudeCliEngine`) runs `claude -p` with one gate. The per-turn settings ask for every built-in and every MCP tool, and `--tools` lists only the built-ins the bot uses, so a built-in that a later CLI adds does not run. Each ask goes to the permission prompt tool `mcp__cloudbot__approve`, which answers from the owner review. Each tool use gets one decision and one run at most, and the decision is bound to the tool use id the CLI printed on its stdout. The prompt tool is hidden from the model with `--disallowedTools`.
+The CLI engine (`ClaudeCliEngine`) runs `claude -p` with one gate. The per-turn settings ask for every built-in and every MCP tool, and a `PreToolUse` hook in the same file answers `ask` for every tool, so a built-in that a later CLI adds is reviewed too. Each ask goes to the permission prompt tool `mcp__cloudbot__approve`, which answers from the owner review. Each tool use gets one decision and one run at most, and the decision is bound to the tool use id the CLI printed on its stdout. The prompt tool is hidden from the model with `--disallowedTools`.
 
 Limits:
 
@@ -1251,8 +1254,7 @@ Limits:
 
 - Every thread starts with the approval policy `untrusted` and the `workspace-write` sandbox. With `on-request`, most commands run without a question.
 - The built-ins that have no per-call approval are turned off with `-c`: `web_search="disabled"`, `features.view_image=false`, `features.multi_agent=false` and `features.goals=false`. `shell_environment_policy.exclude=["CLOUDBOT_TOOLS_TOKEN","CODEX_HOME"]` keeps both variables out of every shell command. The model is then offered only `exec_command`, `write_stdin` and `request_user_input`.
-- A command approval goes to the same review as a Claude `Bash` call, with the command taken out of the login shell Codex wraps it in. A command that runs outside the workspace is reviewed as `cd <folder> && <command>`. Each file of a patch is reviewed as the `Write` or `Edit` it is, so the command floor checks its path. A write to a running command's input is declined.
-- A command or file change that names the Codex home or a `.codex/` folder is declined without a review. Every path of a file change is resolved against the workspace, then through the nearest existing ancestor and its real path, so a relative path, `..` or a symlink cannot hide the Codex home or a project `.codex` folder. A path that cannot be resolved is declined, and a move is checked at both its old and new path. The command text and its `cwd` are checked after the login-shell wrapper is removed. The reason is that Codex loads its config and sign-in from the Codex home, and a project `.codex` folder once the project is trusted. A write there could make Codex run a program without a review next turn. This is a floor, not a parser. A path that a command builds at run time is not covered. The Codex sandbox and the review are.
+- A command approval goes to the same review as a Claude `Bash` call, with the command taken out of the login shell Codex wraps it in. A command that runs outside the workspace is reviewed as `cd <folder> && <command>`. Each file of a patch is reviewed as the `Write` or `Edit` it is. A write to a running command's input is declined.
 - An approval that would give more than one run is declined without a review: a retry outside the sandbox (it has a `reason`), a network host or network rule, and a file change with a `grantRoot`. A plain approval has none of these fields.
 - A patch that Codex replaces while it is reviewed (`item/fileChange/patchUpdated`) is declined, since the accept would apply changes nobody saw. A stop before or during a review also declines, even when the review allowed the call.
 - The step limit counts the approvals. Past it, the command or file change is declined and the engine ends the turn.
@@ -1360,8 +1362,7 @@ with an unknown token matches no webhook, so it is not recorded.
 The owner lists, creates and removes webhooks with `GET`, `POST` and `DELETE
 /api/bots/:id/webhooks`, behind the session cookie. The Routines panel shows
 them at the bottom. The bot has `webhook_list` (on the skip list of
-`classifyToolCall`), `webhook_create` and `webhook_delete` (both reviewed). The review agent reads a
-webhook message as `Webhook (outside data)`, not as the owner.
+`classifyToolCall`), `webhook_create` and `webhook_delete` (both reviewed).
 
 ## WhatsApp
 
@@ -1613,72 +1614,35 @@ Open questions live in memory. `ChatService.resumeQueue` closes any that a
 restart left open. Without a `toolCallReviewer` option the gate does not exist
 and no call waits.
 
-### Review agent
+### How a call is decided
 
-`createToolCallReviewer` is the reviewer that `main.ts` gives to the chat
-service. `classifyToolCall` sorts each call first:
+CloudBot does not judge a call with a model and has no list of refused commands. Each
+provider has its own permission check, and CloudBot adds only the owner's rules and cards.
+`createToolCallReviewer` decides by code (`classifyToolCall`):
 
-- Reading and looking tools skip the review and run. The list is
-  `SKIP_TOOL_NAMES`: `Read`, `Glob`, `Grep`, `LS`, `TodoWrite`, `WebSearch`
-  and the bot's own read, browse, screen, secret, file sharing,
-  profile, task, provider list and other card-only tools.
-- A connector tool (`mcp__` but not the bot's own server) whose tool name (the part after the server name) has the
-  word send, reply, purchase, buy, pay, checkout, book, booking, reserve or
-  order always answers `ask`. The model is not consulted.
-- A `Bash` command that mails or sends data out (`sendmail`, `curl` with a
-  body or a method other than GET, `wget --post`) also always answers `ask`.
-- A call whose input is longer than 10000 characters answers `ask`, because
-  the model must see the whole input.
-- Every other call goes to the model.
+- Reading and looking tools run. The list is `SKIP_TOOL_NAMES`.
+- A connector tool (`mcp__` but not the bot's own server) whose tool name has a word such as
+  send, reply, purchase, buy, pay, checkout, book or order asks the owner. So does a shell
+  command that mails or sends data out, and a few CloudBot tools with a fixed card, such as
+  deleting a bot or changing a rule. A fixed card that cannot be built or shown whole is refused.
+- The bot's own other tools run.
+- Any other call that reaches CloudBot is a question of the CLI, so the owner gets a card.
 
-The model is one `claude` CLI call with no tools, no settings files, no
-saved session and one turn (`createClaudeReviewModel`). It gets the tool call,
-the bot's workspace path, the owner rules of the bot and the last six chat
-lines, and answers with a JSON object: `category`, `decision`, `summary` and
-`reason`. A category of
-`send_message`, `purchase`, `booking`, `remote_write`,
-`outside_workspace_change`, `system_change`, `connector_change` or
-`owner_setting_change` becomes `ask` unless the decision is `deny`. A deny stays
-a deny. A hand-off to another bot of the owner keeps the #295 exception. An
-answer that is not valid JSON, a failed call and a timeout of 60 seconds run
-the call, unless the tool has a fixed card or a money check, which then asks.
+The owner picks how much reaches CloudBot with the Permissions choice of each bot, in the
+provider menu:
 
-### What asks and what does not
-
-A bot must be able to run alone, so a card is the exception. The design follows the
-Agents Rule of Two: an agent is dangerous when it reads untrusted input, reaches private
-data and acts outside at once. A bot keeps the first two, so the review guards only the third.
-
-Anything that stays inside the bot's container runs without a card, whatever the review
-model answers: any command, package installs, `sudo`, edits and deletes. The container can
-be rebuilt. The command floor and a denial from an owner rule still refuse a call.
-
-A call that leaves the container waits for the owner only when the owner did not ask for
-it and no Allow rule covers it. This covers sending a message or post, pushing to git or
-writing to a remote service, connecting a service, and changing rules, limits or the provider.
-The review model decides this. It reads the tool call and the chat lines, and never the pages or files the
-bot read, so an instruction hidden in a page does not reach it. Only lines labeled Owner count as the owner. Those
-lines are found across the last 200 messages, so a long task does not lose what the owner asked for.
-
-Two things always wait for the owner: money (a purchase or booking, by tool name or by the
-model's category) and deleting a bot. `browser_fill_login` and the people tools keep their
-own card too. Outbound card and ID numbers are refused for every engine.
-
-All of this applies to what reaches the review, and the owner picks how much reaches it with the
-Permissions choice of each bot, in the provider menu. A permission question of a CLI, or the
-PreToolUse hook of agy, is how a call reaches the review. No question of a CLI reaches the owner
-unless the review asks for it.
-
-- **Ask**: the CLI asks before its tools, so the floor, the owner rules and the checks above see each call.
-- **Auto**, the default: the CLI runs what it judges safe. Only what it still asks about, and the bot
-  tools, reach the review, so those checks do not see the rest.
-- **YOLO**: the CLI starts with its skip flag and the review answers yes to anything that still reaches it.
+- **Ask**: the CLI asks before its tools, so the owner answers a card for each call that is not a read.
+- **Auto**, the default: the CLI and its own reviewer run what they judge safe. The owner gets a card
+  only for what the CLI still asks about, and for the bot tools with a fixed card. The `PreToolUse`
+  hook of agy sends every call, not only the open questions, so in Auto CloudBot answers yes to
+  those, except the ones that always ask. agy has no reviewer of its own there.
+- **YOLO**: the CLI starts with its skip flag and CloudBot answers yes to anything that still reaches it.
   This covers money, deleting a bot and GitHub writes. Only blocked tools, `browser_fill_login` and the
   people cards remain. A prompt injection can do anything the bot can, and the owner takes that risk.
 
 Only the owner changes it, through a route behind the session check. No bot tool reaches it.
 
-In Auto and YOLO, Codex does not ask about MCP tool calls. So `CodexEngine` sets those servers to `approve`, and CloudBot reviews each call when it reaches the loopback server or the app proxy. The canary checks this in both modes.
+In Auto and YOLO, Codex does not ask about MCP tool calls. So `CodexEngine` sets those servers to `approve`, and CloudBot decides each call when it reaches the loopback server or the app proxy. The canary checks this in both modes.
 
 | CLI | Auto | YOLO |
 | --- | --- | --- |
@@ -1697,105 +1661,7 @@ In Auto and YOLO, Codex does not ask about MCP tool calls. So `CodexEngine` sets
 Local mode has no wrapper, so the CLIs that take flags stay in their asking mode there.
 
 The always-ask rule is a name and pattern check, not a proof. A built in tool
-that sends something in a way the patterns miss relies on the model's category.
-
-Each reviewed call costs one extra model call. The review runs as the server
-user, which is safe only because the call has no tools.
-
-When the Claude call fails, as it does for an owner who connected only ChatGPT
-or Gemini, the review is tried on Codex and then on agy. Codex
-(`createCodexReviewModel`) runs one ephemeral read-only turn of
-`codex app-server` with the ChatGPT sign-in, through the same wrapper as the
-Codex engine, and never asks for approval. agy (`createAgyReviewModel`) runs as
-the bot user through the `agy-review` action of `docker/cloudbot-provider`.
-That action gives the hook no review address, so `agy-hook.js` refuses every
-tool and the model can only answer in text. A model choice that agy does not
-list, such as a Claude model, is replaced by the first listed model that has a
-low level, at that level. A review model that fails is skipped for ten minutes
-(`skipAfterFailure`), so a provider without a sign-in does not slow every call.
-
-When no review model answers, for example on a bot that only uses opencode, the
-call runs, like in auto mode. The command floor was checked before the review,
-and a call with a fixed card or a money check still asks the owner.
-
-## Command floor
-
-Before any rule, approval or model, `createToolCallReviewer` checks the call
-against a fixed floor (`src/server/approvals/commandFloor.ts`). A match answers
-`deny` with a short reason, and no rule, approval or model choice can lift it.
-
-The floor refuses:
-
-- A recursive delete (`rm -r`) of `/`, `/*`, `/root`, `/home`, the bot home,
-  `~`, `$HOME` or `${HOME}`, the cloudbot data folders `/var/lib/cloudbot`,
-  `/var/lib/cloudbot-workspaces` and `/var/lib/cloudbot-uploads`, also with a
-  trailing `/`, a `/.` or a dot-file glob such as `$HOME/.*`. A `find` with
-  `-delete` or `-exec rm` that starts at one of those folders is refused too,
-  unless it has a filter: `-name`, `-iname`, `-path`, `-mtime` or `-mmin`. A
-  type or size filter does not count.
-- A format (`mkfs`, `mke2fs` or `mkswap` with a `/dev/` argument), a `dd` or
-  `shred` onto a disk device, or `cp` (only its destination), `tee`, `wipefs`,
-  `fdisk`, `sfdisk`, `sgdisk`, `parted` or `blkdiscard` on a disk device, or a
-  redirect onto a disk device. Disk devices are `sd`, `hd`, `vd`, `xvd`, `nvme`,
-  `mmcblk`, `disk`, `loop`, `md`, `dm-`, `mapper` and `zd`. The read-only forms
-  pass: `-l` or `--list` as the first option of `fdisk` or `sfdisk`, and `print`
-  in a `parted` command. Any other option order is refused, such as
-  `fdisk /dev/sda -l`.
-- A fork bomb.
-- Stopping, disabling, masking, restarting or editing the cloudbot service or
-  container: `systemctl` (the value of `-s`, `-p`, `-t` and similar options is
-  skipped), `service cloudbot` or `service cloudbot.service`,
-  `/etc/init.d/cloudbot stop` or `restart`, `pkill` and `killall` with a
-  cloudbot name, and `docker stop|kill|rm|restart|pause` on a container named
-  `cloudbot`, `cloudbot-cloudbot-1` or the same with a number. `docker compose`
-  or `docker-compose` with a stop verb as the subcommand (`down`, `stop`,
-  `rm` and so on) is refused when cloudbot is named anywhere in the command, as
-  a project, a file path or a service. `docker compose exec cloudbot ...` passes.
-- Any write into the unit folder `/etc/systemd/system`: a redirect, `rm`, `tee`,
-  `mv`, `chmod` and similar tools with a path in it, `sed -i` there, and a copy,
-  move or install whose destination is in it. Reading the folder passes, and so
-  does a copy out of it. The Write, Edit and NotebookEdit tools are refused for
-  any path in the folder.
-- Any read, copy or search of the vault files. The vault file names are
-  `vault.key` and `vault.json`. The push key file `push-vapid.json` is refused the same way, by name, by a glob and in the data folder. A word that starts with `vault` followed by a
-  dot or a glob character is refused, such as `vault*` or `vault.k*`. The data
-  folder is refused for any glob inside it, such as `/var/lib/cloudbot/v*`, and
-  for the folder itself, except for listing programs: `ls`, `cd`, `stat`, `du`,
-  `df`, `test`, `[`, `mkdir`, `chown`, `chmod`, `tree` and `echo`, and a `find`
-  without `-exec`, `-execdir` or `-delete`. Copying the
-  data folder with `cp`, `tar`, `rsync`, `zip` or `scp` is covered by that too.
-  This applies in a Bash command and in the Read, Grep, Glob, Edit, Write and
-  NotebookEdit tools. Grep and Glob patterns are searches, so they are not
-  checked, but their paths and the Grep glob are.
-
-The reason names the kind of command and never repeats the command, because a
-command may hold a secret.
-
-The floor is a floor, not a shell parser. It splits a command at separators
-(including newlines and backticks), skips simple wrappers such as `sudo`, `env`,
-`ionice` and `timeout` with their common value options and units, skips shell
-keywords such as `then` and `do`, and checks the text of `sh -c`, `bash -c`
-(also `-lc`), `su -c` and `eval` once more. The text after a here-string
-(`bash <<< "..."`) and the text that `echo` or `printf` prints before a pipe
-into `sh` or `bash` are checked the same way. Every part before such a pipe is
-checked, and the shell may come after `sudo`, `env` or a path such as
-`/bin/sh`. A command or file path longer than 20000 characters is refused
-before anything else is read. A check that throws refuses the call with
-"The command could not be checked." It does not see commands built at
-run time, such as variables, `$(...)` or encoded text, arguments that `xargs`
-builds, or a relative path after a change of folder. It does not parse `sudo`
-options beyond the common ones. A mention of a vault file name inside quoted
-text is also refused. The review model is still the check for everything the
-floor does not name.
-
-Known false positives, accepted: a word that starts with `vault.` or `vault*`
-is refused even when it is not a vault file, such as `vault.notes.md`. Any
-`pkill` with a cloudbot argument is refused. A command or heredoc that
-mentions a refused command, such as a commit message, is refused too. A
-`rm` of any file in `/etc/systemd/system`, not only cloudbot's, is refused.
-
-Known gaps: a shell reading a file through a pipe, such as `cat script.sh | sh`,
-is not read. Commands built at run time, listed above, are not seen.
+that sends something in a way the patterns miss is left to the check of the provider.
 
 ## Notifications
 
@@ -2118,9 +1984,6 @@ other provider runs on `AcpEngine`, which speaks the Agent Client Protocol
 - A question may carry only the call id. The engine keeps what the
   `tool_call` updates said about each call and merges it in first. A call with
   no kind but a `command` is reviewed as `execute`.
-- A question whose JSON names a CLI's sign-in or config folder is refused
-  without a review, like the Codex home floor. The name matches unless a word
-  character, a dot or a dash touches it. This is a text match, not a parser.
 - The prompt request has no answer timeout, since a turn can wait on a long
   review. A dead CLI still ends it when the process exits.
 - A bot tool call that the loopback server reviews itself does not run when
@@ -2205,8 +2068,7 @@ ACP:
   only when its tool and input match that call exactly, once. Any other call
   is reviewed again.
 - The engine maps agy names (`run_command`, `write_file` and the rest) to the
-  kinds the rules read, refuses agy's own schedules, workflows, messages and
-  subagents, and refuses calls that name `.gemini` or `.agents`.
+  kinds the rules read. It takes no tool of agy away.
 - `agy` sees no argument names for MCP tools, so the prompt lists the bot
   tools with theirs.
 - The offered models come from `agy models`, run as the bot user through
@@ -2262,19 +2124,17 @@ The server runs the `claude` CLI installed by Anthropic's installer
 (`CLAUDE_PATH`). Sign-in, status and the agent all use that one
 CLI. See [provider terms](PROVIDER_TERMS.md).
 
-Each turn passes an explicit built-in tool list to `--tools`. It includes the
-shell, file, web and helper tools CloudBot uses, and does not include
-`NotebookEdit`. The CLI still offers `ToolSearch`, which only loads the schema
-of a tool, so it is not an ask rule. The turn also passes a fixed `--disallowedTools` list:
-`CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup`, `RemoteTrigger`,
-`PushNotification`, `SendMessage`, `ListAgents`, `Workflow`, `Monitor`,
-`EnterWorktree`, `ExitWorktree`, `DesignSync`, `ReportFindings`, `TaskStop`,
-`NotebookEdit`, `PowerShell` and `Skill`. This keeps scheduling, cloud
-triggers, notifications, CLI messaging, workflows, worktrees, design sync and
-other CLI-only actions out of the bot's tool set. Each helper agent gets the
-same list alongside the owner's blocked tools. MCP tools from CloudBot and the
-owner remain available through their existing review path. CloudBot does not
-load CLI skills, so `Skill` stays disallowed.
+CloudBot takes no tool of the CLI away. It adds its layers on top:
+the owner's block rules and the approval cards. `--tools` is not passed, so the
+model gets the default set of the installed CLI. That set has no `Glob` and
+`Grep`; the CLI searches with the shell. Only the permission prompt tool and the
+tools the owner blocked go to `--disallowedTools`. `PushNotification` and
+`RemoteTrigger` act outside the server, so they wait for the owner unless the
+owner asked for them.
+
+A bot can also start `agy` from its shell. The turn gives the shell an address
+and a token that can only ask for a review (`/agy-review`), and
+`docker/agy-hook.js` sends each call there. A call without an answer is refused.
 
 The bot profile reaches the agent in two ways. `buildSystemPrompt` turns the
 name, title and description into a prompt that is appended to Claude Code's
