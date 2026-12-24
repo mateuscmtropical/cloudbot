@@ -12,6 +12,7 @@ import { signalProcessTree } from './ClaudeCliEngine.ts';
 import type { SignalAction, SpawnFunction } from './ClaudeCliEngine.ts';
 import { CODEX_LOCKED_CONFIG, CODEX_THREAD_MODES, CODEX_TOOL_TOKEN_VARIABLE, isFileChangeItem, isMcpToolCallItem } from './codexProtocol.ts';
 import type { CodexFileChange, CodexMessage, CodexRequestId, CodexThreadItem, CodexTurn } from './codexProtocol.ts';
+import { COMPACT_AT_TOKENS, effectiveContextWindow } from './compactionLimits.ts';
 import type { LoopbackToolServer, LoopbackTurn } from './createLoopbackToolServer.ts';
 import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 import { AI_MEMORY_SERVER_NAME } from '../../shared/aiMemory.ts';
@@ -935,7 +936,7 @@ class CodexEngine implements AgentRunner {
         const windowTokens = readContextWindow(method, message.params);
 
         if (windowTokens !== undefined) {
-            progress.contextWindow = windowTokens;
+            progress.contextWindow = effectiveContextWindow(windowTokens, COMPACT_AT_TOKENS);
         }
 
         // The latest state of each item is kept, so a finished tool call is no longer matched to a new question.

@@ -42,6 +42,7 @@ import { FakeAgentRunner } from '../agent/FakeAgentRunner.ts';
 import type { ScriptedAgentStep } from '../agent/FakeAgentRunner.ts';
 import { BotStore } from '../store/BotStore.ts';
 import { MessageStore } from '../store/MessageStore.ts';
+import { SettingsStore } from '../store/SettingsStore.ts';
 import type { OpenedDatabase } from '../store/openDatabase.ts';
 import { openDatabase } from '../store/openDatabase.ts';
 import type { ChatEvent, ChatMessage } from '../../shared/chatTypes.ts';
@@ -2983,5 +2984,93 @@ describe('ChatService model choices', () => {
             expect(service.getLiveRuntime(bot.id))
                 .toBeUndefined();
         });
+    });
+
+    it('persists chat context usage per bot and thread across restarts and clears it on reset or delete', async () => {
+        const settingsStore = new SettingsStore(opened.db);
+        const runner: AgentRunner = {
+            async* runTurn(request: TurnRequest): AsyncGenerator<AgentEvent> {
+                await Promise.resolve();
+
+                if (request.prompt.includes('thread message')) {
+                    yield { type: 'session', sessionId: 'sess-thread' };
+                    yield { type: 'text', text: 'Thread reply' };
+                    yield { type: 'turn_finished', contextTokens: 120_000, contextWindow: 400_000 };
+
+                    return;
+                }
+
+                yield { type: 'session', sessionId: 'sess-main' };
+                yield { type: 'text', text: 'Main reply' };
+                yield { type: 'turn_finished', contextTokens: 350_000, contextWindow: 400_000 };
+            },
+        };
+        const firstService = new ChatService({ botStore, messageStore, settingsStore, runner, dataDir });
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const thread = await firstService.createThread(bot.id);
+
+        if (thread === undefined || thread === 'full') {
+            throw new Error('Expected a created thread');
+        }
+
+        const mainDone = waitForTurnFinish(firstService, bot.id);
+
+        await firstService.sendMessage(bot.id, 'main message');
+        await mainDone;
+
+        const threadDone = waitForTurnFinish(firstService, thread.id);
+
+        await firstService.sendMessage(thread.id, 'thread message');
+        await threadDone;
+
+        await vi.waitFor(async () => {
+            expect(await settingsStore.get('chat_context_usage'))
+                .toContain(thread.id);
+        });
+
+        // Simulate a server restart with a fresh ChatService instance reading from the same database.
+        const restartedService = new ChatService({ botStore, messageStore, settingsStore, runner, dataDir });
+
+        await restartedService.resumeQueue();
+        expect(restartedService.readTurnState(bot.id).contextUsage)
+            .toEqual({ usedTokens: 350_000, windowTokens: 400_000 });
+        expect(restartedService.readTurnState(thread.id).contextUsage)
+            .toEqual({ usedTokens: 120_000, windowTokens: 400_000 });
+
+        // Deleting a thread clears its persisted context while keeping the main chat's context.
+        expect(await restartedService.removeThread(bot.id, thread.id))
+            .toBe(true);
+        await vi.waitFor(async () => {
+            expect(await settingsStore.get('chat_context_usage'))
+                .not.toContain(thread.id);
+        });
+
+        const secondRestart = new ChatService({ botStore, messageStore, settingsStore, runner, dataDir });
+
+        await secondRestart.resumeQueue();
+        expect(secondRestart.readTurnState(bot.id).contextUsage)
+            .toEqual({ usedTokens: 350_000, windowTokens: 400_000 });
+        expect(secondRestart.readTurnState(thread.id).contextUsage)
+            .toBeUndefined();
+    });
+
+    it('normalizes previously persisted 1M context window to the provider compaction limit on restart', async () => {
+        const settingsStore = new SettingsStore(opened.db);
+        const runner = new FakeAgentRunner([]);
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+
+        await botStore.setSessionId(bot.id, 'sess-1');
+        await settingsStore.set('chat_context_usage', JSON.stringify({
+            [bot.id]: { usedTokens: 200_000, windowTokens: 1_000_000 },
+        }));
+
+        const providerTools = {
+            providerFor: vi.fn(() => Promise.resolve('claude' as const)),
+        } as unknown as NonNullable<ConstructorParameters<typeof ChatService>[0]['providerTools']>;
+        const service = new ChatService({ botStore, messageStore, settingsStore, runner, dataDir, providerTools });
+
+        await service.resumeQueue();
+        expect(service.readTurnState(bot.id).contextUsage)
+            .toEqual({ usedTokens: 200_000, windowTokens: 400_000 });
     });
 });

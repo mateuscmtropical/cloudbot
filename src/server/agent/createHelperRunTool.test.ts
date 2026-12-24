@@ -43,6 +43,23 @@ describe('runHelperTurn', () => {
         expect(result)
             .toEqual({ content: [{ type: 'text', text: 'Not connected.' }], isError: true });
     });
+
+    it('forwards session, runtime model, and context token updates to onProgress', async () => {
+        const updates: unknown[] = [];
+        const runner = runnerWith([
+            { type: 'session', sessionId: 's1' },
+            { type: 'runtime', model: 'claude-sonnet-5-6' },
+            { type: 'text', text: 'Done.' },
+            { type: 'turn_finished', contextTokens: 12_500 },
+        ]);
+
+        await runHelperTurn(runner, REQUEST, { onStart: vi.fn(), onActivity: vi.fn(), onCost: vi.fn() }, (update) => {
+            updates.push(update);
+        });
+
+        expect(updates)
+            .toEqual([{ model: 'claude-sonnet-5-6' }, { contextTokens: 12_500 }]);
+    });
 });
 
 describe('createHelperRunTool', () => {

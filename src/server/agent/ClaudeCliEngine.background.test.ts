@@ -477,4 +477,33 @@ describe('ClaudeCliEngine background work', () => {
         expect(inbox.setEffort)
             .toBeUndefined();
     });
+
+    it('reports the real model for a SendMessage-resumed subagent via agent_id and allows stopping it', async () => {
+        const resumedTask = { task_id: 'a7724fb4a794fd199', task_type: 'local_agent', subagent_type: 'general-purpose', description: 'Resumed task', start_time: 1234 };
+
+        await sayAll([
+            { type: 'system', subtype: 'background_tasks_changed', tasks: [resumedTask] },
+            { type: 'system', subtype: 'task_started', task_id: 'a7724fb4a794fd199', tool_use_id: 'toolu_send_0', task_type: 'local_agent', subagent_type: 'general-purpose', description: 'Resumed task', is_backgrounded: true },
+            { type: 'assistant', parent_tool_use_id: 'toolu_old_pre_restart', agent_id: 'a7724fb4a794fd199', message: { model: 'claude-opus-5-6', content: [], usage: { input_tokens: 270_000, cache_read_input_tokens: 4_000 } } },
+            RESULT,
+        ]);
+
+        expect(events.at(-1))
+            .toEqual({
+                type: 'background_work',
+                tasks: [],
+                subagents: [{ id: 'a7724fb4a794fd199', description: 'Resumed task', startedAt: 1234, isInBackground: true, model: 'claude-opus-5-6', contextTokens: 274_000 }],
+                isReplying: false,
+            });
+        expect(inbox.stopTask?.('a7724fb4a794fd199'))
+            .toBe(true);
+        await vi.waitFor(() => {
+            expect(controls())
+                .toEqual([{ subtype: 'stop_task', task_id: 'a7724fb4a794fd199' }]);
+        });
+
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [] }]);
+        await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS);
+        await turnEnd;
+    });
 });

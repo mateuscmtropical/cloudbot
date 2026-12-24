@@ -206,4 +206,91 @@ describe('UsageStrip', () => {
         expect(shownText())
             .toBe('Claude Opus lowSession 70%');
     });
+
+    it('shows Context next to plan usage with the same bar and warning level, and omits it when unknown', async () => {
+        vi.mocked(getBotUsage)
+            .mockResolvedValue({
+                provider: 'claude',
+                label: 'Claude',
+                activeModel: 'Sonnet',
+                activeEffort: 'medium',
+                hasSource: true,
+                windows: [
+                    { label: 'Session', usedPercent: 70, resetsAt: null, resetsText: null },
+                    { label: 'Week (all models)', usedPercent: 42, resetsAt: null, resetsText: null },
+                ],
+            });
+
+        const { container, rerender } = render(
+            <UsageStrip
+                botId="bot-1"
+                isRunning={false}
+                changeCount={0}
+                contextUsage={{ usedTokens: 200_000, windowTokens: 400_000 }}
+                onOpen={vi.fn()}
+            />,
+        );
+
+        // During initial loading, only the loading message shows.
+        expect(shownText())
+            .toBe('Reading the plan usage...');
+        await pass();
+
+        expect(shownText())
+            .toBe('Claude Sonnet mediumSession 70%Week 42%Context 50%');
+        const limits = container.querySelectorAll('.usage-strip-limit');
+
+        expect(limits)
+            .toHaveLength(3);
+        expect(limits[2]?.getAttribute('data-level'))
+            .toBe('normal');
+
+        // Switching to a chat/thread with high context against the 400k compaction limit updates the level and percent.
+        rerender(
+            <UsageStrip
+                botId="bot-1"
+                isRunning={false}
+                changeCount={0}
+                contextUsage={{ usedTokens: 368_000, windowTokens: 400_000 }}
+                onOpen={vi.fn()}
+            />,
+        );
+        expect(shownText())
+            .toBe('Claude Sonnet mediumSession 70%Week 42%Context 92%');
+        expect(container.querySelectorAll('.usage-strip-limit')[2]?.getAttribute('data-level'))
+            .toBe('critical');
+
+        // When context is unknown, omit it from the strip.
+        rerender(<UsageStrip botId="bot-1" isRunning={false} changeCount={0} contextUsage={undefined} onOpen={vi.fn()} />);
+        expect(shownText())
+            .toBe('Claude Sonnet mediumSession 70%Week 42%');
+        expect(container.querySelectorAll('.usage-strip-limit'))
+            .toHaveLength(2);
+    });
+
+    it('still shows Context when the provider does not report plan usage', async () => {
+        vi.mocked(getBotUsage)
+            .mockResolvedValue({
+                provider: 'grok',
+                label: 'Grok',
+                activeModel: '4',
+                activeEffort: null,
+                hasSource: false,
+                windows: [],
+            });
+
+        render(
+            <UsageStrip
+                botId="bot-1"
+                isRunning={false}
+                changeCount={0}
+                contextUsage={{ usedTokens: 80_000, windowTokens: 200_000 }}
+                onOpen={vi.fn()}
+            />,
+        );
+
+        await pass();
+        expect(shownText())
+            .toBe('Grok 4 does not report its plan usageContext 40%');
+    });
 });

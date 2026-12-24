@@ -8,6 +8,7 @@ import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AcpEngine, toReviewedCall } from './AcpEngine.ts';
+import { COMPACT_AT_TOKENS } from './compactionLimits.ts';
 import { ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
 import type { ProviderId } from '../providers/providerIds.ts';
 import type { AgentEvent } from './AgentEvent.ts';
@@ -152,7 +153,7 @@ class FakeAcpAgent extends EventEmitter {
     }
 }
 
-function makeEngine(options: FakeOptions = {}, authMethodId?: string, askModeId?: string, headlessAuth = false, runModeIds?: { auto: string; yolo: string }, commandOptions: { workModeId?: string; answersCommandsEarly?: boolean } = {}): { engine: AcpEngine; agents: FakeAcpAgent[] } {
+function makeEngine(options: FakeOptions = {}, authMethodId?: string, askModeId?: string, headlessAuth = false, runModeIds?: { auto: string; yolo: string }, commandOptions: { workModeId?: string; answersCommandsEarly?: boolean; compactAtTokens?: number } = {}): { engine: AcpEngine; agents: FakeAcpAgent[] } {
     const agents: FakeAcpAgent[] = [];
     const home = join(mkdtempSync(join(tmpdir(), 'cloudbot-acp-test-')), 'home');
     const engine = new AcpEngine({
@@ -859,5 +860,43 @@ describe('AcpEngine', () => {
             .toEqual({ toolName: 'Write', input: { content: 'a', file_path: '/work/x.ts' } });
         expect(toReviewedCall({ kind: 'think', name: 'plan', title: 'Plan' }))
             .toEqual({ toolName: 'acp__plan', input: { title: 'Plan', input: {} } });
+    });
+
+    it('reports real ACP usage_update context window and caps it when compactAtTokens is configured', async () => {
+        const uncapped = makeEngine({
+            onPrompt: (agent, promptId) => {
+                agent.update({ sessionUpdate: 'usage_update', used: 120_000, size: 1_000_000 });
+                agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done' } });
+                agent.say({ id: promptId, result: { stopReason: 'end_turn' } });
+            },
+        });
+        const uncappedEvents = await collect(uncapped.engine.runTurn(makeRequest()));
+
+        expect(uncappedEvents.at(-1))
+            .toEqual({ type: 'turn_finished', contextTokens: 120_000, contextWindow: 1_000_000 });
+
+        const capped = makeEngine({
+            onPrompt: (agent, promptId) => {
+                agent.update({ sessionUpdate: 'usage_update', used: 120_000, size: 1_000_000 });
+                agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done' } });
+                agent.say({ id: promptId, result: { stopReason: 'end_turn' } });
+            },
+        }, undefined, undefined, false, undefined, { compactAtTokens: COMPACT_AT_TOKENS });
+        const cappedEvents = await collect(capped.engine.runTurn(makeRequest()));
+
+        expect(cappedEvents.at(-1))
+            .toEqual({ type: 'turn_finished', contextTokens: 120_000, contextWindow: COMPACT_AT_TOKENS });
+
+        const smallerWindow = makeEngine({
+            onPrompt: (agent, promptId) => {
+                agent.update({ sessionUpdate: 'usage_update', used: 80_000, size: 200_000 });
+                agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done' } });
+                agent.say({ id: promptId, result: { stopReason: 'end_turn' } });
+            },
+        }, undefined, undefined, false, undefined, { compactAtTokens: COMPACT_AT_TOKENS });
+        const smallerEvents = await collect(smallerWindow.engine.runTurn(makeRequest()));
+
+        expect(smallerEvents.at(-1))
+            .toEqual({ type: 'turn_finished', contextTokens: 80_000, contextWindow: 200_000 });
     });
 });

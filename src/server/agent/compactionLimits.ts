@@ -1,3 +1,5 @@
+import type { ProviderId } from '../providers/providerIds.ts';
+
 // The context size where the CLI of a turn compacts the conversation. A model with a smaller context compacts earlier,
 // at its own safe point: both CLIs take the lower of the two.
 const COMPACT_AT_TOKENS = 400_000;
@@ -6,4 +8,27 @@ const COMPACT_AT_TOKENS = 400_000;
 const CLAUDE_WINDOW_RESERVE_TOKENS = 33_000;
 const CLAUDE_AUTO_COMPACT_WINDOW = COMPACT_AT_TOKENS + CLAUDE_WINDOW_RESERVE_TOKENS;
 
-export { CLAUDE_AUTO_COMPACT_WINDOW, COMPACT_AT_TOKENS };
+// Effective context limit for a conversation: the smaller of the model's real window and the configured compaction
+// limit, or the model window unchanged when no compaction limit is configured for that provider.
+function effectiveContextWindow(modelWindow: number | undefined, compactAtTokens?: number): number | undefined {
+    if (modelWindow === undefined || !Number.isFinite(modelWindow) || modelWindow <= 0) {
+        return undefined;
+    }
+
+    if (compactAtTokens === undefined || !Number.isFinite(compactAtTokens) || compactAtTokens <= 0) {
+        return modelWindow;
+    }
+
+    return Math.min(modelWindow, compactAtTokens);
+}
+
+// Returns the compaction token limit CloudBot always enforces for a provider, or undefined when the CLI keeps its own limit.
+function compactionLimitForProvider(provider: ProviderId): number | undefined {
+    if (provider === 'claude' || provider === 'chatgpt') {
+        return COMPACT_AT_TOKENS;
+    }
+
+    return undefined;
+}
+
+export { CLAUDE_AUTO_COMPACT_WINDOW, COMPACT_AT_TOKENS, compactionLimitForProvider, effectiveContextWindow };

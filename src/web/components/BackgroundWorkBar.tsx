@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import type { MouseEvent, ReactElement } from 'react';
 
 import type { RunningBackgroundTask, RunningSubagent } from '../../shared/chatTypes.ts';
+import { shortModelName } from '../../shared/shortModelName.ts';
 import { formatElapsed } from '../formatElapsed.ts';
 import { formatTokenCount } from '../formatTokens.ts';
 import { ChevronIcon } from './icons.tsx';
@@ -111,9 +112,10 @@ function SubagentList({ id, items, onStopTask }: SubagentListProps): ReactElemen
         <ul id={id} className="background-work-list" aria-label="Running now">
             {items.map((item) => {
                 const metaParts: string[] = [];
+                const displayModel = shortModelName(item.model);
 
-                if (item.model !== undefined) {
-                    metaParts.push(item.model);
+                if (displayModel !== null) {
+                    metaParts.push(displayModel);
                 }
 
                 if (item.effort !== undefined) {
