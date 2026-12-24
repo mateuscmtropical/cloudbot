@@ -45,6 +45,17 @@ describe('MemoryBackupPanel', () => {
             .toBeTruthy();
     });
 
+    it('shows an alert when ai-memory startup was blocked by a failed pre-upgrade backup', async () => {
+        vi.spyOn(apiClient, 'getMemoryBackups')
+            .mockResolvedValue(makeOverview({
+                startupBlockedReason: 'ai-memory was kept stopped because the automatic pre-upgrade backup failed: disk full',
+            }));
+
+        render(<MemoryBackupPanel onClose={vi.fn()} />);
+
+        await screen.findByText(/automatic pre-upgrade backup failed: disk full/);
+    });
+
     it('creates a backup and displays the upload result', async () => {
         const result: MemoryBackupResult = {
             local: {

@@ -83,6 +83,16 @@ image, memory stays off and nothing changes.
   automatically (`V113` through `V129`). Direct SQLite downgrade is not
   supported: to roll back from 3.8.1 to 3.5.0, restore a pre-upgrade 3.5.0
   backup using the 3.5.0 binary.
+- On every startup before `ai-memory` starts, CloudBot checks `ai-memory
+  --version` against the last recorded binary version. When an existing
+  `db/memory.sqlite` was last opened by a different or unknown version, CloudBot
+  creates and validates a consistent local pre-upgrade `.tar.gz` snapshot
+  offline (copying the SQLite database and any WAL files to a private staging
+  folder and running SQLite's online backup API and integrity check without ever
+  running the new binary on the database) and queues an upload to Google Drive
+  if connected. If this pre-upgrade backup fails, CloudBot refuses to start the
+  new `ai-memory` binary and shows an alert in Account, Memory backups so the
+  database is never migrated without a verified rollback copy.
 
 ## Limits
 

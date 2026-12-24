@@ -61,6 +61,7 @@ interface MemoryBackupOverview {
     driveBackups: DriveMemoryBackup[];
     driveListError?: string | undefined;
     lastResult?: MemoryBackupResult | undefined;
+    startupBlockedReason?: string | undefined;
     canManage: boolean;
 }
 

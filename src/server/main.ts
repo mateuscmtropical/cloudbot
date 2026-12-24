@@ -752,7 +752,6 @@ if (browserGate !== undefined && desktop === undefined) {
     saveLocalGatePort(localProfileDir, browserGate.listeningPort);
 }
 
-aiMemory?.start();
 const memoryBackups = aiMemory === undefined
     ? undefined
     : new AiMemoryBackupService({
@@ -762,7 +761,20 @@ const memoryBackups = aiMemory === undefined
             settings,
         });
 
-memoryBackups?.startSchedule();
+// Before starting ai-memory, check if an existing database was last opened by a different or unknown binary version.
+// When so, save a verified local pre-upgrade copy first. If that copy fails, keep ai-memory stopped so the new binary
+// never migrates an unbacked-up database silently.
+if (aiMemory !== undefined && memoryBackups !== undefined) {
+    const preStart = await memoryBackups.prepareBeforeStart();
+
+    if (preStart.canStart) {
+        aiMemory.start();
+    }
+
+    // Always arm the schedule so daily backups resume automatically if a blocked startup is later recovered by a restore.
+    memoryBackups.startSchedule();
+}
+
 localBrowser?.start();
 
 // A private address must fail at the gate. The browser tools stay off until it does, also for a reused browser.
