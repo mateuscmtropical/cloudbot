@@ -771,6 +771,15 @@ inside `app_call` with `readAppCall` and reviews it as `mcp__<name>__<tool>`, so
 are the same as for the app's own tool. The names of CloudBot's own servers are refused there. `agy` ends a call after
 3 minutes.
 
+`app_call` also takes an optional `files` array (up to 10 entries of `{ argument, path }`) so a bot can pass workspace
+files into an app tool without writing base64 itself. `argument` names a top-level field or a dotted path into existing
+objects and arrays (such as `attachments.0.content`); `__proto__`, `constructor`, `prototype`, missing parents and
+already-set arguments are refused without mutating the input. Before calling the app, the server reads each file with
+`readWorkspaceFile` from `src/server/files/shareFile.ts`, with the same real-path, no-link-out, regular-file,
+same-file and bounded-read checks as `share_file`, within a 25 MB combined limit per call, and encodes the bytes as
+standard base64. `readAppCall` keeps `{ argument, path }` on the reviewed call so the owner's card and the audit log
+show which files are sent without ever holding their bytes.
+
 The tools of a connected server are named `mcp__<name>__<tool>`, so they go through the approval
 path like other outside connectors. `app_connect` always asks the owner. The Connect apps panel
 offers a catalog of known app addresses (`src/web/appCatalog.ts`) with category chips, plus a custom address. Connect first asks `POST /api/apps/oauth/start`

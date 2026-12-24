@@ -59,7 +59,8 @@ const BAD_GATEWAY_STATUS = 502;
 const NOT_FOUND_STATUS = 404;
 const DEFAULT_HTTP_METHOD = 'POST';
 const PAYLOAD_TOO_LARGE_STATUS = 413;
-const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
+// A call can hold 25 MB of files, which is about 34 MB as base64, see MAX_CALL_FILES_BYTES in createAppTools.ts.
+const MAX_REQUEST_BYTES = 36 * 1024 * 1024;
 const MIN_REDIRECT_STATUS = 300;
 const OK_STATUS = 200;
 const BAD_REQUEST_STATUS = 400;

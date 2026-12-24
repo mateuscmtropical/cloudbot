@@ -21,6 +21,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- A bot can send a file of its workspace to a connected app by its path, such as a photo to Google Drive in full size. `app_call` takes `files`, up to 25 MB per call, and the server reads the bytes, so the model never types them.
 - The chat shows how many subagents work now, in a line above the message box, with what each one does and how long it has run. It counts the subagents the reply waits for, the ones in the background and the ones a subagent started. The count is live and stays right after a message, a Stop, a reload of the page and a restart. Claude reports its own subagents. The helpers CloudBot starts with `helper_run` show on every provider. The other CLIs do not report the subagents they start themselves.
 - A `/` command or skill shows in blue in the message box, also in the middle of the text. The `/` list opens there too, and a picked entry replaces only the word that was typed. A command still runs only at the start of a message.
 - Typing `/` at the start of a message lists the skills of the bot and the commands of the CLI it uses now. Typing filters the list, the arrow keys and Enter or a tap pick an entry, and Escape closes it. The names come from the CLI, so another provider shows its own. Commands for sign-in, sessions, models and settings are left out, since CloudBot has its own controls for them. Commands that do not work in a turn of a CLI are left out too. A shared group shows only skills too.
@@ -92,6 +93,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- In Docker, `agy` started from the bot's shell runs again and Gemini reaches `ai-memory`. `sudo` dropped the two variables they need, so every `agy` call from the shell was still refused.
 - An answer the bot on Claude writes before it uses a tool shows in the chat and is saved. Newer Claude models send such words as a progress update and not as text, and CloudBot dropped them. A question sent while the bot worked could so stay without an answer until the end of the turn. The private reasoning of the model stays hidden.
 - After a full stop or a restart that cut off subagents, the next reply on Claude takes messages while its own subagents work. Before, it took no message until they ended, and the bot showed as busy.
 - A message sent while a bot on Claude works reaches it at once, also while its subagents or commands run in the background. Before, the message showed as queued until all of that work ended.
