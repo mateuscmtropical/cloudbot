@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { AgentEvent } from './AgentEvent.ts';
 import type { ToolCallDecision, TurnInbox, TurnRequest } from './AgentRunner.ts';
+import { COMPACT_AT_TOKENS } from './compactionLimits.ts';
 import { CodexEngine, buildCodexArguments } from './CodexEngine.ts';
 import { ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
 import type { SpawnFunction } from './ClaudeCliEngine.ts';
@@ -923,6 +924,26 @@ describe('CodexEngine', () => {
 
         expect(finished)
             .toEqual({ type: 'turn_finished', durationMs: 50, contextTokens: 300 });
+    });
+
+    it('caps a larger Codex modelContextWindow at COMPACT_AT_TOKENS and keeps smaller model windows', async () => {
+        const capped = makeEngine((server) => {
+            server.say({ method: 'thread/tokenUsage/updated', params: { threadId: 'thread-1', turnId: 'turn-1', tokenUsage: { last: { inputTokens: 200_000 }, modelContextWindow: 1_000_000 } } });
+            completeTurn(server);
+        });
+        const cappedEvents = significant(await collect(capped.engine.runTurn(makeRequest())));
+
+        expect(cappedEvents.at(-1))
+            .toEqual({ type: 'turn_finished', durationMs: 50, contextTokens: 200_000, contextWindow: COMPACT_AT_TOKENS });
+
+        const smaller = makeEngine((server) => {
+            server.say({ method: 'thread/tokenUsage/updated', params: { threadId: 'thread-1', turnId: 'turn-1', tokenUsage: { last: { inputTokens: 120_000 }, modelContextWindow: 258_400 } } });
+            completeTurn(server);
+        });
+        const smallerEvents = significant(await collect(smaller.engine.runTurn(makeRequest())));
+
+        expect(smallerEvents.at(-1))
+            .toEqual({ type: 'turn_finished', durationMs: 50, contextTokens: 120_000, contextWindow: 258_400 });
     });
 });
 

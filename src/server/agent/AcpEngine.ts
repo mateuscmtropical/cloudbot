@@ -11,6 +11,7 @@ import type { AgentEvent } from './AgentEvent.ts';
 import type { AgentRunner, ToolCall, ToolCallDecision, TurnRequest } from './AgentRunner.ts';
 import { signalProcessTree } from './ClaudeCliEngine.ts';
 import type { SignalAction, SpawnFunction } from './ClaudeCliEngine.ts';
+import { effectiveContextWindow } from './compactionLimits.ts';
 import type { LoopbackToolServer, LoopbackTurn } from './createLoopbackToolServer.ts';
 import { AI_MEMORY_SERVER_NAME, normalizeAiMemoryToolCall } from '../../shared/aiMemory.ts';
 import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
@@ -55,6 +56,8 @@ interface AcpEngineOptions {
     loopback?: LoopbackToolServer | undefined;
     // Starts the agent as the agent user. The HOME is then the agent user's own, and homeFor is unused.
     launch?: AcpLaunch | undefined;
+    // Context token limit at which CloudBot configured this CLI to compact, when one is set.
+    compactAtTokens?: number | undefined;
     reviewTimeoutMs?: number | undefined;
     // Tests inject fakes here.
     spawnFunction?: SpawnFunction | undefined;
@@ -538,7 +541,7 @@ class AcpEngine implements AgentRunner {
                 }
 
                 if (typeof size === 'number' && Number.isFinite(size) && size > 0) {
-                    contextWindow = size;
+                    contextWindow = effectiveContextWindow(size, this.options.compactAtTokens);
                 }
 
                 push({ type: 'activity' });

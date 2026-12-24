@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { z } from 'zod/v4';
 
 import type { AgentRunner, TurnRequest } from './AgentRunner.ts';
@@ -13,6 +15,7 @@ interface HelperRunResult {
 }
 
 interface HelperStartDetails {
+    id?: string | undefined;
     model?: string | undefined;
     effort?: string | undefined;
     // Stops only this helper run without stopping the main turn.
@@ -31,7 +34,7 @@ interface HelperTurnObserver {
     onActivity: () => void;
     onCost: (costUsd: number) => void;
     // Called when the helper learns its real model or context token count.
-    onUpdate?: ((helper: HelperKind, update: HelperProgressUpdate) => void) | undefined;
+    onUpdate?: ((helper: HelperKind, update: HelperProgressUpdate, runId?: string) => void) | undefined;
 }
 
 interface HelperPlan {
@@ -56,7 +59,7 @@ async function runHelperTurn(
     for await (const event of runner.runTurn(request)) {
         observer.onActivity();
 
-        if (event.type === 'session' && event.model !== undefined) {
+        if ((event.type === 'session' || event.type === 'runtime') && event.model !== undefined) {
             onProgress?.({ model: event.model });
         }
 
@@ -118,9 +121,11 @@ function createHelperRunTool(plans: HelperPlan[], runner: AgentRunner, observer:
                 parentSignal.addEventListener('abort', forwardAbort, { once: true });
             }
 
+            const runId = randomUUID();
             const model = typeof plan.request.model === 'string' ? plan.request.model : undefined;
             const effort = typeof plan.request.effort === 'string' ? plan.request.effort : undefined;
             const reportEnd = observer.onStart(helper, task, {
+                id: runId,
                 ...(model === undefined ? {} : { model }),
                 ...(effort === undefined ? {} : { effort }),
                 stop: () => {
@@ -135,7 +140,7 @@ function createHelperRunTool(plans: HelperPlan[], runner: AgentRunner, observer:
                     { ...plan.request, abortSignal: helperAbort.signal, prompt: task },
                     observer,
                     (update) => {
-                        observer.onUpdate?.(helper, update);
+                        observer.onUpdate?.(helper, update, runId);
                     },
                 );
 

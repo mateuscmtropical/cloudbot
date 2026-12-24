@@ -630,6 +630,7 @@ function ConversationView({
                             isRunning={isRunning}
                             changeCount={providerChangeCount + pickedProviderCount}
                             refreshCount={pickedModelCount}
+                            contextUsage={contextUsage}
                             onOpen={() => {
                                 setIsMenuOpen(true);
                                 setUsageRequestId(requestId => requestId + 1);

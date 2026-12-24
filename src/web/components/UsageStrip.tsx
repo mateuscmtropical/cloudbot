@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 
+import type { ChatContextUsage } from '../../shared/chatTypes.ts';
 import { formatRuntimeBadge } from '../../shared/shortModelName.ts';
 import { pickStripLimits, usageLevel } from '../usageText.ts';
 import { useBotUsage } from '../useBotUsage.ts';
@@ -13,6 +14,8 @@ interface UsageStripProps {
     changeCount: number;
     // Goes up when the model or effort changed without switching providers.
     refreshCount?: number | undefined;
+    // Real context usage of the current chat or thread. Omitted when unknown.
+    contextUsage?: ChatContextUsage | undefined;
     // Opens every limit of every provider.
     onOpen: () => void;
 }
@@ -41,15 +44,49 @@ function describeMissing(usage: BotUsage): string | undefined {
     return usage.hasSource ? `${heading}: the plan usage could not be read now` : `${heading} does not report its plan usage`;
 }
 
+function contextPercentOf(contextUsage: ChatContextUsage | undefined): number | undefined {
+    if (contextUsage === undefined || contextUsage.windowTokens <= 0) {
+        return undefined;
+    }
+
+    const rawPercent = (contextUsage.usedTokens / contextUsage.windowTokens) * 100;
+
+    if (!Number.isFinite(rawPercent)) {
+        return undefined;
+    }
+
+    const roundedPercent = Math.round(rawPercent);
+
+    return Math.max(0, roundedPercent);
+}
+
+function ContextStripItem({ percent }: { percent: number }): ReactElement {
+    return (
+        <span className="usage-strip-limit" data-level={usageLevel(percent)}>
+            <span>
+                {'Context '}
+                <span className="usage-strip-percent">{`${String(percent)}%`}</span>
+            </span>
+            <progress className="usage-bar" max={100} value={Math.min(100, percent)} aria-hidden="true" />
+        </span>
+    );
+}
+
 // How much of the plan the provider of this bot has used, in one line under the message box.
-function UsageStrip({ botId, isRunning, changeCount, refreshCount = 0, onOpen }: UsageStripProps): ReactElement {
+function UsageStrip({ botId, isRunning, changeCount, refreshCount = 0, contextUsage, onOpen }: UsageStripProps): ReactElement {
     const usage = useBotUsage(botId, isRunning, changeCount, refreshCount);
     const missing = describeMissing(usage);
+    const contextPercent = contextPercentOf(contextUsage);
 
     return (
         <button type="button" className="usage-strip" title="Show the plan usage" onClick={onOpen}>
             {missing !== undefined || typeof usage === 'string'
-                ? <span>{missing}</span>
+                ? (
+                        <>
+                            <span>{missing}</span>
+                            {usage !== 'loading' && contextPercent !== undefined ? <ContextStripItem percent={contextPercent} /> : null}
+                        </>
+                    )
                 : (
                         <>
                             <span className="usage-strip-provider">{providerHeading(usage.label, usage.activeModel, usage.activeEffort)}</span>
@@ -63,6 +100,7 @@ function UsageStrip({ botId, isRunning, changeCount, refreshCount = 0, onOpen }:
                                         <progress className="usage-bar" max={100} value={Math.min(100, limit.usedPercent)} aria-hidden="true" />
                                     </span>
                                 ))}
+                            {contextPercent === undefined ? null : <ContextStripItem percent={contextPercent} />}
                         </>
                     )}
         </button>

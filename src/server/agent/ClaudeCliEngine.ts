@@ -7,6 +7,8 @@ import type { PermissionMode } from '../../shared/permissionModes.ts';
 import type { AgentEvent, TurnErrorEvent } from './AgentEvent.ts';
 import type { AgentRunner, McpServerConfig, ToolCallDecision, TurnImage, TurnMessage, TurnRequest } from './AgentRunner.ts';
 import { CliWork } from './CliWork.ts';
+import { COMPACT_AT_TOKENS, effectiveContextWindow } from './compactionLimits.ts';
+import { readSubagentDiskMeta } from './readSubagentMeta.ts';
 import { validateAgentIsolation } from './buildClaudeCommand.ts';
 import { buildCliDisallowedTools } from './buildCliDisallowedTools.ts';
 import { buildAgentEnvironment, validateAgentUser } from './createAgentUserSpawn.ts';
@@ -490,9 +492,15 @@ class ClaudeCliEngine implements AgentRunner {
 
         // Stdin stays open while the turn runs, so a stop can send the interrupt and the owner can add a message.
         // It closes after the last result, and the CLI exits then.
-        let inputEnded = false;
+        const claudeConfigDir = environment.CLAUDE_CONFIG_DIR;
         const promptId = randomUUID();
-        const work = new CliWork(promptId, request.agents);
+        let inputEnded = false;
+        let activeSessionId: string | undefined = request.sessionId;
+        const work = new CliWork(promptId, request.agents, {
+            initialModel: request.model ?? undefined,
+            initialEffort: request.effort ?? null,
+            readSubagentMeta: taskId => readSubagentDiskMeta(claudeConfigDir, request.workspaceDir, activeSessionId, taskId),
+        });
         // One timer per command that blocks the main agent, by its tool use.
         const blockTimers = new Map<string, NodeJS.Timeout>();
         const movedToolUses = new Set<string>();
@@ -541,6 +549,7 @@ class ClaudeCliEngine implements AgentRunner {
 
             if (applied) {
                 currentEffort = pending.requested;
+                work.setMainEffort(pending.requested);
             }
 
             pending.resolve(applied);
@@ -882,6 +891,7 @@ class ClaudeCliEngine implements AgentRunner {
                                 const appliedModel = response.response?.model ?? pendingModel.requested;
 
                                 latestModel = appliedModel;
+                                work.setMainModel(response.response?.model ?? (pendingModel.requested === 'default' ? null : pendingModel.requested));
                                 settlePendingModel(response.request_id, appliedModel);
                             } else {
                                 settlePendingModel(response.request_id, undefined);
@@ -906,6 +916,10 @@ class ClaudeCliEngine implements AgentRunner {
                 }
 
                 if (message?.type === 'system' && message.subtype === 'init') {
+                    if (message.session_id !== undefined) {
+                        activeSessionId = message.session_id;
+                    }
+
                     if (message.model !== undefined) {
                         latestModel = message.model;
                     }
@@ -957,7 +971,7 @@ class ClaudeCliEngine implements AgentRunner {
                 const reportedWindow = contextWindowOf(message, latestModel);
 
                 if (reportedWindow !== undefined) {
-                    latestContextWindow = reportedWindow;
+                    latestContextWindow = effectiveContextWindow(reportedWindow, COMPACT_AT_TOKENS);
                 }
 
                 const isPausedResult = message.type === 'result' && pause.isPending;

@@ -87,10 +87,13 @@ interface CliSystemMessage {
 interface CliBackgroundTask {
     task_id: string;
     task_type?: string | undefined;
+    subagent_type?: string | undefined;
     description?: string | undefined;
     // In epoch milliseconds.
     start_time?: number | undefined;
     parent_task_id?: string | undefined;
+    model?: string | undefined;
+    effort?: string | undefined;
     // True for a task that is no activity, such as a watcher the CLI starts by itself.
     ambient?: boolean | undefined;
 }
@@ -118,6 +121,8 @@ interface CliAssistantMessage {
     error?: string | undefined;
     // Set on the messages of a helper agent. Only the main turn's messages size the main context.
     parent_tool_use_id?: string | null | undefined;
+    // The running subagent's task_id. Present on both fresh and SendMessage-resumed subagents.
+    agent_id?: string | undefined;
     // How the CLI asked for the thinking blocks of this message. With 'updates' the reasoning comes back empty.
     thinking_display?: string | null | undefined;
     message: { content: CliAssistantBlock[]; model?: string | undefined; usage?: CliUsage | undefined };
@@ -126,6 +131,8 @@ interface CliAssistantMessage {
 interface CliUserMessage {
     type: 'user';
     message: { content: string | CliUserBlock[] };
+    // Structured metadata the CLI attaches to tool results, such as Agent's agentId and resolvedModel.
+    tool_use_result?: unknown;
 }
 
 interface CliModelUsageEntry {

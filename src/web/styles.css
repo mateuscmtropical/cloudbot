@@ -2711,6 +2711,7 @@ button.list-row {
     display: flex;
     flex-direction: column;
     gap: 3px;
+    white-space: nowrap;
 }
 
 .usage-strip-percent {

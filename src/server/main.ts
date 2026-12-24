@@ -647,7 +647,7 @@ const chatService: ChatService = new ChatService({
     peopleAdmin,
     telegram: telegramBridge,
     discord: discordBridge,
-    botStore, channelStore, messageStore, runner: providerRunner, dataDir, agentUser, claudeConfigDir, browser, desktopInput, botSecrets, bitwarden: bitwardenVault, emailPasswordStore: emailAccountService, emailAccountService, emailSender, ruleStore, skillStore, routineStore, taskStore, modelStore, limitStore, screen,
+    botStore, channelStore, messageStore, settingsStore: settings, runner: providerRunner, dataDir, agentUser, claudeConfigDir, browser, desktopInput, botSecrets, bitwarden: bitwardenVault, emailPasswordStore: emailAccountService, emailAccountService, emailSender, ruleStore, skillStore, routineStore, taskStore, modelStore, limitStore, screen,
     webhookStore,
     templateGallery,
     providerTools,

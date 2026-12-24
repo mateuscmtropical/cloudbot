@@ -56,6 +56,7 @@ import { INTEGRATION_TOOL_FULL_NAMES, createIntegrationTools } from '../integrat
 import type { IntegrationService } from '../integrations/IntegrationService.ts';
 import { MODELS_SET_TOOL_FULL_NAME, createModelTools } from '../models/createModelTools.ts';
 import { hasBackgroundWork } from '../agent/hasBackgroundWork.ts';
+import { compactionLimitForProvider, effectiveContextWindow } from '../agent/compactionLimits.ts';
 import { HELPER_RUN_TOOL_FULL_NAME, createHelperRunTool } from '../agent/createHelperRunTool.ts';
 import type { HelperPlan } from '../agent/createHelperRunTool.ts';
 import { WORK_SETTINGS_LIST_TOOL_FULL_NAME, WORK_SETTINGS_SET_TOOL_FULL_NAME, createWorkSettingsTools } from '../providers/createWorkSettingsTools.ts';
@@ -138,6 +139,7 @@ import type { ModelStore } from '../store/ModelStore.ts';
 import type { WebhookStore } from '../store/WebhookStore.ts';
 import { chooseTurnEffort, chooseTurnModel, isClaudeModel } from '../models/modelChoices.ts';
 import type { LiveTurnRuntimeInfo } from '../providers/createProviderRoutes.ts';
+import type { SettingsStore } from '../store/SettingsStore.ts';
 import type { MessageStore } from '../store/MessageStore.ts';
 import type { SetupAction, SetupConversation } from '../setup/SetupConversation.ts';
 import { SetupAnswerError } from '../setup/SetupConversation.ts';
@@ -181,6 +183,7 @@ import { removeAgentWorkspace } from '../bots/removeAgentWorkspace.ts';
 import { BotDeletingError } from '../bots/BotDeletingError.ts';
 import type { AgentMemoryAccess } from '../agent/readWorkspaceMemory.ts';
 import type { MessageSearchHit } from '../../shared/searchTypes.ts';
+import { shortModelName } from '../../shared/shortModelName.ts';
 import type {
     AttachmentSummary,
     BotMemory,
@@ -258,11 +261,55 @@ type AiMemoryClient = Pick<AiMemoryService, 'serverConfig'> & Partial<Pick<AiMem
 const SKIP_MEMORY_REMINDER_SOURCES = new Set<TurnSource>(['routine', 'checkin']);
 // Minimum cooldown between retries when a live CLI rejects or fails mcp_set_servers, so it never loops fast.
 const MEMORY_ATTACH_RETRY_MS = 10_000;
+const CHAT_CONTEXT_USAGE_SETTING_KEY = 'chat_context_usage';
+
+function parseStoredContextUsage(raw: string | undefined): Map<string, ChatContextUsage> {
+    const restored = new Map<string, ChatContextUsage>();
+
+    if (raw === undefined || raw.trim() === '') {
+        return restored;
+    }
+
+    try {
+        const parsed: unknown = JSON.parse(raw);
+
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            return restored;
+        }
+
+        Object.entries(parsed as Record<string, unknown>)
+            .forEach(([botId, entry]) => {
+                if (typeof entry !== 'object' || entry === null) {
+                    return;
+                }
+
+                const record = entry as Record<string, unknown>;
+                const usedTokens = record.usedTokens;
+                const windowTokens = record.windowTokens;
+
+                if (
+                    typeof usedTokens === 'number'
+                    && typeof windowTokens === 'number'
+                    && Number.isFinite(usedTokens)
+                    && Number.isFinite(windowTokens)
+                    && usedTokens >= 0
+                    && windowTokens > 0
+                ) {
+                    restored.set(botId, { usedTokens, windowTokens });
+                }
+            });
+    } catch {
+        // Malformed saved value is ignored so startup never fails.
+    }
+
+    return restored;
+}
 
 interface ChatServiceOptions {
     botStore: BotStore;
     channelStore?: ChannelStore | undefined;
     messageStore: MessageStore;
+    settingsStore?: Pick<SettingsStore, 'get' | 'set' | 'delete'> | undefined;
     runner: AgentRunner;
     dataDir: string;
     // Set when the agent runs as its own user. The runner then prepares the folder under AGENT_WORKSPACE_ROOT.
@@ -900,6 +947,7 @@ class ChatService {
     private readonly botStore: BotStore;
     private readonly channelStore: ChannelStore | undefined;
     private readonly messageStore: MessageStore;
+    private readonly settingsStore: Pick<SettingsStore, 'get' | 'set' | 'delete'> | undefined;
     private readonly runner: AgentRunner;
     private readonly dataDir: string;
     private readonly agentUser: string | undefined;
@@ -1020,6 +1068,8 @@ class ChatService {
     private readonly idleCompactions = new Map<string, IdleCompaction>();
     // Real context usage of each chat's last main-session turn, keyed by chat or thread id.
     private readonly chatContextUsage = new Map<string, ChatContextUsage>();
+    // Serializes chat context persistence writes so older writes never overwrite newer values.
+    private contextUsageSaveChain: Promise<void> = Promise.resolve();
     // Labelled memory instructions waiting for the next delivered message when memory attached while the bot was idle.
     private readonly pendingMemoryNotes = new Map<string, string>();
     // Retries a failed late memory attach on the next delivered message once its cooldown has passed.
@@ -1029,6 +1079,7 @@ class ChatService {
         this.botStore = options.botStore;
         this.channelStore = options.channelStore;
         this.messageStore = options.messageStore;
+        this.settingsStore = options.settingsStore;
         this.runner = options.runner;
         this.dataDir = options.dataDir;
         this.agentUser = options.agentUser;
@@ -1932,12 +1983,15 @@ class ChatService {
         await this.closeStaleApprovals();
 
         const storedThreads = await this.botStore.listAllThreads();
+        const storedBots = await this.botStore.list();
 
         storedThreads.forEach((thread) => {
             if (thread.parentBotId !== null) {
                 this.threadParents.set(thread.id, thread.parentBotId);
             }
         });
+
+        await this.restoreChatContextUsage([...storedBots, ...storedThreads]);
 
         const storedTurns = await this.botStore.listQueuedTurns();
         const usageWaits = await this.botStore.listUsageWaits();
@@ -2345,7 +2399,7 @@ class ChatService {
         this.listenersByBot.delete(botId);
         this.pendingPeopleCredentialsByBot.delete(botId);
         this.recordedSteps.delete(botId);
-        this.chatContextUsage.delete(botId);
+        this.clearChatContextUsage(botId);
         this.pendingMemoryNotes.delete(botId);
         this.liveMemoryRetries.delete(botId);
         this.memoryReminders.clear(botId);
@@ -4214,15 +4268,16 @@ class ChatService {
     }
 
     // Shows a helper among the subagents until the returned function is called.
-    private trackHelperRun(botId: string, helper: string, task: string, details?: { model?: string | undefined; effort?: string | undefined; stop: () => void }): () => void {
+    private trackHelperRun(botId: string, helper: string, task: string, details?: { id?: string | undefined; model?: string | undefined; effort?: string | undefined; stop: () => void }, provider?: ProviderId): () => void {
         const description = `${helper}: ${task.trim()}`.replaceAll(/\s+/g, ' ')
             .slice(0, SUBAGENT_DESCRIPTION_LENGTH);
+        const formattedModel = this.formatHelperModel(details?.model, provider);
         const helperRun: RunningSubagent = {
-            id: randomUUID(),
+            id: details?.id ?? randomUUID(),
             description,
             startedAt: Date.now(),
             isInBackground: false,
-            ...(details?.model === undefined ? {} : { model: details.model }),
+            ...(formattedModel === undefined ? {} : { model: formattedModel }),
             ...(details?.effort === undefined ? {} : { effort: details.effort }),
         };
 
@@ -4252,6 +4307,136 @@ class ChatService {
 
             this.publishWorkState(botId);
         };
+    }
+
+    private formatHelperModel(model: string | undefined, provider: ProviderId | undefined): string | undefined {
+        if (model === undefined) {
+            return undefined;
+        }
+
+        const modelOptions = provider === undefined ? undefined : this.providerModelCatalogs?.get(provider)?.models;
+
+        // BackgroundWorkBar does not prepend a provider label, so keep provider prefixes like "Grok 4" and "Gemini 4 Hydrogen".
+        return shortModelName(model, undefined, modelOptions) ?? model;
+    }
+
+    private updateHelperRun(
+        botId: string,
+        runId: string | undefined,
+        update: { model?: string | undefined; contextTokens?: number | undefined },
+        provider?: ProviderId,
+    ): void {
+        if (runId === undefined) {
+            return;
+        }
+
+        const runs = this.helperRuns.get(botId);
+
+        if (runs === undefined) {
+            return;
+        }
+
+        const formattedModel = this.formatHelperModel(update.model, provider);
+        const nextRuns = runs.map((run) => {
+            if (run.id !== runId) {
+                return run;
+            }
+
+            const nextModel = formattedModel ?? run.model;
+            const nextTokens = update.contextTokens ?? run.contextTokens;
+
+            if (nextModel === run.model && nextTokens === run.contextTokens) {
+                return run;
+            }
+
+            return {
+                ...run,
+                ...(nextModel === undefined ? {} : { model: nextModel }),
+                ...(nextTokens === undefined ? {} : { contextTokens: nextTokens }),
+            };
+        });
+        const didChange = nextRuns.some((run, index) => run !== runs[index]);
+
+        if (!didChange) {
+            return;
+        }
+
+        this.helperRuns.set(botId, nextRuns);
+        this.publishWorkState(botId);
+    }
+
+    private async restoreChatContextUsage(activeBots: Bot[]): Promise<void> {
+        if (this.settingsStore === undefined) {
+            return;
+        }
+
+        try {
+            const raw = await this.settingsStore.get(CHAT_CONTEXT_USAGE_SETTING_KEY);
+            const restored = parseStoredContextUsage(raw);
+            const botsWithSession = activeBots.filter(bot => bot.sessionId !== null)
+                .map(bot => bot.id);
+            const validIds = new Set(botsWithSession);
+            const restoredEntries = [...restored.entries()];
+            const keptEntries = restoredEntries.filter(([id]) => validIds.has(id));
+            const normalizePromises = keptEntries.map(async ([id, usage]) => {
+                const sharedId = this.sharedIdOf(id);
+                const provider = await this.providerTools?.providerFor(sharedId);
+                const compactLimit = provider === undefined ? undefined : compactionLimitForProvider(provider);
+                const windowTokens = effectiveContextWindow(usage.windowTokens, compactLimit) ?? usage.windowTokens;
+
+                return [id, { usedTokens: usage.usedTokens, windowTokens }] as const;
+            });
+            const normalizedEntries = await Promise.all(normalizePromises);
+            const didNormalize = normalizedEntries.some(([, normalized], index) => normalized.windowTokens !== keptEntries[index]?.[1].windowTokens);
+
+            normalizedEntries.forEach(([id, usage]) => {
+                this.chatContextUsage.set(id, usage);
+            });
+
+            if (keptEntries.length < restoredEntries.length || didNormalize) {
+                this.persistChatContextUsage();
+            }
+        } catch (error: unknown) {
+            console.error('Could not restore saved chat context usage:', error);
+        }
+    }
+
+    private setChatContextUsage(botId: string, usage: ChatContextUsage): void {
+        this.chatContextUsage.set(botId, usage);
+        this.persistChatContextUsage();
+    }
+
+    private clearChatContextUsage(botId: string): void {
+        if (!this.chatContextUsage.delete(botId)) {
+            return;
+        }
+
+        this.persistChatContextUsage();
+    }
+
+    private persistChatContextUsage(): void {
+        const settingsStore = this.settingsStore;
+
+        if (settingsStore === undefined) {
+            return;
+        }
+
+        const snapshotEntries = [...this.chatContextUsage.entries()];
+        const snapshot = Object.fromEntries(snapshotEntries);
+        const isEmpty = snapshotEntries.length === 0;
+        const serialized = isEmpty ? undefined : JSON.stringify(snapshot);
+
+        this.contextUsageSaveChain = this.contextUsageSaveChain.then(async () => {
+            try {
+                if (serialized === undefined) {
+                    await settingsStore.delete(CHAT_CONTEXT_USAGE_SETTING_KEY);
+                } else {
+                    await settingsStore.set(CHAT_CONTEXT_USAGE_SETTING_KEY, serialized);
+                }
+            } catch (error: unknown) {
+                console.error('Could not save chat context usage:', error);
+            }
+        });
     }
 
     // The reply ended or started again, or the work beside it changed.
@@ -5210,16 +5395,27 @@ class ChatService {
                     },
                 };
             });
+            const helperProviderEntries = helperPlans.map(plan => [plan.kind, plan.request.provider] as const);
+            const helperProviderByKind = new Map(helperProviderEntries);
             const helperRunTools = helperPlans.length === 0
                 ? []
                 : [createHelperRunTool(helperPlans, this.runner, {
-                        onStart: (helper, task, details) => this.trackHelperRun(botId, helper, task, details),
+                        onStart: (helper, task, details) => {
+                            const helperProvider = helperProviderByKind.get(helper);
+
+                            return this.trackHelperRun(botId, helper, task, details, helperProvider);
+                        },
                         onActivity: () => {
                             this.stallWatches.get(botId)
                                 ?.touch();
                         },
                         onCost: (costUsd) => {
                             this.recordReviewCost(botId, costUsd, abortController.signal);
+                        },
+                        onUpdate: (helper, update, runId) => {
+                            const helperProvider = helperProviderByKind.get(helper);
+
+                            this.updateHelperRun(botId, runId, update, helperProvider);
                         },
                     })];
             const turnContext: TurnContext = {
@@ -5257,6 +5453,7 @@ class ChatService {
 
             if (firstAttempt.failureText !== undefined && turnState.limit === undefined && !isSilentSource(turn.source)) {
                 await this.botStore.setSessionId(botId, null);
+                this.clearChatContextUsage(botId);
                 this.memoryReminders.recordCompactionOrRestart(botId);
                 const restartReminder = this.memoryReminders.nextReminder(botId, memoryServer !== undefined);
                 const retryProfilePrompt = replacePromptReminder(profilePrompt, aiMemoryReminder, restartReminder);
@@ -5284,7 +5481,7 @@ class ChatService {
                 && !isAborted(abortController.signal)
                 && isSessionResetCommand(turnContext.prompt)
             ) {
-                this.chatContextUsage.delete(botId);
+                this.clearChatContextUsage(botId);
                 this.memoryReminders.recordCompactionOrRestart(botId);
             }
         } catch (error: unknown) {
@@ -5484,6 +5681,7 @@ class ChatService {
             const compactRequest = await this.buildTurnRequest(turnContext, sessionId);
 
             await this.runner.compactSession(compactRequest);
+            this.clearChatContextUsage(turnContext.botId);
             this.memoryReminders.recordCompactionOrRestart(turnContext.botId);
         } catch (error: unknown) {
             console.error('Could not compact the session of a bot.', error);
@@ -5915,9 +6113,9 @@ class ChatService {
 
                     if (!isSilentSource(turnContext.source)) {
                         if (agentEvent.contextTokens !== undefined && agentEvent.contextWindow !== undefined && agentEvent.contextWindow > 0) {
-                            this.chatContextUsage.set(botId, { usedTokens: agentEvent.contextTokens, windowTokens: agentEvent.contextWindow });
+                            this.setChatContextUsage(botId, { usedTokens: agentEvent.contextTokens, windowTokens: agentEvent.contextWindow });
                         } else {
-                            this.chatContextUsage.delete(botId);
+                            this.clearChatContextUsage(botId);
                         }
 
                         if (this.backgroundWork.has(botId)) {

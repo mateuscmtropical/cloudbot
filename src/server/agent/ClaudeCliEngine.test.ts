@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { AgentEvent } from './AgentEvent.ts';
 import type { TurnMessage, TurnRequest } from './AgentRunner.ts';
+import { COMPACT_AT_TOKENS } from './compactionLimits.ts';
 import { buildCliArguments, buildUserMessage, ClaudeCliEngine, noProxyValues } from './ClaudeCliEngine.ts';
 import type { SpawnFunction } from './ClaudeCliEngine.ts';
 import { buildCliDisallowedTools } from './buildCliDisallowedTools.ts';
@@ -895,6 +896,28 @@ describe('ClaudeCliEngine context size', () => {
 
         expect(finished)
             .toEqual({ type: 'turn_finished', costUsd: 0.02, durationMs: 1000, contextTokens: 32003 });
+    });
+
+    it('caps a larger reported model window at the configured compaction limit and keeps smaller windows', async () => {
+        const makeStdout = (contextWindow: number): string => [
+            JSON.stringify({ type: 'system', subtype: 'init', session_id: 's1', model: 'claude-opus-5-6' }),
+            JSON.stringify({ type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-opus-5-6', content: [{ type: 'text', text: 'Ok' }], usage: { input_tokens: 180_000 } } }),
+            JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Ok', total_cost_usd: 0.01, duration_ms: 10, modelUsage: { 'claude-opus-5-6': { contextWindow } } }),
+        ].join('\n');
+
+        const first = makeLoopback();
+        const cappedEngine = new ClaudeCliEngine({ loopback: first.loopback, spawnFunction: scriptedSpawn({ stdout: makeStdout(1_000_000), exitCode: 0 }).spawn, environment: {} });
+        const cappedEvents = significant(await collect(cappedEngine.runTurn(makeRequest())));
+
+        expect(cappedEvents.at(-1))
+            .toEqual({ type: 'turn_finished', costUsd: 0.01, durationMs: 10, contextTokens: 180_000, contextWindow: COMPACT_AT_TOKENS });
+
+        const second = makeLoopback();
+        const smallerEngine = new ClaudeCliEngine({ loopback: second.loopback, spawnFunction: scriptedSpawn({ stdout: makeStdout(200_000), exitCode: 0 }).spawn, environment: {} });
+        const smallerEvents = significant(await collect(smallerEngine.runTurn(makeRequest())));
+
+        expect(smallerEvents.at(-1))
+            .toEqual({ type: 'turn_finished', costUsd: 0.01, durationMs: 10, contextTokens: 180_000, contextWindow: 200_000 });
     });
 });
 

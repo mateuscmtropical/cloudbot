@@ -100,7 +100,7 @@ describe('BackgroundWorkBar', () => {
 
         render(<BackgroundWorkBar tasks={['Build app']} taskItems={taskItems} subagents={subagents} onStop={onStop} onStopTask={onStopTask} />);
 
-        expect(screen.getByText('claude-sonnet-5-6 · high · 12.5k tokens'))
+        expect(screen.getByText('Sonnet · high · 12.5k tokens'))
             .toBeTruthy();
         expect(screen.getByText('1m 00s'))
             .toBeTruthy();
@@ -119,6 +119,26 @@ describe('BackgroundWorkBar', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Stop Build app' }));
         expect(onStopTask)
             .toHaveBeenCalledWith({ id: 'b1', description: 'Build app', kind: 'task' });
+        vi.useRealTimers();
+    });
+
+    it('shows short model names without effort, elapsed time, and Stop button for resumed subagents', () => {
+        vi.useFakeTimers({ now: 200_000 });
+        const onStopTask = vi.fn();
+        const subagents = [
+            { id: 'a_resumed', description: 'Resumed analysis', startedAt: 80_000, isInBackground: true, model: 'claude-opus-5-6', contextTokens: 274_000 },
+        ];
+
+        render(<BackgroundWorkBar tasks={[]} subagents={subagents} onStop={vi.fn()} onStopTask={onStopTask} />);
+
+        expect(screen.getByText('Opus · 274k tokens'))
+            .toBeTruthy();
+        expect(screen.getByText('2m 00s'))
+            .toBeTruthy();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Stop Resumed analysis' }));
+        expect(onStopTask)
+            .toHaveBeenCalledWith({ id: 'a_resumed', description: 'Resumed analysis', kind: 'subagent' });
         vi.useRealTimers();
     });
 });
