@@ -10,6 +10,7 @@ import type { AgentEvent } from '../agent/AgentEvent.ts';
 import type { AgentRunner, TurnRequest } from '../agent/AgentRunner.ts';
 import { buildPng } from '../attachments/testImages.ts';
 import { buildSystemPrompt } from '../agent/buildSystemPrompt.ts';
+import { GUIDE_READ_TOOL_FULL_NAME } from '../agent/createGuideTool.ts';
 import { CLI_DISALLOWED_TOOLS } from '../agent/buildCliDisallowedTools.ts';
 import { PROFILE_SERVER_NAME, SET_MASCOT_TOOL_FULL_NAME, SHARE_FILE_TOOL_FULL_NAME, UPDATE_PROFILE_TOOL_FULL_NAME } from '../agent/createProfileToolServer.ts';
 import { BrowserControl } from '../desktop/BrowserControl.ts';
@@ -1225,11 +1226,23 @@ describe('ChatService', () => {
         expect(turnRequest?.mcpServers)
             .toEqual({});
         expect(turnRequest?.tools?.map(item => `mcp__${PROFILE_SERVER_NAME}__${item.name}`))
-            .toEqual(expect.arrayContaining([UPDATE_PROFILE_TOOL_FULL_NAME, SET_MASCOT_TOOL_FULL_NAME, SHARE_FILE_TOOL_FULL_NAME]));
+            .toEqual(expect.arrayContaining([UPDATE_PROFILE_TOOL_FULL_NAME, SET_MASCOT_TOOL_FULL_NAME, SHARE_FILE_TOOL_FULL_NAME, GUIDE_READ_TOOL_FULL_NAME]));
         expect(turnRequest?.allowedTools)
-            .toEqual([UPDATE_PROFILE_TOOL_FULL_NAME, SET_MASCOT_TOOL_FULL_NAME, SHARE_FILE_TOOL_FULL_NAME, BOT_EXPORT_TOOL_FULL_NAME, ...CHAT_HISTORY_TOOL_FULL_NAMES]);
+            .toEqual([UPDATE_PROFILE_TOOL_FULL_NAME, SET_MASCOT_TOOL_FULL_NAME, SHARE_FILE_TOOL_FULL_NAME, GUIDE_READ_TOOL_FULL_NAME, BOT_EXPORT_TOOL_FULL_NAME, ...CHAT_HISTORY_TOOL_FULL_NAMES]);
         expect(turnRequest?.systemPrompt)
             .toBe(buildSystemPrompt(bot, { hasBrowser: false }));
+
+        const guideTool = turnRequest?.tools?.find(item => item.name === 'guide_read');
+        const chatGuide = await guideTool?.handler({ topic: 'chat-search' }, {});
+        const disabledGuide = await guideTool?.handler({ topic: 'people' }, {});
+        const chatGuideText = JSON.stringify(chatGuide?.content ?? []);
+
+        expect(chatGuide?.isError)
+            .toBeUndefined();
+        expect(chatGuideText)
+            .toContain('chat_search');
+        expect(disabledGuide)
+            .toMatchObject({ isError: true });
     });
 
     it('adds the framed MEMORY.md to the prompt of each turn, for every engine', async () => {
@@ -1306,11 +1319,13 @@ describe('ChatService', () => {
         expect(withWhatsApp.receivedRequests[0]?.allowedTools)
             .toEqual(expect.arrayContaining(WHATSAPP_TOOL_FULL_NAMES));
         expect(withWhatsApp.receivedRequests[0]?.systemPrompt)
-            .toContain('WhatsApp Web in your browser');
+            .toContain('WhatsApp setup or messages');
+        expect(withWhatsApp.receivedRequests[0]?.systemPrompt)
+            .toContain('guide_read: chat-search, whatsapp.');
         expect(withoutWhatsApp.receivedRequests[0]?.allowedTools)
             .not.toContain(WHATSAPP_TOOL_FULL_NAMES[0]);
         expect(withoutWhatsApp.receivedRequests[0]?.systemPrompt)
-            .not.toContain('whatsapp_connect');
+            .not.toContain('whatsapp');
     });
 
     it('posts a system note for WhatsApp without starting a turn', async () => {
@@ -1440,7 +1455,7 @@ describe('ChatService', () => {
         await finished;
 
         expect(runner.receivedRequests[0]?.allowedTools)
-            .toEqual([UPDATE_PROFILE_TOOL_FULL_NAME, SET_MASCOT_TOOL_FULL_NAME, SHARE_FILE_TOOL_FULL_NAME, BOT_EXPORT_TOOL_FULL_NAME, ...CHAT_HISTORY_TOOL_FULL_NAMES]);
+            .toEqual([UPDATE_PROFILE_TOOL_FULL_NAME, SET_MASCOT_TOOL_FULL_NAME, SHARE_FILE_TOOL_FULL_NAME, GUIDE_READ_TOOL_FULL_NAME, BOT_EXPORT_TOOL_FULL_NAME, ...CHAT_HISTORY_TOOL_FULL_NAMES]);
     });
 
     it('adds the browser tools and the browser paragraph when the bot has a browser', async () => {
@@ -1456,7 +1471,7 @@ describe('ChatService', () => {
         const turnRequest = runner.receivedRequests[0];
 
         expect(turnRequest?.allowedTools)
-            .toEqual([UPDATE_PROFILE_TOOL_FULL_NAME, SET_MASCOT_TOOL_FULL_NAME, SHARE_FILE_TOOL_FULL_NAME, ...CHAT_HISTORY_TOOL_FULL_NAMES, ...BROWSER_TOOL_FULL_NAMES, BOT_CREATE_TOOL_FULL_NAME, BOT_EXPORT_TOOL_FULL_NAME, BOT_IMPORT_TOOL_FULL_NAME, BOT_IMPORT_TEXT_TOOL_FULL_NAME, BOT_DELETE_TOOL_FULL_NAME, BOT_SEND_TOOL_FULL_NAME]);
+            .toEqual([UPDATE_PROFILE_TOOL_FULL_NAME, SET_MASCOT_TOOL_FULL_NAME, SHARE_FILE_TOOL_FULL_NAME, GUIDE_READ_TOOL_FULL_NAME, ...CHAT_HISTORY_TOOL_FULL_NAMES, ...BROWSER_TOOL_FULL_NAMES, BOT_CREATE_TOOL_FULL_NAME, BOT_EXPORT_TOOL_FULL_NAME, BOT_IMPORT_TOOL_FULL_NAME, BOT_IMPORT_TEXT_TOOL_FULL_NAME, BOT_DELETE_TOOL_FULL_NAME, BOT_SEND_TOOL_FULL_NAME]);
         expect(turnRequest?.systemPrompt)
             .toBe(buildSystemPrompt(bot, { hasBrowser: true, hasHandoffs: true }));
     });
@@ -2637,7 +2652,9 @@ describe('ChatService model choices', () => {
         expect(runner.receivedRequests[0]?.allowedTools)
             .toContain('mcp__cloudbot__models_set');
         expect(runner.receivedRequests[0]?.systemPrompt)
-            .toContain('models_set');
+            .toContain('guide_read: chat-search, models.');
+        expect(runner.receivedRequests[0]?.systemPrompt)
+            .toContain('Never guess which provider or model is in use');
     });
 
     it('leaves the model to the CLI default when nothing is chosen', async () => {

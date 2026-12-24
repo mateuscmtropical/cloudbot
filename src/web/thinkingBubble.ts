@@ -28,6 +28,7 @@ const TOOL_PHRASES = new Map<string, string>([
     ['mcp__cloudbot__browser_screenshot', 'Taking a screenshot'],
     ['mcp__cloudbot__browser_scroll', 'Scrolling a page'],
     ['mcp__cloudbot__share_file', 'Sharing a file'],
+    ['mcp__cloudbot__guide_read', 'Reading a guide'],
 ]);
 
 // The line for the thinking phrase at this count. The count wraps around the list.

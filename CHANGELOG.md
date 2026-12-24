@@ -62,6 +62,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- The fixed system prompt of each turn is much shorter. Operational instructions for rarer tool areas (desktop, routines, task board, models, limits, webhooks, page watches, app triggers, providers, notifications, passkeys, people, email, WhatsApp and chat search) now live in trusted server-side guides read on demand with the new read-only `guide_read` tool on every provider. Every safety, approval, provenance and owner-only rule stays in the fixed prompt.
 - **CloudBot no longer reviews tool calls with a model of its own, and no longer refuses commands from a fixed list.** The permission check of each provider decides. Ask shows a card for each question of the CLI, Auto lets the provider's own check decide, and YOLO checks nothing. This affects every install: a destructive command, a read of a CLI's sign-in folder, or a card number in a tool call is no longer refused by CloudBot. In Auto on a Gemini subscription, `agy` has no check of its own, so everything runs except sends, payments and the fixed cards. The review entry is gone from the models and work settings.
 - CloudBot no longer blocks tools of the Claude CLI. The bot can stop and message its own subagents, watch a command, use skills and the rest. The owner's rules and the approval cards stay.
 - `ai-memory` is the main place for lasting notes, one page per topic, and Gemini and the ACP providers get it too. CloudBot reminds the bot after 8 turns without a save and after a compaction.

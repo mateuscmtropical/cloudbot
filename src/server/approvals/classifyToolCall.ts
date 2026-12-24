@@ -51,6 +51,8 @@ const SKIP_TOOL_NAMES = new Set([
     // Skills are text the owner already approved, so listing and reading them needs no review.
     'mcp__cloudbot__skill_list',
     'mcp__cloudbot__skill_read',
+    // Built-in guides ship in server code and are read-only, so reading one needs no review.
+    'mcp__cloudbot__guide_read',
     'mcp__cloudbot__channel_list',
     // They only read the bot's own chat, which the owner already has.
     'mcp__cloudbot__chat_search',
