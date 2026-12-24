@@ -140,12 +140,12 @@ RUN npm install --global @bitwarden/cli@2026.11.1 \
 # file is checked as well. Only the binary is installed, owned by root, so the bot user cannot replace it. The build fails
 # if the binary does not report the pinned version.
 RUN case "$(dpkg --print-architecture)" in \
-        amd64) memory_archive=ai-memory-linux-x86_64.tar.gz; memory_sha256=cb3586a98915d84042bd518e519104e6f613cb719c7184b533410d38e741d2df ;; \
-        arm64) memory_archive=ai-memory-linux-aarch64.tar.gz; memory_sha256=a4f16314fa1423b0620818ce18effb6a6466a8218dbad4943ecf5f0c8b2b9acf ;; \
+        amd64) memory_archive=ai-memory-linux-x86_64.tar.gz; memory_sha256=f4bf362da64fd72793ad78dddfcdd3328379fc63013546c18df583954113e8af ;; \
+        arm64) memory_archive=ai-memory-linux-aarch64.tar.gz; memory_sha256=97b36ddd40b0c3853b9e2392938801a22d3f2290f1b6926f97afc2d60149bf13 ;; \
         *) echo "No ai-memory build for this architecture." >&2; exit 1 ;; \
     esac \
     && install -d -m 0700 /tmp/ai-memory-install \
-    && release_url=https://github.com/akitaonrails/ai-memory/releases/download/v3.5.0 \
+    && release_url=https://github.com/akitaonrails/ai-memory/releases/download/v3.8.1 \
     && curl -fsSL -o "/tmp/ai-memory-install/$memory_archive" "$release_url/$memory_archive" \
     && curl -fsSL -o "/tmp/ai-memory-install/$memory_archive.sha256" "$release_url/$memory_archive.sha256" \
     && (cd /tmp/ai-memory-install && sha256sum -c "$memory_archive.sha256") \
@@ -153,7 +153,7 @@ RUN case "$(dpkg --print-architecture)" in \
     && tar -xzf "/tmp/ai-memory-install/$memory_archive" -C /tmp/ai-memory-install ./ai-memory \
     && install -o root -g root -m 0755 /tmp/ai-memory-install/ai-memory /usr/local/bin/ai-memory \
     && rm -rf /tmp/ai-memory-install \
-    && test "$(/usr/local/bin/ai-memory --version)" = "ai-memory 3.5.0"
+    && test "$(/usr/local/bin/ai-memory --version)" = "ai-memory 3.8.1"
 
 # The agent CLIs of the other providers, which CloudBot runs over the Agent Client Protocol, see
 # src/server/providers/acpProviders.ts. They are root-owned, so the bot user cannot replace them. The ones without an
