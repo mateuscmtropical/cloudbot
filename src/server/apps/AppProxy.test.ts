@@ -284,10 +284,10 @@ describe('AppProxy', () => {
             .toHaveLength(0);
     });
 
-    it('answers 413 for a request body over 4 MB, before the body is read', async () => {
+    it('answers 413 for a request body over 36 MB, before the body is read', async () => {
         const address = proxy.register('app-11', { upstream: upstream.url, readToken: () => undefined });
         const status = await new Promise<number>((resolve, reject) => {
-            const clientRequest = httpRequest(address, { method: 'POST', headers: { 'content-length': String(4 * 1024 * 1024 + 1) } }, (response) => {
+            const clientRequest = httpRequest(address, { method: 'POST', headers: { 'content-length': String(36 * 1024 * 1024 + 1) } }, (response) => {
                 resolve(response.statusCode ?? 0);
                 response.resume();
             });

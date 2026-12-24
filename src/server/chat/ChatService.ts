@@ -4700,7 +4700,7 @@ class ChatService {
             const auditTools = this.actionLog === undefined ? [] : [createAuditLogTool(this.actionLog, botId)];
             const triggerTools = this.triggerStore === undefined || this.triggerDeps === undefined ? [] : createTriggerTools(this.triggerStore, sharedId, this.triggerDeps);
             const browserAllowTools = this.browserAllowStore === undefined || this.browser === undefined ? [] : createBrowserAllowTools(this.browserAllowStore);
-            const appTools = this.connectedApps === undefined ? [] : createAppTools(this.connectedApps, sharedId);
+            const appTools = this.connectedApps === undefined ? [] : createAppTools(this.connectedApps, sharedId, workspaceDir);
             // The tool asks the owner through the approval gate, so it is offered only when that gate exists.
             // The hand-off depth is the chain's count so far, so a turn that a hand-off started sends one level deeper.
             const handoffDepth = turn.handoff?.depth ?? 0;

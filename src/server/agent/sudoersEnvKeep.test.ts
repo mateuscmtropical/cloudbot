@@ -40,6 +40,7 @@ const NAMES_THE_SERVER_SETS = [
 ];
 
 const SUDOERS_PATH = new URL('../../../docker/cloudbot-agent.sudoers', import.meta.url);
+const SCRIPT_PATHS = ['cloudbot-provider', 'agy-hook.js'].map(name => new URL(`../../../docker/${name}`, import.meta.url));
 const DOCKERFILE_PATH = new URL('../../../docker/Dockerfile', import.meta.url);
 const CLI_PATH = '/usr/local/bin/claude';
 
@@ -59,6 +60,18 @@ describe('sudoers env_keep for the agent user', () => {
         const kept = keptNames();
 
         expect(NAMES_THE_SERVER_SETS.filter(name => !kept.includes(name)))
+            .toEqual([]);
+    });
+
+    it('lists every CLOUDBOT name that the provider wrapper and the agy hook read', () => {
+        const kept = keptNames();
+        const scripts = SCRIPT_PATHS.map(path => readFileSync(path, 'utf8'))
+            .join('\n');
+        const readNames = [...scripts.matchAll(/\$\{?(CLOUDBOT_[A-Z_]+)|process\.env\.(CLOUDBOT_[A-Z_]+)/g)].map(match => match[1] ?? match[2] ?? '');
+
+        expect(readNames)
+            .toContain('CLOUDBOT_AGY_REVIEW_TOKEN');
+        expect(readNames.filter(name => !kept.includes(name)))
             .toEqual([]);
     });
 

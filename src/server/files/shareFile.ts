@@ -14,13 +14,22 @@ interface SharedFileCopy {
     sizeBytes: number;
 }
 
-interface ShareWorkspaceFileOptions {
+interface ReadWorkspaceFileOptions {
     workspaceDir: string;
     requestedPath: string;
+    maxBytes: number;
+}
+
+interface ShareWorkspaceFileOptions extends ReadWorkspaceFileOptions {
     // The folder that receives the copy. It must exist.
     shareDir: string;
-    maxBytes: number;
     fileId: string;
+}
+
+interface OpenedWorkspaceFile {
+    handle: FileHandle;
+    realPath: string;
+    size: bigint;
 }
 
 // The message is written for the model, so it can fix the call and try again.
@@ -134,6 +143,8 @@ async function statPath(path: string, failureText: string): Promise<BigIntStats>
     }
 }
 
+const READ_CHUNK_BYTES = 1024 * 1024;
+
 // A transform that fails when more than maxBytes pass, so a file that grows during the copy cannot fill the disk.
 function limitBytes(maxBytes: number): Transform {
     let seenBytes = 0;
@@ -153,9 +164,8 @@ function limitBytes(maxBytes: number): Transform {
     });
 }
 
-// Copies one regular file of the workspace into the share folder. The real path must stay
-// inside the workspace, so a link out of it is refused. The bot cannot change the copy afterwards.
-async function shareWorkspaceFile(options: ShareWorkspaceFileOptions): Promise<SharedFileCopy> {
+// Opens one regular file inside the workspace after checking that its real path stays inside and matches the handle.
+async function openWorkspaceFile(options: ReadWorkspaceFileOptions): Promise<OpenedWorkspaceFile> {
     const workspaceReal = await resolveRealPath(options.workspaceDir, 'The workspace is not available.');
     const requestedAbsolute = resolve(options.workspaceDir, options.requestedPath);
     const requestedReal = await resolveRealPath(
@@ -168,15 +178,13 @@ async function shareWorkspaceFile(options: ShareWorkspaceFileOptions): Promise<S
     }
 
     // The path check above can be outdated when the bot swaps a folder for a link, so the open file is checked again.
-    let sourceHandle;
+    let sourceHandle: FileHandle;
 
     try {
         sourceHandle = await open(requestedReal, OPEN_FILE_FLAGS);
     } catch {
         throw new ShareFileError('That file cannot be opened.');
     }
-
-    const destinationPath = join(options.shareDir, options.fileId);
 
     try {
         const sourceStat = await sourceHandle.stat({ bigint: true });
@@ -203,8 +211,57 @@ async function shareWorkspaceFile(options: ShareWorkspaceFileOptions): Promise<S
             throw new ShareFileError(`The file is larger than ${String(limitMb)} MB.`);
         }
 
+        return { handle: sourceHandle, realPath: requestedReal, size: sourceStat.size };
+    } catch (error: unknown) {
+        await sourceHandle.close();
+
+        throw error;
+    }
+}
+
+// Asks for up to one byte past the limit, so a file that grows during the read fails without reading further.
+async function readHandleBounded(handle: FileHandle, maxBytes: number, chunks: Buffer[] = [], totalRead = 0): Promise<Buffer> {
+    const requestBytes = Math.min(READ_CHUNK_BYTES, maxBytes - totalRead + 1);
+    const buffer = Buffer.alloc(requestBytes);
+    const { bytesRead } = await handle.read(buffer, 0, requestBytes, totalRead);
+
+    if (bytesRead === 0) {
+        return Buffer.concat(chunks, totalRead);
+    }
+
+    const newTotal = totalRead + bytesRead;
+
+    if (newTotal > maxBytes) {
+        throw new ShareFileError('The file grew past the size limit while it was read.');
+    }
+
+    const chunk = buffer.subarray(0, bytesRead);
+
+    chunks.push(chunk);
+
+    return readHandleBounded(handle, maxBytes, chunks, newTotal);
+}
+
+// Reads one regular file of the workspace into memory with the same safety checks as shareWorkspaceFile.
+async function readWorkspaceFile(options: ReadWorkspaceFileOptions): Promise<Buffer> {
+    const opened = await openWorkspaceFile(options);
+
+    try {
+        return await readHandleBounded(opened.handle, options.maxBytes);
+    } finally {
+        await opened.handle.close();
+    }
+}
+
+// Copies one regular file of the workspace into the share folder. The real path must stay
+// inside the workspace, so a link out of it is refused. The bot cannot change the copy afterwards.
+async function shareWorkspaceFile(options: ShareWorkspaceFileOptions): Promise<SharedFileCopy> {
+    const opened = await openWorkspaceFile(options);
+    const destinationPath = join(options.shareDir, options.fileId);
+
+    try {
         // The scanned bytes are the bytes that get copied, so the file cannot change between the scan and the copy.
-        const scanBytes = await readScanBytes(sourceHandle, sourceStat.size);
+        const scanBytes = await readScanBytes(opened.handle, opened.size);
 
         if (scanBytes !== undefined) {
             const scannedText = scanBytes.toString('utf8');
@@ -218,14 +275,14 @@ async function shareWorkspaceFile(options: ShareWorkspaceFileOptions): Promise<S
         } else {
             const destinationHandle = await open(destinationPath, CREATE_FLAGS, COPY_FILE_MODE);
 
-            const sourceStream = sourceHandle.createReadStream({ autoClose: false });
+            const sourceStream = opened.handle.createReadStream({ autoClose: false });
             const sizeLimit = limitBytes(options.maxBytes);
             const destinationStream = destinationHandle.createWriteStream();
 
             await pipeline(sourceStream, sizeLimit, destinationStream);
         }
 
-        const realName = basename(requestedReal);
+        const realName = basename(opened.realPath);
         const name = cleanShareName(realName);
         const copyStat = await stat(destinationPath);
 
@@ -235,9 +292,9 @@ async function shareWorkspaceFile(options: ShareWorkspaceFileOptions): Promise<S
 
         throw error;
     } finally {
-        await sourceHandle.close();
+        await opened.handle.close();
     }
 }
 
-export { DEFAULT_MAX_SHARE_MB, ShareFileError, cleanShareName, guessMimeType, isSameFile, readMaxShareBytes, shareWorkspaceFile };
-export type { SharedFileCopy, ShareWorkspaceFileOptions };
+export { DEFAULT_MAX_SHARE_MB, ShareFileError, cleanShareName, guessMimeType, isSameFile, readMaxShareBytes, readWorkspaceFile, shareWorkspaceFile };
+export type { ReadWorkspaceFileOptions, SharedFileCopy, ShareWorkspaceFileOptions };

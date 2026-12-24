@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { ShareFileError, cleanShareName, guessMimeType, isSameFile, shareWorkspaceFile } from './shareFile.ts';
+import { ShareFileError, cleanShareName, guessMimeType, isSameFile, readWorkspaceFile, shareWorkspaceFile } from './shareFile.ts';
 
 const FILE_ID = '11111111-1111-4111-8111-111111111111';
 
@@ -248,5 +248,49 @@ describe('shareWorkspaceFile edge cases', () => {
             .toThrow('regular files');
         expect(await readdir(shareDir))
             .toEqual([]);
+    });
+});
+
+describe('readWorkspaceFile', () => {
+    let rootDir: string;
+    let workspaceDir: string;
+
+    beforeEach(async () => {
+        rootDir = await mkdtemp(join(tmpdir(), 'cloudbot-read-'));
+        workspaceDir = join(rootDir, 'workspace');
+        await mkdir(workspaceDir);
+    });
+
+    afterEach(async () => {
+        await rm(rootDir, { recursive: true, force: true });
+    });
+
+    it('reads a regular file inside the workspace as a Buffer', async () => {
+        const bytes = Buffer.from([0, 1, 2, 255, 65, 66]);
+
+        await writeFile(join(workspaceDir, 'photo.bin'), bytes);
+
+        expect(await readWorkspaceFile({ workspaceDir, requestedPath: 'photo.bin', maxBytes: 1024 }))
+            .toEqual(bytes);
+    });
+
+    it('refuses missing files, folders, links outside the workspace and files over maxBytes', async () => {
+        await mkdir(join(workspaceDir, 'dir'));
+        await writeFile(join(rootDir, 'secret.txt'), 'secret');
+        await symlink(rootDir, join(workspaceDir, 'up'), 'junction');
+        await writeFile(join(workspaceDir, 'big.bin'), Buffer.alloc(11));
+
+        await expect(readWorkspaceFile({ workspaceDir, requestedPath: 'missing.txt', maxBytes: 1024 }))
+            .rejects
+            .toThrow('No file exists');
+        await expect(readWorkspaceFile({ workspaceDir, requestedPath: 'dir', maxBytes: 1024 }))
+            .rejects
+            .toThrow('regular files');
+        await expect(readWorkspaceFile({ workspaceDir, requestedPath: 'up/secret.txt', maxBytes: 1024 }))
+            .rejects
+            .toThrow('inside your workspace');
+        await expect(readWorkspaceFile({ workspaceDir, requestedPath: 'big.bin', maxBytes: 10 }))
+            .rejects
+            .toBeInstanceOf(ShareFileError);
     });
 });

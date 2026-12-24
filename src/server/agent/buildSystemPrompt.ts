@@ -172,7 +172,7 @@ function buildAppsParagraph(names: string[] | undefined): string {
 
     const listText = names.length === 0 ? 'No app is connected now.' : `Connected now: ${names.join(', ')}.`;
 
-    return `The owner connects apps, such as Google Drive, in the Connect apps panel. ${listText} When you have tools named mcp__<app>__<tool>, use them. For any other app use app_tools to see what it can do and app_call to run it. They read the apps as they are now, so an app the owner connects during this chat works at once, with no new chat. Try them before you say an app is not available, also when an earlier message said so.`;
+    return `The owner connects apps, such as Google Drive, in the Connect apps panel. ${listText} When you have tools named mcp__<app>__<tool>, use them. For any other app use app_tools to see what it can do and app_call to run it. They read the apps as they are now, so an app the owner connects during this chat works at once, with no new chat. Try them before you say an app is not available, also when an earlier message said so. To pass a workspace file as base64 to an app tool, use app_call with files instead of typing base64.`;
 }
 
 // The owner set these rules in the web app, so unlike the description they are instructions.
