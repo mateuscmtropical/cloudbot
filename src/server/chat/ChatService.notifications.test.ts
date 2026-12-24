@@ -253,13 +253,15 @@ describe('ChatService notifications', () => {
         expect(withNotices.receivedRequests[0]?.allowedTools)
             .toContain(NOTIFICATIONS_DISABLE_TOOL_FULL_NAME);
         expect(withNotices.receivedRequests[0]?.systemPrompt)
-            .toContain('notifications_enable');
+            .toContain('Only the owner can turn push notifications on or off via browser cards, never you.');
+        expect(withNotices.receivedRequests[0]?.systemPrompt)
+            .toContain('guide_read: chat-search, notifications.');
         expect(withoutNotices.receivedRequests[0]?.allowedTools)
             .not.toContain(NOTIFICATIONS_ENABLE_TOOL_FULL_NAME);
         expect(withoutNotices.receivedRequests[0]?.allowedTools)
             .not.toContain(NOTIFICATIONS_DISABLE_TOOL_FULL_NAME);
         expect(withoutNotices.receivedRequests[0]?.systemPrompt)
-            .not.toContain('notifications_enable');
+            .not.toContain('notifications');
     });
 
     describe('the notification card', () => {

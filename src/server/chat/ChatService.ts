@@ -11,6 +11,8 @@ import type { BotDeleteCheck } from '../approvals/createToolCallReviewer.ts';
 import type { AgentEvent } from '../agent/AgentEvent.ts';
 import type { AgentRunner, TurnImage, TurnInbox, TurnMessage, TurnRequest } from '../agent/AgentRunner.ts';
 import { buildSystemPrompt } from '../agent/buildSystemPrompt.ts';
+import { GUIDE_READ_TOOL_FULL_NAME, availableGuideTopics, createGuideReadTool } from '../agent/createGuideTool.ts';
+import type { GuideTopicFlags } from '../agent/createGuideTool.ts';
 import { labelTurnText, readOwnerText } from './messageProvenance.ts';
 import type { MessageSource } from './messageProvenance.ts';
 import { MEMORY_FILE_MODE, MEMORY_FILE_NAME, MEMORY_MAX_BYTES, MEMORY_TRUNCATED_NOTE, readWorkspaceMemoryBlock, readWorkspaceMemoryText, writeWorkspaceMemory } from '../agent/readWorkspaceMemory.ts';
@@ -4749,11 +4751,29 @@ class ChatService {
             const meetingTools = this.meetingRecorder === undefined || this.browser === undefined ? [] : createMeetingTools(this.meetingRecorder, sharedId, this.browser);
             const whatsappTools = this.whatsapp === undefined ? [] : createWhatsAppTools(this.whatsapp, sharedId);
             const chatHistoryTools = createChatHistoryTools(this.messageStore, botId);
+            const guideFlags: GuideTopicFlags = {
+                hasDesktop: this.desktopInput !== undefined,
+                hasRoutines: this.routineStore !== undefined,
+                hasTasks: this.taskStore !== undefined,
+                hasModels: this.modelStore !== undefined,
+                hasLimits: this.limitStore !== undefined,
+                hasWebhooks: this.webhookStore !== undefined,
+                hasWatches: this.watchStore !== undefined,
+                hasTriggers: this.triggerStore !== undefined && this.triggerDeps !== undefined,
+                hasProviders: this.providerTools !== undefined,
+                hasNotifications: this.notifyOwner !== undefined,
+                hasPasskeys: this.passkeys !== undefined,
+                hasPeopleAdmin: this.peopleAdmin !== undefined,
+                hasEmail: this.emailAccountService !== undefined && this.emailSender !== undefined,
+                hasWhatsApp: this.whatsapp !== undefined,
+            };
+            const guideTopics = availableGuideTopics(guideFlags);
+            const guideTools = [createGuideReadTool(guideTopics)];
             const profileTools = createProfileTools(
                 this.botStore,
                 sharedId,
                 requestedPath => this.shareFile(botId, requestedPath, turn.channel),
-                [...chatHistoryTools, ...browserTools, ...desktopTools, ...browserAllowTools, ...secretTools, ...screenTools, ...offeredEmailTools, ...routineTools, ...taskTools, ...modelTools, ...workTools, ...providerTools, ...limitTools, ...webhookTools, ...watchTools, ...auditTools, ...triggerTools, ...appTools, ...integrationTools, ...botTools, ...templateTools, ...ruleTools, ...skillTools, ...botDeleteTools, ...notificationTools, ...passkeyTools, ...peopleTools, ...telegramTools, ...discordTools, ...whatsappTools, ...meetingTools],
+                [...guideTools, ...chatHistoryTools, ...browserTools, ...desktopTools, ...browserAllowTools, ...secretTools, ...screenTools, ...offeredEmailTools, ...routineTools, ...taskTools, ...modelTools, ...workTools, ...providerTools, ...limitTools, ...webhookTools, ...watchTools, ...auditTools, ...triggerTools, ...appTools, ...integrationTools, ...botTools, ...templateTools, ...ruleTools, ...skillTools, ...botDeleteTools, ...notificationTools, ...passkeyTools, ...peopleTools, ...telegramTools, ...discordTools, ...whatsappTools, ...meetingTools],
                 name => this.channelNameConflict(sharedId, name),
             );
             // The servers the owner connected are read for each turn, so a change applies to the next message.
@@ -4843,26 +4863,13 @@ class ChatService {
             // The framed memory goes in the system prompt for every engine, since no provider CLI loads MEMORY.md itself.
             const memoryBlock = await readWorkspaceMemoryBlock(workspaceDir, memoryAccess);
             const profilePrompt = buildSystemPrompt(bot, {
+                ...guideFlags,
                 hasBrowser: this.browser !== undefined,
-                hasDesktop: this.desktopInput !== undefined,
-                hasRoutines: this.routineStore !== undefined,
-                hasTasks: this.taskStore !== undefined,
-                hasModels: this.modelStore !== undefined,
-                hasWebhooks: this.webhookStore !== undefined,
-                hasWatches: this.watchStore !== undefined,
-                hasTriggers: this.triggerStore !== undefined && this.triggerDeps !== undefined,
-                hasProviders: this.providerTools !== undefined,
                 hasGithub: this.githubEnvironment !== undefined,
                 hasHandoffs: this.approvals !== undefined,
                 otherBotNames,
-                hasLimits: this.limitStore !== undefined,
-                hasNotifications: this.notifyOwner !== undefined,
-                hasPasskeys: this.passkeys !== undefined,
-                hasPeopleAdmin: this.peopleAdmin !== undefined,
                 // The agent user is set only in the Docker image, which has the update guide.
                 hasUpdateGuide: this.agentUser !== undefined,
-                hasEmail: this.emailAccountService !== undefined && this.emailSender !== undefined,
-                hasWhatsApp: this.whatsapp !== undefined,
                 aiMemoryProject: memoryServer === undefined ? undefined : sharedId,
                 aiMemoryReminder,
                 connectedAppNames: this.connectedApps === undefined || this.approvals === undefined ? undefined : Object.keys(connectedServers),
@@ -5371,7 +5378,7 @@ class ChatService {
             const emailToolNames = this.emailAccountService === undefined || this.emailSender === undefined ? [] : EMAIL_STATUS_TOOL_ONLY_FULL_NAMES;
             const whatsappToolNames = this.whatsapp === undefined ? [] : WHATSAPP_TOOL_FULL_NAMES;
 
-            return [UPDATE_PROFILE_TOOL_FULL_NAME, SET_MASCOT_TOOL_FULL_NAME, SHARE_FILE_TOOL_FULL_NAME, BOT_EXPORT_TOOL_FULL_NAME, ...CHAT_HISTORY_TOOL_FULL_NAMES, ...emailToolNames, ...this.ruleToolNamesAllowed(), ...this.skillToolNamesAllowed(), ...this.notificationToolNames(), ...whatsappToolNames, ...this.peopleToolNames()];
+            return [UPDATE_PROFILE_TOOL_FULL_NAME, SET_MASCOT_TOOL_FULL_NAME, SHARE_FILE_TOOL_FULL_NAME, GUIDE_READ_TOOL_FULL_NAME, BOT_EXPORT_TOOL_FULL_NAME, ...CHAT_HISTORY_TOOL_FULL_NAMES, ...emailToolNames, ...this.ruleToolNamesAllowed(), ...this.skillToolNamesAllowed(), ...this.notificationToolNames(), ...whatsappToolNames, ...this.peopleToolNames()];
         }
 
         const browserToolNames = this.browser === undefined ? [] : BROWSER_TOOL_FULL_NAMES;
@@ -5415,7 +5422,7 @@ class ChatService {
         const whatsappToolNames = this.whatsapp === undefined ? [] : WHATSAPP_TOOL_FULL_NAMES;
         const meetingToolNames = this.meetingRecorder === undefined || this.browser === undefined ? [] : MEETING_TOOL_FULL_NAMES;
 
-        return [UPDATE_PROFILE_TOOL_FULL_NAME, SET_MASCOT_TOOL_FULL_NAME, SHARE_FILE_TOOL_FULL_NAME, ...CHAT_HISTORY_TOOL_FULL_NAMES, ...meetingToolNames, ...browserToolNames, ...desktopToolNames, ...browserAllowToolNames, ...secretToolNames, ...screenToolNames, ...emailToolNames, ...routineToolNames, ...taskToolNames, ...modelToolNames, ...providerToolNames, ...limitToolNames, ...webhookToolNames, ...watchToolNames, ...auditToolNames, ...triggerToolNames, ...appToolNames, ...integrationToolNames, ...botCreateToolNames, ...channelToolNames, ...templateToolNames, ...this.galleryToolNames(), ...ruleToolNames, ...this.skillToolNamesAllowed(), ...botDeleteToolNames, ...botSendToolNames, ...notificationToolNames, ...passkeyToolNames, ...peopleToolNames, ...telegramToolNames, ...discordToolNames, ...whatsappToolNames];
+        return [UPDATE_PROFILE_TOOL_FULL_NAME, SET_MASCOT_TOOL_FULL_NAME, SHARE_FILE_TOOL_FULL_NAME, GUIDE_READ_TOOL_FULL_NAME, ...CHAT_HISTORY_TOOL_FULL_NAMES, ...meetingToolNames, ...browserToolNames, ...desktopToolNames, ...browserAllowToolNames, ...secretToolNames, ...screenToolNames, ...emailToolNames, ...routineToolNames, ...taskToolNames, ...modelToolNames, ...providerToolNames, ...limitToolNames, ...webhookToolNames, ...watchToolNames, ...auditToolNames, ...triggerToolNames, ...appToolNames, ...integrationToolNames, ...botCreateToolNames, ...channelToolNames, ...templateToolNames, ...this.galleryToolNames(), ...ruleToolNames, ...this.skillToolNamesAllowed(), ...botDeleteToolNames, ...botSendToolNames, ...notificationToolNames, ...passkeyToolNames, ...peopleToolNames, ...telegramToolNames, ...discordToolNames, ...whatsappToolNames];
     }
 
     // The notification tools need the push sender. They do not need the approval gate.

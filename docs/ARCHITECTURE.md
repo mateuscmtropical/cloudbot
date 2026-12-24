@@ -2163,6 +2163,16 @@ name `cloudbot`, so the CLI names the tool `mcp__cloudbot__update_profile`, whic
 `allowedTools` lists. The CLI does not load `MEMORY.md` for a turn, so the server
 reads the workspace file and appends it to the system prompt as memory notes.
 
+To keep the fixed system prompt small across every provider, operational guides
+for rarer tool areas (`chat-search`, `desktop`, `routines`, `tasks`, `models`,
+`limits`, `webhooks`, `watches`, `triggers`, `providers`, `notifications`,
+`passkeys`, `people`, `email` and `whatsapp`) ship in trusted server code
+(`src/server/agent/createGuideTool.ts`) and are read on demand with the read-only
+`guide_read` tool (`mcp__cloudbot__guide_read`). The fixed system prompt keeps
+one short line listing the topics enabled for the bot, and keeps every safety,
+approval, provenance and owner-only rule fixed so no safety rule lives only in a
+guide. `guide_read` is on the skip list of `classifyToolCall`.
+
 `startClaudeLogin` runs login in a util-linux `script` pseudo terminal on Linux.
 It exposes `signInUrl`, `submitCode`, `cancel` and `finished` for the
 setup conversation. `signInUrl` resolves to null if login ends before a link

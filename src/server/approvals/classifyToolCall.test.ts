@@ -209,6 +209,7 @@ describe('classifyToolCall', () => {
         'mcp__cloudbot__browser_screenshot',
         'mcp__cloudbot__browser_scroll',
         'mcp__cloudbot__share_file',
+        'mcp__cloudbot__guide_read',
         'mcp__cloudbot__task_add',
         'mcp__cloudbot__task_move',
         'mcp__cloudbot__task_board',
