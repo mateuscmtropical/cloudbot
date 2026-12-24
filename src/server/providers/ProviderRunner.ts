@@ -73,9 +73,11 @@ class ProviderRunner implements AgentRunner {
         }
 
         const { provider, runner, request: providerRequest } = prepared;
+        let notedDefaultModel = false;
 
         for await (const event of runner.runTurn(providerRequest)) {
-            if (event.type === 'session' && event.model !== undefined && (providerRequest.model ?? null) === null) {
+            if (!notedDefaultModel && event.type === 'session' && event.model !== undefined && (providerRequest.model ?? null) === null) {
+                notedDefaultModel = true;
                 await this.options.noteDefaultModel?.(provider, event.model);
             }
 

@@ -293,4 +293,55 @@ describe('ProviderPicker', () => {
         expect(getBotProvider)
             .toHaveBeenCalledTimes(2);
     });
+
+    it('shows the real answering model and effort beside the chosen ones when a live session differs', async () => {
+        vi.mocked(getBotProvider)
+            .mockResolvedValue({
+                ...CLAUDE_SUMMARY,
+                selectedModel: 'sonnet',
+                selectedEffort: 'medium',
+                modelOptions: [
+                    { id: 'opus', label: 'Opus', efforts: ['low', 'medium', 'high'] },
+                    { id: 'sonnet', label: 'Sonnet', efforts: ['low', 'medium', 'high'] },
+                ],
+                effortOptions: ['low', 'medium', 'high'],
+                liveRuntime: {
+                    model: 'claude-opus-5-6',
+                    effort: 'low',
+                    note: 'Takes effect when the current session and its background work finish.',
+                },
+            });
+
+        renderPicker();
+
+        const status = await screen.findByRole('status');
+
+        expect(status.textContent)
+            .toContain('Answering now: claude-opus-5-6 · low');
+        expect(status.textContent)
+            .toContain('Takes effect when the current session and its background work finish.');
+    });
+
+    it('uses the same real short model and effort in the active provider usage card of the sheet', async () => {
+        vi.mocked(getBotProvider)
+            .mockResolvedValue({
+                ...CLAUDE_SUMMARY,
+                selectedModel: 'sonnet',
+                selectedEffort: 'medium',
+                liveRuntime: {
+                    model: 'claude-opus-5-6',
+                    effort: 'low',
+                    note: 'Takes effect when the current session and its background work finish.',
+                },
+            });
+        vi.mocked(getProviderUsage)
+            .mockResolvedValue([
+                { provider: 'claude', label: 'Claude', hasSource: true, windows: [{ label: 'Session', usedPercent: 70, resetsAt: null, resetsText: null }] },
+            ]);
+
+        renderPicker();
+
+        expect(await screen.findByRole('heading', { level: 4, name: 'Claude Opus low' }))
+            .toBeTruthy();
+    });
 });

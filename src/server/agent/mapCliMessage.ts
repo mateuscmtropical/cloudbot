@@ -48,7 +48,18 @@ type CliMessage
         | CliResultMessage
         | CliRateLimitMessage
         | CliCommandLifecycleMessage
+        | CliControlResponseMessage
         | { type: 'other' };
+
+interface CliControlResponseMessage {
+    type: 'control_response';
+    response: {
+        subtype: 'success' | 'error';
+        request_id: string;
+        response?: { added?: string[] | undefined; removed?: string[] | undefined; errors?: Record<string, string> | undefined; model?: string | undefined } | undefined;
+        error?: string | undefined;
+    };
+}
 
 interface CliSystemMessage {
     type: 'system';
@@ -66,8 +77,11 @@ interface CliSystemMessage {
     owned_by_subagent?: boolean | undefined;
     parent_task_id?: string | undefined;
     task_type?: string | undefined;
+    subagent_type?: string | undefined;
     description?: string | undefined;
-    patch?: { is_backgrounded?: boolean | undefined; status?: string | undefined } | undefined;
+    effort?: string | undefined;
+    usage?: { total_tokens?: number | undefined; tool_uses?: number | undefined; duration_ms?: number | undefined } | undefined;
+    patch?: { is_backgrounded?: boolean | undefined; status?: string | undefined; model?: string | undefined; effort?: string | undefined } | undefined;
 }
 
 interface CliBackgroundTask {
@@ -106,12 +120,16 @@ interface CliAssistantMessage {
     parent_tool_use_id?: string | null | undefined;
     // How the CLI asked for the thinking blocks of this message. With 'updates' the reasoning comes back empty.
     thinking_display?: string | null | undefined;
-    message: { content: CliAssistantBlock[]; usage?: CliUsage | undefined };
+    message: { content: CliAssistantBlock[]; model?: string | undefined; usage?: CliUsage | undefined };
 }
 
 interface CliUserMessage {
     type: 'user';
     message: { content: string | CliUserBlock[] };
+}
+
+interface CliModelUsageEntry {
+    contextWindow?: number | undefined;
 }
 
 interface CliSuccessResult {
@@ -122,6 +140,7 @@ interface CliSuccessResult {
     total_cost_usd: number;
     duration_ms: number;
     api_error_status?: number | null | undefined;
+    modelUsage?: Record<string, CliModelUsageEntry> | undefined;
     // Sends the CLI still holds for a later result in the same process. An older CLI leaves it out.
     queued_turn_count?: number | undefined;
 }
@@ -133,6 +152,7 @@ interface CliErrorResult {
     errors: string[];
     total_cost_usd: number;
     duration_ms: number;
+    modelUsage?: Record<string, CliModelUsageEntry> | undefined;
 }
 
 type CliResultMessage = CliSuccessResult | CliErrorResult;
@@ -328,13 +348,36 @@ function contextTokensOf(message: CliMessage): number | undefined {
     return (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
 }
 
-// A turn ends with a result, so the context size of its last call goes on that event.
-function withContextTokens(agentEvent: AgentEvent, contextTokens: number | undefined): AgentEvent {
-    if (agentEvent.type !== 'turn_finished' || contextTokens === undefined) {
+// Reads the context window reported by the CLI's result.modelUsage for the main model, without guessing.
+function contextWindowOf(message: CliMessage, mainModel?: string): number | undefined {
+    if (message.type !== 'result' || message.modelUsage === undefined) {
+        return undefined;
+    }
+
+    const entries = Object.entries(message.modelUsage)
+        .filter((entry): entry is [string, { contextWindow: number }] => typeof entry[1].contextWindow === 'number' && Number.isFinite(entry[1].contextWindow) && entry[1].contextWindow > 0);
+
+    if (mainModel !== undefined) {
+        const matched = entries.find(([modelName]) => modelName === mainModel);
+
+        if (matched !== undefined) {
+            return matched[1].contextWindow;
+        }
+    }
+
+    return entries.length === 1 ? entries[0]?.[1].contextWindow : undefined;
+}
+
+// A turn ends with a result, so the context size and window of its last call go on that event.
+function withContextTokens(agentEvent: AgentEvent, contextTokens: number | undefined, contextWindow?: number): AgentEvent {
+    if (agentEvent.type !== 'turn_finished') {
         return agentEvent;
     }
 
-    return { ...agentEvent, contextTokens };
+    const tokenOption = contextTokens === undefined ? {} : { contextTokens };
+    const windowOption = contextWindow === undefined ? {} : { contextWindow };
+
+    return contextTokens === undefined && contextWindow === undefined ? agentEvent : { ...agentEvent, ...tokenOption, ...windowOption };
 }
 
 function rememberResetsAt(agentEvent: AgentEvent, previousResetsAt: number | undefined): number | undefined {
@@ -353,5 +396,5 @@ function withResetsAt(agentEvent: AgentEvent, latestResetsAt: number | undefined
     return { ...agentEvent, resetsAt: latestResetsAt };
 }
 
-export { USAGE_LIMIT_ERROR_PREFIXES, contextTokensOf, mapCliMessage, rememberResetsAt, withContextTokens, withResetsAt };
-export type { CliBackgroundTask, CliMessage, CliSystemMessage };
+export { USAGE_LIMIT_ERROR_PREFIXES, contextTokensOf, contextWindowOf, mapCliMessage, rememberResetsAt, withContextTokens, withResetsAt };
+export type { CliBackgroundTask, CliControlResponseMessage, CliMessage, CliSystemMessage };

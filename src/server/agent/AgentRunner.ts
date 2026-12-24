@@ -59,6 +59,8 @@ interface TurnRequest {
     systemPrompt?: string;
     // Connected remote MCP servers and, on non-helper turns when available, the local ai-memory server under "memory".
     mcpServers?: Record<string, McpServerConfig>;
+    // MCP server names that may attach dynamically during the turn, so permission rules cover them from the start.
+    dynamicMcpServerNames?: string[];
     // Bot tools served over the loopback MCP endpoint. The CLI calls them.
     tools?: LoopbackTool[];
     allowedTools?: string[];
@@ -103,6 +105,17 @@ interface TurnInbox {
     // Ends the reply that is being written and keeps the background work. It returns false when there is no reply to end or no
     // background work to keep, and the chat then stops the whole turn.
     pauseReply?: (() => boolean) | undefined;
+    // Attaches or updates an MCP server on a live CLI process without stopping it or its background work.
+    // Resolves true only when the CLI confirms the server attached without error.
+    attachMcpServer?: ((name: string, config: McpServerConfig) => Promise<boolean>) | undefined;
+    // Stops one running subagent or background task by its task id without stopping the main turn or other tasks.
+    stopTask?: ((taskId: string) => boolean) | undefined;
+    // Changes the main turn's model on a live CLI process without stopping it or changing running subagents.
+    // Pass null to reset to the provider default. Resolves to the active model reported by the CLI, or undefined on failure.
+    setModel?: ((model: string | null) => Promise<string | undefined>) | undefined;
+    // Changes the main turn's effort level on a live CLI process without stopping it or changing running subagents.
+    // Resolves true when confirmed by the CLI, or false when the change cannot be applied live.
+    setEffort?: ((effort: string | null) => Promise<boolean>) | undefined;
 }
 
 interface AgentRunner {

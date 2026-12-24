@@ -547,6 +547,23 @@ function createChatRoutes(chatService: ChatService, options: ChatRoutesOptions =
         return context.body(null, 204);
     });
 
+    // Stops one running subagent or background task without ending the main turn or other tasks.
+    routes.post('/api/bots/:id/tasks/:taskId/stop', async (context) => {
+        const botId = context.req.param('id');
+        const taskId = context.req.param('taskId');
+        const stopResult = await chatService.stopTask(botId, taskId);
+
+        if (stopResult === undefined) {
+            return context.json(BOT_NOT_FOUND, 404);
+        }
+
+        if (!stopResult) {
+            return context.json({ error: 'No running task has this id.' }, 404);
+        }
+
+        return context.body(null, 204);
+    });
+
     // One stream with the messages of every bot, so the bot list can mark an unread chat and show its newest message.
     routes.get('/api/events', (context) => {
         if (context.req.method === 'HEAD') {

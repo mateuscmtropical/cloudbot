@@ -221,6 +221,7 @@ describe('chat routes', () => {
         const listResponse = await app.request('/api/bots/missing/messages');
         const postResponse = await postJson(app, '/api/bots/missing/messages', { text: 'Hi' });
         const stopResponse = await app.request('/api/bots/missing/stop', { method: 'POST' });
+        const stopTaskResponse = await app.request('/api/bots/missing/tasks/agent-1/stop', { method: 'POST' });
         const eventsResponse = await app.request('/api/bots/missing/events');
 
         expect(listResponse.status)
@@ -228,6 +229,8 @@ describe('chat routes', () => {
         expect(postResponse.status)
             .toBe(404);
         expect(stopResponse.status)
+            .toBe(404);
+        expect(stopTaskResponse.status)
             .toBe(404);
         expect(eventsResponse.status)
             .toBe(404);

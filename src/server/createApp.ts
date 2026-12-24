@@ -450,7 +450,7 @@ function createApp(options: AppOptions): Hono {
 
     if (options.chatService !== undefined && options.modelStore !== undefined && options.providers !== undefined && options.setupBotId !== undefined) {
         const chatService = options.chatService;
-        const providerRoutes = createProviderRoutes({ providers: options.providers, modelStore: options.modelStore, modelCatalogs: options.providerModelCatalogs, hasBot: botId => chatService.hasBot(botId), listSlashCommands: botId => chatService.listSlashCommands(botId, options.hubRole !== 'group'), permissionModes: { get: botId => chatService.getPermissionMode(botId), set: (botId, mode) => chatService.setPermissionMode(botId, mode) }, setupBotId: options.setupBotId, ...(options.workSettings === undefined ? {} : { workSettings: options.workSettings }) });
+        const providerRoutes = createProviderRoutes({ providers: options.providers, modelStore: options.modelStore, modelCatalogs: options.providerModelCatalogs, hasBot: botId => chatService.hasBot(botId), listSlashCommands: botId => chatService.listSlashCommands(botId, options.hubRole !== 'group'), permissionModes: { get: botId => chatService.getPermissionMode(botId), set: (botId, mode) => chatService.setPermissionMode(botId, mode) }, setupBotId: options.setupBotId, getLiveRuntime: botId => chatService.getLiveRuntime(botId), onModelChoiceChanged: botId => chatService.applyChatModelChoice(botId), ...(options.workSettings === undefined ? {} : { workSettings: options.workSettings }) });
 
         app.route('/', providerRoutes);
     }

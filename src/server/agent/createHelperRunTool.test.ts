@@ -62,7 +62,9 @@ describe('createHelperRunTool', () => {
         const run = Promise.resolve(helperTool.handler({ helper: 'search', task: 'Find the price.' }, undefined));
 
         expect(onStart)
-            .toHaveBeenCalledWith('search', 'Find the price.');
+            .toHaveBeenCalledTimes(1);
+        expect(onStart.mock.calls[0]?.slice(0, 2))
+            .toEqual(['search', 'Find the price.']);
         expect(onEnd)
             .not.toHaveBeenCalled();
         await run.catch(() => undefined);

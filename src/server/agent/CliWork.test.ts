@@ -103,4 +103,44 @@ describe('CliWork subagents', () => {
         expect(names())
             .toEqual([]);
     });
+
+    it('tracks real model, effort, context tokens and structured background tasks without guessing unknown values', () => {
+        work.read({
+            type: 'assistant',
+            parent_tool_use_id: null,
+            message: {
+                content: [{ type: 'tool_use', id: 'toolu_a1', name: 'Agent', input: { description: 'Check logs', effort: 'high' } }],
+            },
+        });
+        listBackground(agentTask('a1', 'Check logs'), { task_id: 'b1', task_type: 'local_bash', description: 'Build the app', start_time: START_TIME + 100 });
+        work.read(started('a1', 'Check logs', true));
+        work.read({
+            type: 'assistant',
+            parent_tool_use_id: 'toolu_a1',
+            message: {
+                model: 'claude-sonnet-5-6',
+                content: [],
+                usage: { input_tokens: 4200, cache_read_input_tokens: 800 },
+            },
+        });
+
+        expect(work.subagents)
+            .toEqual([{
+                id: 'a1',
+                description: 'Check logs',
+                startedAt: START_TIME,
+                isInBackground: true,
+                model: 'claude-sonnet-5-6',
+                effort: 'high',
+                contextTokens: 5000,
+            }]);
+        expect(work.taskItems)
+            .toEqual([{ id: 'b1', description: 'Build the app', startedAt: START_TIME + 100 }]);
+        expect(work.hasTask('a1'))
+            .toBe(true);
+        expect(work.hasTask('b1'))
+            .toBe(true);
+        expect(work.hasTask('missing'))
+            .toBe(false);
+    });
 });

@@ -176,6 +176,26 @@ interface RunningSubagent {
     startedAt: number;
     // False while the main agent, or another subagent, waits for it.
     isInBackground: boolean;
+    // Real model, effort and context tokens when reported by the provider CLI. Omitted when unknown.
+    model?: string | undefined;
+    effort?: string | undefined;
+    contextTokens?: number | undefined;
+}
+
+// A background task besides a subagent, such as a long command.
+interface RunningBackgroundTask {
+    id: string;
+    description: string;
+    startedAt: number;
+    model?: string | undefined;
+    effort?: string | undefined;
+    contextTokens?: number | undefined;
+}
+
+// Real context usage of a chat's last model turn, as reported by its provider CLI.
+interface ChatContextUsage {
+    usedTokens: number;
+    windowTokens: number;
 }
 
 interface ChatTurnEvent {
@@ -185,8 +205,12 @@ interface ChatTurnEvent {
     // What the bot still does in the background besides subagents, such as a long command. With isRunning false the bot is free
     // to talk while this goes on.
     backgroundTasks?: string[] | undefined;
+    // Structured background tasks with ids, start times and optional live metadata.
+    backgroundTaskItems?: RunningBackgroundTask[] | undefined;
     // The subagents that work now, in the background or not. Left out when there are none.
     subagents?: RunningSubagent[] | undefined;
+    // Real context usage of the main chat after its last turn. Left out when unavailable.
+    contextUsage?: ChatContextUsage | undefined;
     // Only the background work changed. The reply that is being written goes on.
     isSameReply?: boolean | undefined;
 }
@@ -275,6 +299,7 @@ export type {
     AttachmentSummary,
     BotRule,
     PendingUpload,
+    RunningBackgroundTask,
     RunningSubagent,
     BotSummary,
     ThreadSummary,
@@ -299,6 +324,7 @@ export type {
     ChatPersonCredentialsEvent,
     ChatScreenEvent,
     ChatBotDeletedEvent,
+    ChatContextUsage,
     ChatMessagesRemovedEvent,
     ScreenLinkBody,
 };

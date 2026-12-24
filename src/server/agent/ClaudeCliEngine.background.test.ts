@@ -21,6 +21,7 @@ class FakeChild extends EventEmitter {
 interface InputLine {
     type: string;
     uuid?: string;
+    request_id?: string;
     message?: { content: unknown };
     request?: Record<string, unknown>;
 }
@@ -134,9 +135,9 @@ describe('ClaudeCliEngine background work', () => {
         expect(child.stdin.writableEnded)
             .toBe(false);
         expect(events.filter(event => event.type === 'background_work'))
-            .toEqual([
-                { type: 'background_work', tasks: ['Build the app'], subagents: [], isReplying: true },
-                { type: 'background_work', tasks: ['Build the app'], subagents: [], isReplying: false },
+            .toMatchObject([
+                { type: 'background_work', tasks: ['Build the app'], taskItems: [{ id: 'task-1', description: 'Build the app' }], subagents: [], isReplying: true },
+                { type: 'background_work', tasks: ['Build the app'], taskItems: [{ id: 'task-1', description: 'Build the app' }], subagents: [], isReplying: false },
             ]);
 
         const onRead = vi.fn();
@@ -183,7 +184,7 @@ describe('ClaudeCliEngine background work', () => {
             .toBe(false);
         // The chat hears of the work, so its stall watch waits for it.
         expect(events.at(-1))
-            .toEqual({ type: 'background_work', tasks: ['Build the app'], subagents: [], isReplying: false });
+            .toMatchObject({ type: 'background_work', tasks: ['Build the app'], taskItems: [{ id: 'task-1', description: 'Build the app' }], subagents: [], isReplying: false });
 
         await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [] }, INIT, RESULT]);
         await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS);
@@ -298,7 +299,7 @@ describe('ClaudeCliEngine background work', () => {
         expect(events.some(event => event.type === 'turn_error'))
             .toBe(false);
         expect(events.at(-1))
-            .toEqual({ type: 'background_work', tasks: ['Build the app'], subagents: [], isReplying: false });
+            .toMatchObject({ type: 'background_work', tasks: ['Build the app'], taskItems: [{ id: 'task-1', description: 'Build the app' }], subagents: [], isReplying: false });
         expect(child.stdin.writableEnded)
             .toBe(false);
         expect(inbox.pauseReply?.())
@@ -344,5 +345,136 @@ describe('ClaudeCliEngine background work', () => {
             .toEqual([{ subtype: 'interrupt', cancel_queued: true }]);
         expect(child.stdin.writableEnded)
             .toBe(true);
+    });
+
+    it('attaches an MCP server on a live CLI process after control_response success and returns false on error', async () => {
+        const task = { task_id: 'agent-1', task_type: 'local_agent', description: 'Read the logs', start_time: 5 };
+        const memoryConfig = { type: 'http' as const, url: 'http://127.0.0.1:9226/mcp' };
+
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [task] }, RESULT]);
+
+        // First attempt returns a server error in control_response: must resolve false.
+        const firstAttach = inbox.attachMcpServer?.('memory', memoryConfig);
+
+        await vi.waitFor(() => {
+            expect(controls())
+                .toEqual([{ subtype: 'mcp_set_servers', servers: { memory: memoryConfig } }]);
+        });
+        const firstRequestId = input.findLast(line => line.type === 'control_request')?.request_id;
+
+        await sayAll([{ type: 'control_response', response: { subtype: 'success', request_id: firstRequestId, response: { added: [], removed: [], errors: { memory: 'connection refused' } } } }]);
+        await expect(firstAttach)
+            .resolves.toBe(false);
+
+        // Second attempt succeeds: must resolve true without stopping the CLI or background subagent.
+        const secondAttach = inbox.attachMcpServer?.('memory', memoryConfig);
+
+        await vi.waitFor(() => {
+            expect(controls())
+                .toHaveLength(2);
+        });
+        const secondRequestId = input.findLast(line => line.type === 'control_request')?.request_id;
+
+        await sayAll([{ type: 'control_response', response: { subtype: 'success', request_id: secondRequestId, response: { added: ['memory'], removed: [], errors: {} } } }]);
+        await expect(secondAttach)
+            .resolves.toBe(true);
+        expect(child.stdin.writableEnded)
+            .toBe(false);
+
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [] }]);
+        await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS);
+        await turnEnd;
+        expect(inbox.attachMcpServer)
+            .toBeUndefined();
+    });
+
+    it('stops one running subagent or background task with stop_task without stopping the turn or others', async () => {
+        const subagentTask = { task_id: 'agent-1', task_type: 'local_agent', description: 'Read the logs', start_time: 5 };
+
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [subagentTask, BUILD_TASK] }, RESULT]);
+
+        expect(inbox.stopTask?.('missing'))
+            .toBe(false);
+        expect(inbox.stopTask?.('agent-1'))
+            .toBe(true);
+        await vi.waitFor(() => {
+            expect(controls())
+                .toEqual([{ subtype: 'stop_task', task_id: 'agent-1' }]);
+        });
+        expect(child.stdin.writableEnded)
+            .toBe(false);
+
+        // Only agent-1 stops; BUILD_TASK keeps running.
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [BUILD_TASK] }]);
+        expect(events.at(-1))
+            .toMatchObject({ type: 'background_work', tasks: ['Build the app'], subagents: [], isReplying: false });
+
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [] }]);
+        await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS);
+        await turnEnd;
+    });
+
+    it('switches model and effort on a live CLI process without stopping it or its background subagents', async () => {
+        const task = { task_id: 'agent-1', task_type: 'local_agent', description: 'Read the logs', start_time: 5 };
+
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [task] }, RESULT]);
+
+        const modelChange = inbox.setModel?.('sonnet');
+
+        await vi.waitFor(() => {
+            expect(controls())
+                .toEqual([{ subtype: 'set_model', model: 'sonnet' }]);
+        });
+        const modelReqId = input.findLast(line => line.type === 'control_request')?.request_id;
+
+        await sayAll([{ type: 'control_response', response: { subtype: 'success', request_id: modelReqId, response: { model: 'claude-sonnet-5-6' } } }]);
+        await expect(modelChange)
+            .resolves.toBe('claude-sonnet-5-6');
+
+        const effortChange = inbox.setEffort?.('medium');
+
+        await vi.waitFor(() => {
+            expect(controls())
+                .toHaveLength(2);
+        });
+        expect(controls()[1])
+            .toEqual({ subtype: 'apply_flag_settings', settings: { effortLevel: 'medium' } });
+        const effortReqId = input.findLast(line => line.type === 'control_request')?.request_id;
+
+        await sayAll([{ type: 'control_response', response: { subtype: 'success', request_id: effortReqId } }]);
+        await expect(effortChange)
+            .resolves.toBe(true);
+
+        // Clearing an explicit effort back to provider default cannot be done live by apply_flag_settings.
+        await expect(inbox.setEffort?.(null))
+            .resolves.toBe(false);
+        expect(controls())
+            .toHaveLength(2);
+
+        // Resetting model to provider default sends model: "default" and handles an error response safely.
+        const defaultReset = inbox.setModel?.(null);
+
+        await vi.waitFor(() => {
+            expect(controls())
+                .toHaveLength(3);
+        });
+        expect(controls()[2])
+            .toEqual({ subtype: 'set_model', model: 'default' });
+        const defaultReqId = input.findLast(line => line.type === 'control_request')?.request_id;
+
+        await sayAll([{ type: 'control_response', response: { subtype: 'error', request_id: defaultReqId, error: 'unsupported' } }]);
+        await expect(defaultReset)
+            .resolves.toBeUndefined();
+
+        expect(child.stdin.writableEnded)
+            .toBe(false);
+
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [] }]);
+        await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS);
+        await turnEnd;
+        expect(inbox.setModel)
+            .toBeUndefined();
+        expect(inbox.setEffort)
+            .toBeUndefined();
     });
 });

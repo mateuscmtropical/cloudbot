@@ -29,6 +29,8 @@ interface LoopbackTurnGrant {
     reviewToolCall: (call: ToolCall, signal: AbortSignal) => Promise<ToolCallDecision>;
     // Other MCP servers of the owner's config. They are written into the same mcp.json.
     remoteServers?: Record<string, unknown> | undefined;
+    // Server names that may be attached at runtime via mcp_set_servers, so ask rules already cover them.
+    extraAskServerNames?: string[] | undefined;
     // Tools the owner blocked. The CLI already hides them, and the decision route refuses them too (exact name match).
     disallowedTools?: string[] | undefined;
     // False for an engine that decides calls itself, such as Codex. The permission prompt tool is then not listed.
@@ -866,6 +868,7 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
             const headers = { Authorization: `Bearer ${token}` };
             const loopbackServer = { [serverName]: { type: 'http', url: `${baseUrl}/mcp`, headers, timeout: OWNER_CALL_TIMEOUT_MS } };
             const remoteNames = Object.keys(grant.remoteServers ?? {});
+            const askServerNames = [...new Set([...remoteNames, ...(grant.extraAskServerNames ?? [])])];
             const mcpConfig = { mcpServers: { ...grant.remoteServers, ...loopbackServer } };
 
             chmodSync(folder, folderMode);
@@ -873,7 +876,7 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
             // The MCP servers ask in every mode, since the loopback server runs a call only after its decision.
             const asksEachBuiltIn = grant.asksEachBuiltIn !== false;
             const builtInRules = asksEachBuiltIn ? [...BUILTIN_TOOLS, ...Object.keys(TOOL_NAME_ALIASES)] : [];
-            const askRules = [...builtInRules, `mcp__${serverName}`, ...remoteNames.map(name => `mcp__${name}`)];
+            const askRules = [...builtInRules, `mcp__${serverName}`, ...askServerNames.map(name => `mcp__${name}`)];
             const hooks = asksEachBuiltIn
                 ? { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: buildPreToolUseHookCommand(folder, fileMode) }] }] }
                 : undefined;

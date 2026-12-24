@@ -3,9 +3,9 @@ import { isAiMemoryWriteToolCall } from '../../shared/aiMemory.ts';
 // Eight turns is long enough for durable decisions to pile up without nagging during short exchanges.
 const DEFAULT_MEMORY_REMINDER_INTERVAL = 8;
 
-const PERIODIC_MEMORY_REMINDER = 'Memory reminder: several turns have passed without a memory update. If any durable owner orders, decisions, project state or open tasks came up, update the matching topic page (_rules/, decisions/, or notes/<project>.md) on the memory server and remove stale notes, never secrets. Skip this if nothing durable changed.';
+const PERIODIC_MEMORY_REMINDER = 'Memory check: only if something durable changed (standing order, preference, correction, decision with reason, or project milestone), update the matching page (_rules/, decisions/, or notes/<project>.md) and remove stale notes, never secrets. Skip this for small talk, status checks, routine or loop ticks, or when nothing durable changed.';
 
-const POST_COMPACT_MEMORY_REMINDER = 'Memory reminder: this conversation was compacted or restarted. Read your project pages on the memory server before acting, and save any missing owner orders, decisions, project state or open tasks to the right topic page, never secrets.';
+const POST_COMPACT_MEMORY_REMINDER = 'Memory check: this conversation was compacted or restarted. Read memory only if the task depends on past work or missing context (do not claim a handoff after compaction), and write only if durable facts changed, never secrets.';
 
 const SESSION_RESET_COMMAND = /^\/(?:compact|clear|new)(?:\s|$)/i;
 

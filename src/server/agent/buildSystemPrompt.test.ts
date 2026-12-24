@@ -319,33 +319,33 @@ describe('buildSystemPrompt', () => {
             .toContain('send them with share_file');
     });
 
-    it('tells the bot its memory lives in MEMORY.md and that it saves to it on its own', () => {
+    it('tells the bot its memory lives in MEMORY.md and is written only for durable changes', () => {
         const prompt = buildSystemPrompt({ name: 'Ana', title: 'Assistant', description: '' });
 
         expect(prompt)
             .toContain('MEMORY.md in your workspace');
         expect(prompt)
-            .toContain('without waiting for the owner to ask');
+            .toContain('only when something durable is new or changed');
     });
 
     it('tells the bot what to save to its memory and what to leave out', () => {
         const prompt = buildSystemPrompt({ name: 'Ana', title: 'Assistant', description: '' });
 
         expect(prompt)
-            .toContain('open tasks or promises to follow up');
+            .toContain('Skip it for small talk, status checks, routine or loop ticks');
         expect(prompt)
-            .toContain('Do not save what you can find again');
+            .toContain('Never save repo facts you can look up');
         expect(prompt)
-            .toContain('stay well under 64 KB');
+            .toContain('stay under 64 KB');
     });
 
     it('keeps secrets out of the bot memory and sends them to request_secret', () => {
         const prompt = buildSystemPrompt({ name: 'Ana', title: 'Assistant', description: '' });
 
         expect(prompt)
-            .toContain('Never save secrets, passwords, tokens, keys');
+            .toContain('secrets, passwords, tokens, keys');
         expect(prompt)
-            .toContain('ask for those with request_secret');
+            .toContain('use request_secret');
     });
 
     it('leaves out an empty description without a blank paragraph', () => {
@@ -518,7 +518,7 @@ describe('buildSystemPrompt', () => {
         expect(withMemory)
             .toContain('memory_handoff_accept');
         expect(withMemory)
-            .toContain('Keep MEMORY.md in your workspace only for short notes');
+            .toContain('Keep MEMORY.md under 64 KB');
         expect(withoutMemory)
             .not.toContain('memory_query');
     });

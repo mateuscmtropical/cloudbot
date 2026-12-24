@@ -235,6 +235,15 @@ async function stopTurn(botId: string, endsBackgroundWork = false): Promise<void
     ensureOk(response, path);
 }
 
+// Stops one running subagent or background task without ending the main turn or other tasks.
+async function stopTask(botId: string, taskId: string): Promise<void> {
+    const encodedTaskId = encodeURIComponent(taskId);
+    const path = botPath(botId, `/tasks/${encodedTaskId}/stop`);
+    const response = await fetch(path, { method: 'POST' });
+
+    ensureOk(response, path);
+}
+
 async function uploadAttachments(botId: string, files: File[]): Promise<void> {
     const path = botPath(botId, '/attachments');
     const formData = new FormData();
@@ -851,6 +860,7 @@ export {
     stopChannel,
     listMessages,
     sendMessage,
+    stopTask,
     stopTurn,
     submitChoice,
     submitCode,

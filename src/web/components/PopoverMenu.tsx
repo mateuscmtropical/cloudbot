@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactElement, ReactNode, Ref } from 'react';
 
+import { useBackButton } from '../useBackButton.ts';
+import { BottomSheetChrome } from './BottomSheetChrome.tsx';
 import { RoundButton } from './RoundButton.tsx';
 
 type PopoverMenuPlacement = 'above-start' | 'above-end' | 'below-start' | 'below-end';
@@ -70,6 +72,7 @@ function PopoverMenu({ label, triggerLabel, triggerIcon, children, placement = '
     const menuId = useId();
     const triggerId = useId();
     const containerRef = useRef<HTMLDivElement>(null);
+    const popoverRef = useRef<HTMLDivElement>(null);
 
     const updateIsOpen = useCallback((nextIsOpen: boolean): void => {
         if (controlledIsOpen === undefined) {
@@ -88,6 +91,9 @@ function PopoverMenu({ label, triggerLabel, triggerIcon, children, placement = '
         focusTrigger();
         updateIsOpen(false);
     }, [focusTrigger, updateIsOpen]);
+
+    // The phone or browser back button closes the open sheet or menu first, without leaving the chat.
+    useBackButton(isOpen, close);
 
     useEffect(() => {
         if (!isOpen) {
@@ -130,20 +136,18 @@ function PopoverMenu({ label, triggerLabel, triggerIcon, children, placement = '
             >
                 {triggerIcon}
             </RoundButton>
-            {variant === 'panel'
-                ? (
-                        <button
-                            type="button"
-                            className="scrim popover-menu-scrim"
-                            aria-label={`Close ${label}`}
-                            tabIndex={-1}
-                            hidden={!isOpen}
-                            onClick={close}
-                        />
-                    )
-                : null}
-            <div id={menuId} className="popover-menu-popover" role="dialog" aria-label={label} hidden={!isOpen}>
-                {children(close, isOpen)}
+            <button
+                type="button"
+                className="scrim popover-menu-scrim"
+                aria-label={`Close ${label}`}
+                tabIndex={-1}
+                hidden={!isOpen}
+                onClick={close}
+            />
+            <div ref={popoverRef} id={menuId} className="popover-menu-popover sheet-surface" data-no-pull="true" role="dialog" aria-label={label} hidden={!isOpen}>
+                <BottomSheetChrome isOpen={isOpen} onClose={close} sheetRef={popoverRef} bodyClassName="popover-menu-body">
+                    {children(close, isOpen)}
+                </BottomSheetChrome>
             </div>
         </div>
     );

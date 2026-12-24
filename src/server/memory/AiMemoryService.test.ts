@@ -174,6 +174,193 @@ describe('AiMemoryService', () => {
 
         service.stop();
     });
+
+    it('recovers when a probe never settles and becomes ready on a later probe', async () => {
+        let probeCalls = 0;
+        const service = new AiMemoryService({
+            binaryPath: '/usr/local/bin/ai-memory',
+            folder,
+            port: 9226,
+            spawnFunction: (command, args) => {
+                const child = createFakeChild();
+
+                spawnCalls.push({ command, args });
+                children.push(child);
+
+                return child as unknown as ChildProcess;
+            },
+            probe: () => {
+                probeCalls += 1;
+
+                if (probeCalls === 1) {
+                    // Simulates a stuck probe that never resolves.
+                    return new Promise<boolean>(() => undefined);
+                }
+
+                return Promise.resolve(true);
+            },
+            log: (message) => {
+                logs.push(message);
+            },
+        });
+
+        service.start();
+        await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+        expect(probeCalls)
+            .toBeGreaterThanOrEqual(2);
+        expect(service.serverConfig())
+            .toEqual({ type: 'http', url: 'http://127.0.0.1:9226/mcp' });
+
+        service.stop();
+    });
+
+    it('recovers when a probe rejects and becomes ready on a later probe', async () => {
+        let probeCalls = 0;
+        const service = new AiMemoryService({
+            binaryPath: '/usr/local/bin/ai-memory',
+            folder,
+            port: 9226,
+            spawnFunction: (command, args) => {
+                const child = createFakeChild();
+
+                spawnCalls.push({ command, args });
+                children.push(child);
+
+                return child as unknown as ChildProcess;
+            },
+            probe: () => {
+                probeCalls += 1;
+
+                if (probeCalls === 1) {
+                    return Promise.reject(new Error('probe boom'));
+                }
+
+                return Promise.resolve(true);
+            },
+            log: (message) => {
+                logs.push(message);
+            },
+        });
+
+        service.start();
+        await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+        expect(probeCalls)
+            .toBeGreaterThanOrEqual(2);
+        expect(service.serverConfig())
+            .toEqual({ type: 'http', url: 'http://127.0.0.1:9226/mcp' });
+
+        service.stop();
+    });
+
+    it('clears the pending poll timer when the child exits before the next probe', async () => {
+        let probeCalls = 0;
+        const service = new AiMemoryService({
+            binaryPath: '/usr/local/bin/ai-memory',
+            folder,
+            port: 9226,
+            spawnFunction: (command, args) => {
+                const child = createFakeChild();
+
+                spawnCalls.push({ command, args });
+                children.push(child);
+
+                return child as unknown as ChildProcess;
+            },
+            probe: () => {
+                probeCalls += 1;
+
+                return Promise.resolve(false);
+            },
+            log: (message) => {
+                logs.push(message);
+            },
+        });
+
+        service.start();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(probeCalls)
+            .toBe(1);
+
+        // Child exits before the 500ms poll timer fires, and before the 2s supervisor restart.
+        children[0]?.emit('exit', 1);
+        children[0]?.emit('close', 1);
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        // No probe should fire while no child is running.
+        expect(probeCalls)
+            .toBe(1);
+
+        service.stop();
+    });
+
+    it('waits briefly for readiness after start and notifies onReady listeners', async () => {
+        const service = createService();
+        const readyConfigs: unknown[] = [];
+        const unsubscribe = service.onReady((config) => {
+            readyConfigs.push(config);
+        });
+
+        service.start();
+        await vi.advanceTimersByTimeAsync(0);
+
+        const waiting = service.waitUntilReady({ timeoutMs: 2_000 });
+
+        await vi.advanceTimersByTimeAsync(400);
+        answer.isUp = true;
+        await vi.advanceTimersByTimeAsync(600);
+
+        await expect(waiting)
+            .resolves.toEqual({ type: 'http', url: 'http://127.0.0.1:9226/mcp' });
+        expect(readyConfigs)
+            .toEqual([{ type: 'http', url: 'http://127.0.0.1:9226/mcp' }]);
+
+        unsubscribe();
+        service.stop();
+    });
+
+    it('bounds waitUntilReady when the server stays down and cancels cleanly on abort or stop', async () => {
+        const service = createService();
+
+        service.start();
+        await vi.advanceTimersByTimeAsync(0);
+
+        const timedOut = service.waitUntilReady({ timeoutMs: 1_000 });
+
+        await vi.advanceTimersByTimeAsync(1_000);
+        await expect(timedOut)
+            .resolves.toBeUndefined();
+
+        const abortController = new AbortController();
+        const aborted = service.waitUntilReady({ timeoutMs: 5_000, signal: abortController.signal });
+
+        abortController.abort();
+        await expect(aborted)
+            .resolves.toBeUndefined();
+
+        const stopped = service.waitUntilReady({ timeoutMs: 5_000 });
+
+        service.stop();
+        await expect(stopped)
+            .resolves.toBeUndefined();
+    });
+
+    it('clears readiness when a child emits an error event without exit', async () => {
+        const service = createService();
+
+        answer.isUp = true;
+        service.start();
+        await vi.advanceTimersByTimeAsync(SETTLE_MS);
+        expect(service.serverConfig())
+            .toEqual({ type: 'http', url: 'http://127.0.0.1:9226/mcp' });
+
+        children[0]?.emit('error', new Error('spawn failed'));
+        expect(service.serverConfig())
+            .toBeUndefined();
+
+        service.stop();
+    });
 });
 
 describe('createAiMemoryService', () => {

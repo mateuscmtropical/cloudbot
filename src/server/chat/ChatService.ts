@@ -9,8 +9,8 @@ import type { ToolCallReviewer, ToolCallVerdict } from '../approvals/ApprovalGat
 import { GITHUB_WRITE_TOOL_NAME } from '../approvals/classifyToolCall.ts';
 import type { BotDeleteCheck } from '../approvals/createToolCallReviewer.ts';
 import type { AgentEvent } from '../agent/AgentEvent.ts';
-import type { AgentRunner, TurnImage, TurnInbox, TurnMessage, TurnRequest } from '../agent/AgentRunner.ts';
-import { buildSystemPrompt } from '../agent/buildSystemPrompt.ts';
+import type { AgentRunner, McpServerConfig, TurnImage, TurnInbox, TurnMessage, TurnRequest } from '../agent/AgentRunner.ts';
+import { buildMemoryParagraph, buildSystemPrompt } from '../agent/buildSystemPrompt.ts';
 import { GUIDE_READ_TOOL_FULL_NAME, availableGuideTopics, createGuideReadTool } from '../agent/createGuideTool.ts';
 import type { GuideTopicFlags } from '../agent/createGuideTool.ts';
 import { labelTurnText, readOwnerText } from './messageProvenance.ts';
@@ -136,7 +136,8 @@ import type { RoutineStore } from '../store/RoutineStore.ts';
 import type { TaskStore } from '../store/TaskStore.ts';
 import type { ModelStore } from '../store/ModelStore.ts';
 import type { WebhookStore } from '../store/WebhookStore.ts';
-import { chooseTurnEffort, chooseTurnModel } from '../models/modelChoices.ts';
+import { chooseTurnEffort, chooseTurnModel, isClaudeModel } from '../models/modelChoices.ts';
+import type { LiveTurnRuntimeInfo } from '../providers/createProviderRoutes.ts';
 import type { MessageStore } from '../store/MessageStore.ts';
 import type { SetupAction, SetupConversation } from '../setup/SetupConversation.ts';
 import { SetupAnswerError } from '../setup/SetupConversation.ts';
@@ -185,6 +186,7 @@ import type {
     BotMemory,
     BotSummary,
     ThreadSummary,
+    ChatContextUsage,
     ChatEvent,
     ChatTurnEvent,
     ChatMessage,
@@ -194,6 +196,7 @@ import type {
     FileBody,
     MessageBody,
     PendingUpload,
+    RunningBackgroundTask,
     RunningSubagent,
     ScreenLinkBody,
     SecureFormBody,
@@ -249,6 +252,12 @@ async function waitUntil(isDone: () => boolean, timeoutMs: number): Promise<bool
 
     return check();
 }
+
+type AiMemoryClient = Pick<AiMemoryService, 'serverConfig'> & Partial<Pick<AiMemoryService, 'waitUntilReady' | 'onReady'>>;
+
+const SKIP_MEMORY_REMINDER_SOURCES = new Set<TurnSource>(['routine', 'checkin']);
+// Minimum cooldown between retries when a live CLI rejects or fails mcp_set_servers, so it never loops fast.
+const MEMORY_ATTACH_RETRY_MS = 10_000;
 
 interface ChatServiceOptions {
     botStore: BotStore;
@@ -306,7 +315,7 @@ interface ChatServiceOptions {
     // Remote MCP servers the owner connected by URL. Without it the bot has no app tools and no outside servers.
     connectedApps?: ConnectedApps | undefined;
     // The long-term memory server of the bots. Without it, or while it does not answer, turns have no memory tools.
-    aiMemory?: Pick<AiMemoryService, 'serverConfig'> | undefined;
+    aiMemory?: AiMemoryClient | undefined;
     // The private hosts the owner let the browser reach. Without it the bot has no browser allow tools.
     browserAllowStore?: BrowserAllowStore | undefined;
     // Webhooks the bot can list, create and remove. Without it the bot has no webhook tools.
@@ -439,6 +448,7 @@ interface QueuedTurn extends TurnInput {
 // for a new message.
 interface BackgroundWork {
     tasks: string[];
+    taskItems?: RunningBackgroundTask[] | undefined;
     subagents?: RunningSubagent[] | undefined;
     isReplying: boolean;
 }
@@ -454,6 +464,7 @@ interface TurnContext {
     images: TurnImage[];
     systemPrompt: string;
     mcpServers: NonNullable<TurnRequest['mcpServers']>;
+    dynamicMcpServerNames?: string[] | undefined;
     // The bot's own tools, served over the loopback endpoint by the CLI engine.
     tools: CloudbotTool[];
     disallowedTools: string[];
@@ -923,7 +934,7 @@ class ChatService {
     private readonly triggerStore: AppTriggerStore | undefined;
     private readonly triggerDeps: SourceDeps | undefined;
     private readonly connectedApps: ConnectedApps | undefined;
-    private readonly aiMemory: Pick<AiMemoryService, 'serverConfig'> | undefined;
+    private readonly aiMemory: AiMemoryClient | undefined;
     private readonly memoryReminders = new MemoryReminderTracker();
     private readonly browserAllowStore: BrowserAllowStore | undefined;
     private readonly webhookStore: WebhookStore | undefined;
@@ -955,6 +966,10 @@ class ChatService {
     private readonly turnNoticeLines = new Map<string, string>();
     // The inbox of each running turn that can take a new owner message. The engine fills in its deliver while its input is open.
     private readonly turnInboxes = new Map<string, TurnInbox>();
+    // The real model and effort currently answering on each running non-side-session turn, keyed by chat or thread id.
+    private readonly liveRuntimes = new Map<string, LiveTurnRuntimeInfo>();
+    // Serializes runtime model and effort switches per chat so sheet edits and message deliveries never race.
+    private readonly liveRuntimeSyncs = new Map<string, Promise<void>>();
     // The messages given to the running turn that its agent has not read yet. They go back to the queue when the turn ends first.
     private readonly unreadTurns = new Map<string, QueuedTurn[]>();
     // The delivery that runs now for each chat, so two of them never change the order of the messages.
@@ -965,6 +980,8 @@ class ChatService {
     private readonly backgroundWork = new Map<string, BackgroundWork>();
     // The helpers that helper_run started and that work now. CloudBot runs these itself, so they show on every provider.
     private readonly helperRuns = new Map<string, RunningSubagent[]>();
+    // Per-helper stop callbacks for active helper_run invocations, keyed by helper run id.
+    private readonly helperStops = new Map<string, { botId: string; stop: () => void }>();
     // The hand-offs each running turn has sent, by the sender's bot id. Cleared when the turn finishes.
     private readonly handoffsSentByTurn = new Map<string, number>();
     private readonly handoffsInFlight = new Map<string, number>();
@@ -1001,6 +1018,12 @@ class ChatService {
     private readonly checkinCarry = new Map<string, string[]>();
     // The idle compaction of each bot that ended a main turn with a big context. A new turn or message cancels it.
     private readonly idleCompactions = new Map<string, IdleCompaction>();
+    // Real context usage of each chat's last main-session turn, keyed by chat or thread id.
+    private readonly chatContextUsage = new Map<string, ChatContextUsage>();
+    // Labelled memory instructions waiting for the next delivered message when memory attached while the bot was idle.
+    private readonly pendingMemoryNotes = new Map<string, string>();
+    // Retries a failed late memory attach on the next delivered message once its cooldown has passed.
+    private readonly liveMemoryRetries = new Map<string, () => Promise<void>>();
 
     constructor(options: ChatServiceOptions) {
         this.botStore = options.botStore;
@@ -2322,6 +2345,9 @@ class ChatService {
         this.listenersByBot.delete(botId);
         this.pendingPeopleCredentialsByBot.delete(botId);
         this.recordedSteps.delete(botId);
+        this.chatContextUsage.delete(botId);
+        this.pendingMemoryNotes.delete(botId);
+        this.liveMemoryRetries.delete(botId);
         this.memoryReminders.clear(botId);
 
         // A deleted bot's recording ends now. Its steps are dropped.
@@ -3918,6 +3944,54 @@ class ChatService {
         return false;
     }
 
+    // Stops one running subagent or background task without ending the main turn or other tasks.
+    // Tells the bot that the owner stopped it so it does not restart the task on its own.
+    // Returns undefined for an unknown bot, false when no running task has that id.
+    async stopTask(botId: string, taskId: string): Promise<boolean | undefined> {
+        const bot = await this.botStore.getById(botId);
+
+        if (bot === undefined) {
+            return undefined;
+        }
+
+        const helperRun = (this.helperRuns.get(botId) ?? []).find(run => run.id === taskId);
+        const helperStop = this.helperStops.get(taskId);
+
+        if (helperRun !== undefined && helperStop !== undefined && helperStop.botId === botId) {
+            helperStop.stop();
+            await this.saveAndPublish(botId, 'system', { kind: 'text', text: `Stopped "${helperRun.description}".` });
+
+            return true;
+        }
+
+        const work = this.backgroundWork.get(botId);
+        const subagent = work?.subagents?.find(item => item.id === taskId);
+        const taskItem = work?.taskItems?.find(item => item.id === taskId);
+        const target = subagent ?? taskItem;
+
+        if (target === undefined) {
+            return false;
+        }
+
+        const inbox = this.turnInboxes.get(botId);
+        const didStop = inbox?.stopTask?.(taskId) === true;
+
+        if (!didStop) {
+            return false;
+        }
+
+        const itemKind = subagent === undefined ? 'background task' : 'subagent';
+        const ownerNote = labelTurnText(
+            'chat',
+            `The owner stopped the running ${itemKind} "${target.description}" (id: ${taskId}). Do not start it again unless the owner asks.`,
+        );
+
+        void inbox.deliver?.({ text: ownerNote });
+        await this.saveAndPublish(botId, 'system', { kind: 'text', text: `Stopped "${target.description}".` });
+
+        return true;
+    }
+
     // The one place that reports a turn waiting on the owner, or no longer waiting. The turn's clock holds while it waits.
     private reportOwnerWait(botId: string, isWaiting: boolean): void {
         this.turnDeadlines.get(botId)
@@ -4115,11 +4189,21 @@ class ChatService {
     readTurnState(botId: string): ChatTurnEvent {
         const work = this.backgroundWork.get(botId);
         const tasks = work?.tasks ?? [];
+        const taskItems = work?.taskItems ?? [];
         const subagents = [...(work?.subagents ?? []), ...(this.helperRuns.get(botId) ?? [])];
         const isFree = work?.isReplying === false && hasBackgroundWork(work);
         const isRunning = this.isWorking(botId) && !isFree;
+        const contextUsage = this.chatContextUsage.get(botId);
 
-        return { type: 'turn', botId, isRunning, ...(tasks.length === 0 ? {} : { backgroundTasks: tasks }), ...(subagents.length === 0 ? {} : { subagents }) };
+        return {
+            type: 'turn',
+            botId,
+            isRunning,
+            ...(tasks.length === 0 ? {} : { backgroundTasks: tasks }),
+            ...(taskItems.length === 0 ? {} : { backgroundTaskItems: taskItems }),
+            ...(subagents.length === 0 ? {} : { subagents }),
+            ...(contextUsage === undefined ? {} : { contextUsage }),
+        };
     }
 
     // The reply goes on and only the work beside it changed.
@@ -4130,15 +4214,29 @@ class ChatService {
     }
 
     // Shows a helper among the subagents until the returned function is called.
-    private trackHelperRun(botId: string, helper: string, task: string): () => void {
+    private trackHelperRun(botId: string, helper: string, task: string, details?: { model?: string | undefined; effort?: string | undefined; stop: () => void }): () => void {
         const description = `${helper}: ${task.trim()}`.replaceAll(/\s+/g, ' ')
             .slice(0, SUBAGENT_DESCRIPTION_LENGTH);
-        const helperRun: RunningSubagent = { id: randomUUID(), description, startedAt: Date.now(), isInBackground: false };
+        const helperRun: RunningSubagent = {
+            id: randomUUID(),
+            description,
+            startedAt: Date.now(),
+            isInBackground: false,
+            ...(details?.model === undefined ? {} : { model: details.model }),
+            ...(details?.effort === undefined ? {} : { effort: details.effort }),
+        };
 
         this.helperRuns.set(botId, [...(this.helperRuns.get(botId) ?? []), helperRun]);
+
+        if (details !== undefined) {
+            this.helperStops.set(helperRun.id, { botId, stop: details.stop });
+        }
+
         this.publishWorkState(botId);
 
         return () => {
+            this.helperStops.delete(helperRun.id);
+
             const otherRuns = (this.helperRuns.get(botId) ?? []).filter(run => run.id !== helperRun.id);
 
             // The end of the turn already cleared the list and said so.
@@ -4204,8 +4302,14 @@ class ChatService {
         this.browserShownBots.delete(botId);
         this.runningTurns.delete(botId);
         this.backgroundWork.delete(botId);
+        this.pendingMemoryNotes.delete(botId);
+        this.liveMemoryRetries.delete(botId);
+        (this.helperRuns.get(botId) ?? []).forEach((run) => {
+            this.helperStops.delete(run.id);
+        });
         this.helperRuns.delete(botId);
         this.turnSettings.delete(botId);
+        this.liveRuntimes.delete(botId);
         this.activeTurnMessageIds.delete(botId);
         this.releaseChannelRound(botId);
         this.handoffsSentByTurn.delete(botId);
@@ -4354,6 +4458,10 @@ class ChatService {
         }
 
         const sharedId = this.sharedIdOf(botId);
+
+        // Give a failed late memory attach another chance (bounded by cooldown) before sending the next owner message.
+        await this.liveMemoryRetries.get(botId)?.();
+
         const commandText = await this.readCommandText(sharedId, nextTurn.text);
         const currentSettings = await this.readTurnSettings(sharedId);
 
@@ -4363,6 +4471,10 @@ class ChatService {
             return;
         }
 
+        // Bring a live process (for example one started by a routine on another model or effort) onto the chat's own choice
+        // before handing it the owner's message, without stopping the process or changing running subagents.
+        await this.syncLiveChatRuntime(botId);
+
         const deliver = this.turnInboxes.get(botId)?.deliver;
 
         // The turn may have ended during the read. A command waits when the engine would read it as plain text.
@@ -4370,11 +4482,18 @@ class ChatService {
             return;
         }
 
+        const pendingMemoryNote = commandText === undefined ? this.pendingMemoryNotes.get(botId) : undefined;
+        const bodyText = addAttachmentList(commandText ?? nextTurn.text, nextTurn.uploads);
+        const messageText = pendingMemoryNote === undefined ? bodyText : `${pendingMemoryNote}\n\n${bodyText}`;
         const message: TurnMessage = {
-            text: addAttachmentList(commandText ?? nextTurn.text, nextTurn.uploads),
+            text: messageText,
             images: readTurnImages(nextTurn.uploads),
             startsReply: commandText !== undefined,
             onRead: () => {
+                if (pendingMemoryNote !== undefined && this.pendingMemoryNotes.get(botId) === pendingMemoryNote) {
+                    this.pendingMemoryNotes.delete(botId);
+                }
+
                 this.settleReadTurn(botId, nextTurn);
             },
         };
@@ -4401,14 +4520,107 @@ class ChatService {
 
     // What a turn keeps from its start and a new message must not run without: the mode, the provider and the block rules.
     // An allow rule is left out, since the review reads those for each call and a card can add one in the middle of a turn.
-    private async readTurnSettings(sharedId: string): Promise<string> {
+    private async readTurnSettings(sharedId: string, providerOverride?: ProviderId): Promise<string> {
         const permissionMode = await this.getPermissionMode(sharedId);
-        const provider = await this.providerTools?.providerFor(sharedId);
+        const provider = providerOverride ?? await this.providerTools?.providerFor(sharedId);
         const rules = await this.ruleStore?.list(sharedId) ?? [];
         const blocks = rules.filter(rule => rule.kind === 'block')
             .map(rule => [rule.text, rule.blockedTools]);
 
         return JSON.stringify([permissionMode, provider, blocks]);
+    }
+
+    // Returns the real model and effort answering on the bot's live process, when one is running.
+    getLiveRuntime(botId: string): LiveTurnRuntimeInfo | undefined {
+        const runtime = this.liveRuntimes.get(botId);
+
+        return runtime === undefined ? undefined : { ...runtime };
+    }
+
+    // Applies the saved chat model and effort to any live process of this bot (or its threads) without stopping it.
+    async applyChatModelChoice(botId: string): Promise<void> {
+        const sharedId = this.sharedIdOf(botId);
+        const activeLaneIds = [...this.liveRuntimes.keys()].filter(laneId => this.sharedIdOf(laneId) === sharedId);
+        const syncs = activeLaneIds.map(laneId => this.syncLiveChatRuntime(laneId));
+
+        await Promise.all(syncs);
+    }
+
+    private syncLiveChatRuntime(botId: string): Promise<void> {
+        const previous = this.liveRuntimeSyncs.get(botId) ?? Promise.resolve();
+        const next = previous
+            .then(() => this.runLiveChatRuntimeSync(botId))
+            .catch(reportBackgroundError)
+            .finally(() => {
+                if (this.liveRuntimeSyncs.get(botId) === next) {
+                    this.liveRuntimeSyncs.delete(botId);
+                }
+            });
+
+        this.liveRuntimeSyncs.set(botId, next);
+
+        return next;
+    }
+
+    private async runLiveChatRuntimeSync(botId: string): Promise<void> {
+        const live = this.liveRuntimes.get(botId);
+        const inbox = this.turnInboxes.get(botId);
+
+        if (live === undefined || inbox === undefined || this.modelStore === undefined) {
+            return;
+        }
+
+        const sharedId = this.sharedIdOf(botId);
+        const chatProvider = await this.providerTools?.providerFor(sharedId) ?? 'claude';
+
+        if (chatProvider !== live.provider) {
+            return;
+        }
+
+        let desiredModel: string | null;
+        let desiredEffort: string | null;
+
+        if (chatProvider === 'claude') {
+            const choices = await this.modelStore.get(sharedId);
+            const efforts = await this.modelStore.getEfforts(sharedId);
+
+            desiredModel = choices.chat !== null && isClaudeModel(choices.chat) ? choices.chat : null;
+            desiredEffort = efforts.chat;
+        } else {
+            const choice = await this.modelStore.getProviderChoice(sharedId, chatProvider);
+
+            desiredModel = choice?.model ?? null;
+            desiredEffort = choice?.effort ?? null;
+        }
+
+        if (desiredModel !== live.requestedModel) {
+            if (inbox.setModel === undefined) {
+                live.canSwitchModel = false;
+            } else {
+                const appliedModel = await inbox.setModel(desiredModel);
+
+                if (appliedModel !== undefined) {
+                    live.model = appliedModel;
+                    live.requestedModel = desiredModel;
+                } else {
+                    live.canSwitchModel = false;
+                }
+            }
+        }
+
+        if (desiredEffort !== live.effort) {
+            if (inbox.setEffort === undefined) {
+                live.canSwitchEffort = false;
+            } else {
+                const appliedEffort = await inbox.setEffort(desiredEffort);
+
+                if (appliedEffort) {
+                    live.effort = desiredEffort;
+                } else if (desiredEffort !== null) {
+                    live.canSwitchEffort = false;
+                }
+            }
+        }
     }
 
     // The agent has read the message, so it does not run again after a restart.
@@ -4584,13 +4796,73 @@ class ChatService {
             this.channelRunning.set(botId, turn.channel.roundId);
         }
         const turnState: TurnState = { agentStarted: false, isRejectedByLimit: false, rejectedResetsAt: undefined, limit: undefined, hasError: false, savedMessageIds: [], endsQuiet: false, carriedMessageIds: this.takeCheckinCarry(turn), toolSteps: 0, usedSkillTool: false, noticedCount: 0 };
+        const liveMemory = { isAttached: false, isAttaching: false, needsAttach: false, lastAttemptAt: 0, projectId: botId };
+        let unsubscribeMemoryReady: (() => void) | undefined;
         const inbox: TurnInbox | undefined = turn.channel === undefined && INBOX_TURN_SOURCES.has(turn.source)
             ? {
                     onOpen: () => {
-                        void this.deliverWaitingMessages(botId);
+                        const runtime = this.liveRuntimes.get(botId);
+
+                        if (runtime !== undefined) {
+                            runtime.canSwitchModel = inbox?.setModel !== undefined;
+                            runtime.canSwitchEffort = inbox?.setEffort !== undefined;
+                        }
+
+                        void tryAttachLiveMemory(this.aiMemory?.serverConfig())
+                            .finally(() => {
+                                void this.deliverWaitingMessages(botId);
+                            });
                     },
                 }
             : undefined;
+        const tryAttachLiveMemory = async (config: McpServerConfig | undefined): Promise<void> => {
+            if (!liveMemory.needsAttach || liveMemory.isAttached || liveMemory.isAttaching || config === undefined || inbox?.attachMcpServer === undefined) {
+                return;
+            }
+
+            const now = Date.now();
+
+            if (liveMemory.lastAttemptAt > 0 && now - liveMemory.lastAttemptAt < MEMORY_ATTACH_RETRY_MS) {
+                return;
+            }
+
+            liveMemory.isAttaching = true;
+            liveMemory.lastAttemptAt = now;
+
+            let attached: boolean;
+
+            try {
+                attached = await inbox.attachMcpServer(AI_MEMORY_SERVER_NAME, config);
+            } catch {
+                attached = false;
+            } finally {
+                liveMemory.isAttaching = false;
+            }
+
+            if (!attached || isAborted(abortController.signal)) {
+                return;
+            }
+
+            liveMemory.isAttached = true;
+
+            const paragraph = buildMemoryParagraph(liveMemory.projectId);
+            const memoryNote = labelTurnText('chat', `Long-term memory is now connected for this session. ${paragraph}`);
+            const isIdle = this.backgroundWork.get(botId)?.isReplying === false;
+
+            // Never wake an idle bot with a standalone note; prepend it to the next delivered message instead.
+            if (isIdle) {
+                this.pendingMemoryNotes.set(botId, memoryNote);
+
+                return;
+            }
+
+            const delivered = await Promise.resolve(inbox.deliver?.({ text: memoryNote }))
+                .catch(() => false);
+
+            if (delivered !== true) {
+                this.pendingMemoryNotes.set(botId, memoryNote);
+            }
+        };
 
         if (inbox !== undefined) {
             this.turnInboxes.set(botId, inbox);
@@ -4778,19 +5050,36 @@ class ChatService {
             );
             // The servers the owner connected are read for each turn, so a change applies to the next message.
             const connectedServers = this.connectedApps === undefined ? {} : await this.connectedApps.serverConfigs();
-            // The memory server is offered only while it answers, so a turn never waits for it. Only the five known
-            // memory tools run without a card. The bot's id is its project in that memory.
-            const memoryServer = this.aiMemory?.serverConfig();
+            // Wait briefly for ai-memory right after a restart. If it is still not up, subscribe so a live CLI attaches it later.
+            const memoryServer = this.aiMemory === undefined
+                ? undefined
+                : this.aiMemory.waitUntilReady === undefined
+                    ? this.aiMemory.serverConfig()
+                    : await this.aiMemory.waitUntilReady({ signal: abortController.signal });
+
+            if (isAborted(abortController.signal)) {
+                return;
+            }
+
+            if (this.aiMemory !== undefined && memoryServer === undefined) {
+                liveMemory.projectId = sharedId;
+                liveMemory.needsAttach = true;
+                this.liveMemoryRetries.set(botId, () => tryAttachLiveMemory(this.aiMemory?.serverConfig()));
+                unsubscribeMemoryReady = this.aiMemory.onReady?.((config) => {
+                    void tryAttachLiveMemory(config);
+                });
+            }
+
             const remoteServers = memoryServer === undefined ? connectedServers : { ...connectedServers, [AI_MEMORY_SERVER_NAME]: memoryServer };
-            // Silent turns (compaction flush, skill review) never advance or consume the one-shot memory reminder.
-            const aiMemoryReminder = isSilentSource(turn.source)
+            const dynamicMcpServerNames = this.aiMemory !== undefined && memoryServer === undefined ? [AI_MEMORY_SERVER_NAME] : undefined;
+            // Silent turns and routine/check-in ticks never advance or consume the one-shot memory reminder.
+            const aiMemoryReminder = isSilentSource(turn.source) || SKIP_MEMORY_REMINDER_SOURCES.has(turn.source)
                 ? undefined
                 : this.memoryReminders.nextReminder(botId, memoryServer !== undefined);
             const images = readTurnImages(uploads);
             // The upload folder is passed on every turn, so earlier uploads stay readable by path.
             const additionalDirectories = [this.uploadDirFor(botId)];
 
-            this.turnSettings.set(botId, await this.readTurnSettings(sharedId));
             // Rules are read for each turn, so a change in the web app applies to the next message.
             const ownerRules = this.ruleStore === undefined ? [] : await this.ruleStore.list(sharedId);
             // Skills are read for each turn, so an approved skill is known from the next message on.
@@ -4822,6 +5111,19 @@ class ChatService {
             const providerOption = ownWork === undefined ? {} : { provider: ownWork.provider };
             const isSideSession = ownWork !== undefined && ownWork.provider !== chatProvider;
             const mainProvider = ownWork?.provider ?? chatProvider ?? 'claude';
+
+            this.turnSettings.set(botId, await this.readTurnSettings(sharedId, isSideSession ? mainProvider : undefined));
+
+            if (!isSideSession && turn.channel === undefined) {
+                this.liveRuntimes.set(botId, {
+                    provider: mainProvider,
+                    model: null,
+                    requestedModel: turnModel ?? null,
+                    effort: turnEffort ?? null,
+                    canSwitchModel: inbox?.setModel !== undefined,
+                    canSwitchEffort: inbox?.setEffort !== undefined,
+                });
+            }
             // A CLI runs a command only when the message starts with it, so a command of the owner goes without its label.
             const commandText = turn.source === 'chat' && turn.channel === undefined ? await this.readCommandText(sharedId, text) : undefined;
             const turnText = commandText ?? text;
@@ -4911,7 +5213,7 @@ class ChatService {
             const helperRunTools = helperPlans.length === 0
                 ? []
                 : [createHelperRunTool(helperPlans, this.runner, {
-                        onStart: (helper, task) => this.trackHelperRun(botId, helper, task),
+                        onStart: (helper, task, details) => this.trackHelperRun(botId, helper, task, details),
                         onActivity: () => {
                             this.stallWatches.get(botId)
                                 ?.touch();
@@ -4941,6 +5243,7 @@ class ChatService {
                 isSideSession,
                 limit: turnLimit,
                 mcpServers: remoteServers,
+                ...(dynamicMcpServerNames === undefined ? {} : { dynamicMcpServerNames }),
                 tools: [...profileTools, ...helperRunTools],
                 inbox,
             };
@@ -4981,6 +5284,7 @@ class ChatService {
                 && !isAborted(abortController.signal)
                 && isSessionResetCommand(turnContext.prompt)
             ) {
+                this.chatContextUsage.delete(botId);
                 this.memoryReminders.recordCompactionOrRestart(botId);
             }
         } catch (error: unknown) {
@@ -4989,6 +5293,9 @@ class ChatService {
 
             await this.saveAndPublish(botId, 'system', errorBody);
         } finally {
+            unsubscribeMemoryReady?.();
+            this.liveMemoryRetries.delete(botId);
+            this.pendingMemoryNotes.delete(botId);
             this.streamMaskers.delete(botId);
 
             // From here on a new owner message waits in the queue, since the turn takes no more input.
@@ -5523,6 +5830,7 @@ class ChatService {
             abortSignal: turnContext.abortController.signal,
             systemPrompt: turnContext.systemPrompt,
             mcpServers: turnContext.mcpServers,
+            ...(turnContext.dynamicMcpServerNames === undefined ? {} : { dynamicMcpServerNames: turnContext.dynamicMcpServerNames }),
             tools: turnContext.tools,
             // The Agent tool lets the main turn hand work to its helpers. It is allowed only when there are helpers.
             // The tools of the connected servers are listed here so they reach the review hook. The review still decides each call.
@@ -5573,15 +5881,49 @@ class ChatService {
                         continue;
                     }
 
+                    if (agentEvent.model !== undefined) {
+                        const runtime = this.liveRuntimes.get(botId);
+
+                        if (runtime !== undefined) {
+                            runtime.model = agentEvent.model;
+                        }
+                    }
+
                     // Some engines (such as ACP) open a fresh session inline when the saved session cannot be loaded.
                     if (isResumeAttempt && agentEvent.sessionId !== sessionId) {
                         this.memoryReminders.recordCompactionOrRestart(botId);
                     }
                 }
 
-                // Only the main session's context counts for the idle compaction. A side session has its own.
+                if (agentEvent.type === 'runtime' && !turnContext.isSideSession) {
+                    const runtime = this.liveRuntimes.get(botId);
+
+                    if (runtime !== undefined) {
+                        if (agentEvent.model !== undefined) {
+                            runtime.model = agentEvent.model;
+                        }
+
+                        if (agentEvent.effort !== undefined) {
+                            runtime.effort = agentEvent.effort;
+                        }
+                    }
+                }
+
+                // Only the main session's context counts for the idle compaction and context meter. A side session has its own.
                 if (agentEvent.type === 'turn_finished' && !turnContext.isSideSession) {
                     turnState.contextTokens = agentEvent.contextTokens;
+
+                    if (!isSilentSource(turnContext.source)) {
+                        if (agentEvent.contextTokens !== undefined && agentEvent.contextWindow !== undefined && agentEvent.contextWindow > 0) {
+                            this.chatContextUsage.set(botId, { usedTokens: agentEvent.contextTokens, windowTokens: agentEvent.contextWindow });
+                        } else {
+                            this.chatContextUsage.delete(botId);
+                        }
+
+                        if (this.backgroundWork.has(botId)) {
+                            this.publishWorkState(botId);
+                        }
+                    }
                 }
 
                 // Only a rejected limit means wait. A warning or an allowed status does not stop the turn.
@@ -5730,6 +6072,7 @@ class ChatService {
                 return;
             case 'background_work':
             case 'activity':
+            case 'runtime':
             case 'rate_limit':
             case 'turn_finished':
                 return;

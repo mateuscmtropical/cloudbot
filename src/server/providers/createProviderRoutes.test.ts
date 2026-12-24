@@ -330,6 +330,125 @@ describe('provider routes', () => {
             .toEqual(['low', 'high']);
     });
 
+    it('applies live model changes on save and reports the real answering model and effort when live change is not possible', async () => {
+        let savedModel: string | null = 'sonnet';
+        let savedEffort: EffortChoices['chat'] = 'medium';
+        let liveModel: string | null = 'claude-opus-5-6';
+        let liveRequestedModel: string | null = 'opus';
+        let liveEffort: string | null = 'low';
+        let canSwitchModel = true;
+        let canSwitchEffort = true;
+        const onModelChoiceChanged = vi.fn(() => {
+            if (canSwitchModel) {
+                liveRequestedModel = savedModel;
+                liveModel = savedModel === 'haiku' ? 'claude-haiku-5-5' : 'claude-sonnet-5-6';
+            }
+
+            if (canSwitchEffort && savedEffort !== null) {
+                liveEffort = savedEffort;
+            }
+
+            return Promise.resolve();
+        });
+        const app = createProviderRoutes({
+            providers: {
+                available: ['claude'],
+                connected: () => Promise.resolve(['claude']),
+                providerFor: () => Promise.resolve('claude'),
+                setProvider: () => Promise.resolve(),
+                offerProviders: () => Promise.resolve(),
+            },
+            modelStore: {
+                get: () => Promise.resolve({ chat: savedModel, routines: null, checkins: null, webhooks: null, search: null, browsing: null, documents: null }),
+                set: (_botId, choices) => {
+                    savedModel = choices.chat;
+
+                    return Promise.resolve();
+                },
+                getEfforts: () => Promise.resolve({ chat: savedEffort, routines: null, checkins: null, webhooks: null, search: null, browsing: null, documents: null }),
+                setEfforts: (_botId, efforts) => {
+                    savedEffort = efforts.chat;
+
+                    return Promise.resolve();
+                },
+                getProviderChoice: () => Promise.resolve(undefined),
+                setProviderChoice: () => Promise.resolve(),
+            },
+            hasBot: () => Promise.resolve(true),
+            permissionModes: { get: () => Promise.resolve('ask'), set: () => Promise.resolve() },
+            setupBotId: 'setup-bot',
+            getLiveRuntime: () => ({
+                provider: 'claude',
+                model: liveModel,
+                requestedModel: liveRequestedModel,
+                effort: liveEffort,
+                canSwitchModel,
+                canSwitchEffort,
+            }),
+            onModelChoiceChanged,
+        });
+
+        // While live process runs Opus/low and chat is Sonnet/medium, summary reports real answering runtime.
+        const initial = await (await app.request('http://localhost/api/bots/bot-1/provider')).json() as BotProviderSummary;
+
+        expect(initial.liveRuntime)
+            .toEqual({
+                model: 'claude-opus-5-6',
+                effort: 'low',
+                note: 'Your next chat message switches this session to your choice.',
+            });
+
+        // Saving Haiku + high applies live: liveRuntime matches choice, so no mismatch note is shown.
+        const switched = await (await app.request('http://localhost/api/bots/bot-1/provider/model', putJson({ model: 'haiku', effort: 'high' }))).json() as BotProviderSummary;
+
+        expect(onModelChoiceChanged)
+            .toHaveBeenCalledWith('bot-1');
+        expect(switched.liveRuntime)
+            .toBeUndefined();
+
+        // Clearing effort to provider default cannot apply live: summary shows real active effort and when choice takes effect.
+        const cleared = await (await app.request('http://localhost/api/bots/bot-1/provider/model', putJson({ model: 'haiku', effort: null }))).json() as BotProviderSummary;
+
+        expect(cleared.liveRuntime)
+            .toEqual({
+                model: 'claude-haiku-5-5',
+                effort: 'high',
+                note: 'Takes effect when the current session and its background work finish.',
+            });
+
+        // When live switching is unsupported altogether, model mismatch also shows the finish note.
+        canSwitchModel = false;
+        canSwitchEffort = false;
+        const unsupported = await (await app.request('http://localhost/api/bots/bot-1/provider/model', putJson({ model: 'sonnet', effort: 'low' }))).json() as BotProviderSummary;
+
+        expect(unsupported.liveRuntime)
+            .toEqual({
+                model: 'claude-haiku-5-5',
+                effort: 'high',
+                note: 'Takes effect when the current session and its background work finish.',
+            });
+
+        // GET /api/bots/:id/usage uses the live running model and effort (shortened) rather than the saved choice.
+        const liveUsage = await (await app.request('http://localhost/api/bots/bot-1/usage')).json() as { activeModel?: string | null; activeEffort?: string | null };
+
+        expect(liveUsage.activeModel)
+            .toBe('Haiku');
+        expect(liveUsage.activeEffort)
+            .toBe('high');
+    });
+
+    it('reports the chosen short model and effort on /usage before the first turn', async () => {
+        const { request } = createTestApp(['claude'], 'sonnet');
+
+        await request('/api/bots/bot-1/provider/model', putJson({ model: 'sonnet', effort: 'medium' }));
+        const usage = await (await request('/api/bots/bot-1/usage')).json() as { activeModel?: string | null; activeEffort?: string | null };
+
+        expect(usage.activeModel)
+            .toBe('Sonnet');
+        expect(usage.activeEffort)
+            .toBe('medium');
+    });
+
     it('reads the connected providers again right after a sign-in changed', async () => {
         const connected: ProviderId[] = [];
         let version = 1;

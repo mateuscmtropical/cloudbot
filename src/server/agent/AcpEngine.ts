@@ -391,6 +391,8 @@ class AcpEngine implements AgentRunner {
         let isSendingRules = false;
         // A command such as compact can end without a word. The chat then says that it ran.
         let hasOutput = false;
+        let contextTokens: number | undefined;
+        let contextWindow: number | undefined;
         // True only after the session attaches the local memory MCP server over HTTP.
         let hasMemoryServer = false;
         // Takes the messages the owner sends while the prompt runs. Unset when the agent has no way for that.
@@ -522,6 +524,23 @@ class AcpEngine implements AgentRunner {
             }
 
             if (isSendingRules) {
+                push({ type: 'activity' });
+
+                return;
+            }
+
+            if (kind === 'usage_update') {
+                const used = update.used;
+                const size = update.size;
+
+                if (typeof used === 'number' && Number.isFinite(used) && used >= 0) {
+                    contextTokens = used;
+                }
+
+                if (typeof size === 'number' && Number.isFinite(size) && size > 0) {
+                    contextWindow = size;
+                }
+
                 push({ type: 'activity' });
 
                 return;
@@ -943,7 +962,10 @@ class AcpEngine implements AgentRunner {
                 push({ type: 'text', text: `${this.options.label} ran /${readCommandName(request.prompt) ?? ''}.` });
             }
 
-            push({ type: 'turn_finished' });
+            const contextOption = contextTokens === undefined ? {} : { contextTokens };
+            const windowOption = contextWindow === undefined ? {} : { contextWindow };
+
+            push({ type: 'turn_finished', ...contextOption, ...windowOption });
         };
 
         const prompting = runPrompt()

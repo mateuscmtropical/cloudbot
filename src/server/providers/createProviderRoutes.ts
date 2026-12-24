@@ -2,7 +2,8 @@ import { Hono } from 'hono';
 
 import { isPermissionMode } from '../../shared/permissionModes.ts';
 import type { PermissionMode } from '../../shared/permissionModes.ts';
-import type { BotProviderSummary, ProviderChoiceSummary, ProviderConnectResponse, SlashCommandSummary } from '../../shared/providerTypes.ts';
+import type { BotProviderSummary, LiveRuntimeSummary, ProviderChoiceSummary, ProviderConnectResponse, SlashCommandSummary } from '../../shared/providerTypes.ts';
+import { shortModelName } from '../../shared/shortModelName.ts';
 import { EFFORT_LEVELS, isClaudeModel, isEffortLevel } from '../models/modelChoices.ts';
 import type { ModelStore } from '../store/ModelStore.ts';
 import { ConnectedProviders } from './ConnectedProviders.ts';
@@ -15,6 +16,15 @@ import type { ProviderId } from './providerIds.ts';
 
 interface ProviderErrorResponse {
     error: string;
+}
+
+interface LiveTurnRuntimeInfo {
+    provider: ProviderId;
+    model: string | null;
+    requestedModel: string | null;
+    effort: string | null;
+    canSwitchModel: boolean;
+    canSwitchEffort: boolean;
 }
 
 // The provider routes are owner settings behind the session check. The bot changes its own provider with provider_use.
@@ -34,6 +44,40 @@ interface ProviderRoutesOptions {
     setupBotId: string;
     // Knows the real name of a default model once the provider reported it.
     workSettings?: Pick<WorkSettings, 'defaultModelName'>;
+    // Reads the real model and effort answering on a live process for this chat, when one is running.
+    getLiveRuntime?: ((botId: string) => LiveTurnRuntimeInfo | undefined) | undefined;
+    // Applies a saved chat model or effort change to a live process without stopping it or its subagents.
+    onModelChoiceChanged?: ((botId: string) => Promise<void>) | undefined;
+}
+
+const LIVE_SWITCH_NEXT_MESSAGE_NOTE = 'Your next chat message switches this session to your choice.';
+const LIVE_SWITCH_AFTER_SESSION_NOTE = 'Takes effect when the current session and its background work finish.';
+
+function buildLiveRuntimeSummary(
+    live: LiveTurnRuntimeInfo | undefined,
+    provider: ProviderId,
+    selectedModel: string | null,
+    selectedEffort: string | null,
+): LiveRuntimeSummary | undefined {
+    if (live === undefined || live.provider !== provider) {
+        return undefined;
+    }
+
+    const modelDiffers = live.requestedModel !== selectedModel && (live.model === null || live.model !== selectedModel);
+    const effortDiffers = live.effort !== selectedEffort;
+
+    if (!modelDiffers && !effortDiffers) {
+        return undefined;
+    }
+
+    const canApplyModel = !modelDiffers || live.canSwitchModel;
+    const canApplyEffort = !effortDiffers || (live.canSwitchEffort && selectedEffort !== null);
+
+    return {
+        model: live.model ?? live.requestedModel,
+        effort: live.effort,
+        note: canApplyModel && canApplyEffort ? LIVE_SWITCH_NEXT_MESSAGE_NOTE : LIVE_SWITCH_AFTER_SESSION_NOTE,
+    };
 }
 
 const BOT_NOT_FOUND: ProviderErrorResponse = { error: 'No bot has this id.' };
@@ -67,6 +111,7 @@ async function summarizeClaude(options: ProviderRoutesOptions, botId: string): P
     const defaultName = await options.workSettings?.defaultModelName('claude');
     const permissionMode = await options.permissionModes.get(botId);
     const modelOptions = claudeModelOptions(model, options.modelCatalogs?.get('claude'));
+    const liveRuntime = buildLiveRuntimeSummary(options.getLiveRuntime?.(botId), 'claude', model, efforts.chat);
 
     return {
         provider: 'claude',
@@ -77,6 +122,7 @@ async function summarizeClaude(options: ProviderRoutesOptions, botId: string): P
         selectedEffort: efforts.chat,
         effortOptions: modelOptions.find(option => option.id === model)?.efforts ?? [...EFFORT_LEVELS],
         permissionMode,
+        ...(liveRuntime === undefined ? {} : { liveRuntime }),
     };
 }
 
@@ -127,6 +173,8 @@ async function summarize(options: ProviderRoutesOptions, botId: string): Promise
         : providerChoice === undefined ? legacyGemini ?? providerDefaultModel : selectedModel ?? providerDefaultModel;
     const selectedOption = catalog?.models.find(option => option.id === (selectedModel ?? providerDefaultModel));
     const permissionMode = await options.permissionModes.get(botId);
+    const selectedEffort = providerChoice?.effort ?? null;
+    const liveRuntime = buildLiveRuntimeSummary(options.getLiveRuntime?.(botId), provider, selectedModel, selectedEffort);
 
     return {
         provider,
@@ -134,9 +182,10 @@ async function summarize(options: ProviderRoutesOptions, botId: string): Promise
         model,
         modelOptions: catalog?.models ?? [],
         selectedModel,
-        selectedEffort: providerChoice?.effort ?? null,
+        selectedEffort,
         effortOptions: selectedOption?.efforts ?? [],
         permissionMode,
+        ...(liveRuntime === undefined ? {} : { liveRuntime }),
     };
 }
 
@@ -179,9 +228,20 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
 
         try {
             const provider = await options.providers.providerFor(botId);
-            const summary = await options.providers.usageOf?.(provider);
+            const botSummary = await summarize(options, botId);
+            const live = options.getLiveRuntime?.(botId);
+            const useLive = live !== undefined && live.provider === provider;
+            const rawModel = useLive ? live.model ?? live.requestedModel ?? botSummary.model : botSummary.model;
+            const activeModel = shortModelName(rawModel, botSummary.label, botSummary.modelOptions);
+            const activeEffort = useLive ? live.effort : botSummary.selectedEffort;
+            const usageSummary = await options.providers.usageOf?.(provider);
+            const base = usageSummary ?? { provider, label: PROVIDER_LABELS[provider], hasSource: false, windows: [] };
 
-            return context.json(summary ?? { provider, label: PROVIDER_LABELS[provider], hasSource: false, windows: [] });
+            return context.json({
+                ...base,
+                ...(activeModel === null ? {} : { activeModel }),
+                ...(activeEffort === null ? {} : { activeEffort }),
+            });
         } catch {
             return context.json(USAGE_NOT_READ, 500);
         }
@@ -305,6 +365,8 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
                 return context.json(refusal, 400);
             }
 
+            await options.onModelChoiceChanged?.(botId);
+
             const claudeSummary = await summarize(options, botId);
 
             return context.json(claudeSummary);
@@ -349,6 +411,7 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
             defaultModel,
             defaultEffort,
         });
+        await options.onModelChoiceChanged?.(botId);
         const summary = await summarize(options, botId);
 
         return context.json(summary);
@@ -376,4 +439,4 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
 }
 
 export { createProviderRoutes, modelFor };
-export type { ProviderRoutesOptions };
+export type { LiveTurnRuntimeInfo, ProviderRoutesOptions };
