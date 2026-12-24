@@ -42,7 +42,7 @@ import { PeopleHubHint } from './components/PeopleHubHint.tsx';
 import { GroupMembersPanel } from './components/GroupMembersPanel.tsx';
 import type { GroupRole, MyGroup } from '../shared/peopleTypes.ts';
 import { createDraftStore, EMPTY_DRAFT } from './draftStore.ts';
-import { AccountPanel, ActionLogPanel, AppUpdatePanel, BotProfilePanel, ConnectAppsPanel, PeoplePanel, UsagePanel } from './components/lazyPanels.tsx';
+import { AccountPanel, ActionLogPanel, AppUpdatePanel, BotProfilePanel, ConnectAppsPanel, MemoryBackupPanel, PeoplePanel, UsagePanel } from './components/lazyPanels.tsx';
 import { getHubContext, listMyGroups } from './peopleClient.ts';
 import type { HubRole } from './peopleClient.ts';
 
@@ -303,6 +303,7 @@ function App(): ReactElement {
     const [isPeopleOpen, setIsPeopleOpen] = useState(false);
     const [isAccountOpen, setIsAccountOpen] = useState(false);
     const [isActionLogOpen, setIsActionLogOpen] = useState(false);
+    const [isMemoryBackupsOpen, setIsMemoryBackupsOpen] = useState(false);
     const [isAppUpdateOpen, setIsAppUpdateOpen] = useState(false);
     const [isUsageOpen, setIsUsageOpen] = useState(false);
     const [isBotProfileOpen, setIsBotProfileOpen] = useState(false);
@@ -335,6 +336,9 @@ function App(): ReactElement {
     });
     useBackButton(isActionLogOpen, () => {
         setIsActionLogOpen(false);
+    });
+    useBackButton(isMemoryBackupsOpen, () => {
+        setIsMemoryBackupsOpen(false);
     });
     useBackButton(isUsageOpen, () => {
         setIsUsageOpen(false);
@@ -1747,6 +1751,20 @@ function App(): ReactElement {
                             />
                         )
                     : null}
+                {isMemoryBackupsOpen && isAccountOpen
+                    ? (
+                            <MemoryBackupPanel
+                                onOpenConnectApps={() => {
+                                    setIsMemoryBackupsOpen(false);
+                                    setIsAccountOpen(false);
+                                    setIsConnectAppsOpen(true);
+                                }}
+                                onClose={() => {
+                                    setIsMemoryBackupsOpen(false);
+                                }}
+                            />
+                        )
+                    : null}
                 {isAppUpdateOpen && isAccountOpen
                     ? (
                             <AppUpdatePanel
@@ -1766,7 +1784,7 @@ function App(): ReactElement {
                             />
                         )
                     : null}
-                {isAccountOpen && !isActionLogOpen && !isAppUpdateOpen && !isUsageOpen && !isPeopleOpen && !isConnectAppsOpen
+                {isAccountOpen && !isActionLogOpen && !isMemoryBackupsOpen && !isAppUpdateOpen && !isUsageOpen && !isPeopleOpen && !isConnectAppsOpen
                     ? (
                             <AccountPanel
                                 isHub={hubRole !== 'standalone'}
@@ -1779,6 +1797,9 @@ function App(): ReactElement {
                                 }}
                                 onActionLog={() => {
                                     setIsActionLogOpen(true);
+                                }}
+                                onMemoryBackups={() => {
+                                    setIsMemoryBackupsOpen(true);
                                 }}
                                 onUsage={hubRole === 'owner' || hubRole === 'member'
                                     ? () => {

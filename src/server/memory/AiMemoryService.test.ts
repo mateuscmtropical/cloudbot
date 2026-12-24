@@ -361,6 +361,27 @@ describe('AiMemoryService', () => {
 
         service.stop();
     });
+
+    it('waits for the child process to exit in stopAndWait and escalates to SIGKILL on timeout', async () => {
+        const service = createService();
+
+        answer.isUp = true;
+        service.start();
+        await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+        const stopping = service.stopAndWait(1_000);
+
+        expect(children[0]?.killSignals)
+            .toEqual(['SIGTERM']);
+
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(children[0]?.killSignals)
+            .toEqual(['SIGTERM', 'SIGKILL']);
+
+        children[0]?.emit('exit', null);
+        await expect(stopping)
+            .resolves.toBeUndefined();
+    });
 });
 
 describe('createAiMemoryService', () => {
