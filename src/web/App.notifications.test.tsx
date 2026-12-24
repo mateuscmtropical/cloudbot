@@ -26,6 +26,7 @@ vi.mock('./apiClient.ts', () => ({
     getScreenHolder: vi.fn(() => Promise.resolve('bot')),
     listMessages: vi.fn(),
     sendMessage: vi.fn(),
+    stopTask: vi.fn(),
     stopTurn: vi.fn(),
     submitChoice: vi.fn(),
     submitCode: vi.fn(),

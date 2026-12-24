@@ -14,17 +14,33 @@ describe('BackgroundWorkBar', () => {
             .toBe('');
     });
 
-    it('counts the tasks, names them and stops them', () => {
+    it('counts the tasks, lists them, toggles from the whole card, and keeps stop independent', () => {
         const onStop = vi.fn();
 
         render(<BackgroundWorkBar tasks={['Build the app', 'Read the logs']} onStop={onStop} />);
         expect(screen.getByRole('status').textContent)
             .toContain('2 tasks in the background');
-        expect(screen.getByText('Build the app, Read the logs'))
-            .toBeDefined();
+        expect(screen.getAllByRole('listitem')
+            .map(line => line.textContent))
+            .toEqual(['Build the app', 'Read the logs']);
+
+        // Clicking Stop must stop without toggling the card closed.
         fireEvent.click(screen.getByRole('button', { name: 'Stop the background work' }));
         expect(onStop)
             .toHaveBeenCalledTimes(1);
+        expect(screen.getAllByRole('listitem'))
+            .toHaveLength(2);
+
+        // Clicking the status text or card body toggles the card closed and open.
+        fireEvent.click(screen.getByRole('status'));
+        expect(screen.queryAllByRole('listitem'))
+            .toEqual([]);
+        expect(screen.getByText('Build the app, Read the logs'))
+            .toBeDefined();
+
+        fireEvent.click(screen.getByText('Build the app, Read the logs'));
+        expect(screen.getAllByRole('listitem'))
+            .toHaveLength(2);
     });
 
     it('counts the subagents, lists what each one does with its time, and folds the list', () => {
@@ -68,5 +84,41 @@ describe('BackgroundWorkBar', () => {
             .toBeDefined();
         expect(screen.queryByRole('button', { name: 'Stop the background work' }))
             .toBeNull();
+    });
+
+    it('shows known model, effort, context tokens and time per item, and stops only that item without toggling the card', () => {
+        vi.useFakeTimers({ now: 100_000 });
+        const onStop = vi.fn();
+        const onStopTask = vi.fn();
+        const subagents = [
+            { id: 'a1', description: 'Inspect logs', startedAt: 40_000, isInBackground: true, model: 'claude-sonnet-5-6', effort: 'high', contextTokens: 12_500 },
+            { id: 'a2', description: 'Quick check', startedAt: 95_000, isInBackground: true },
+        ];
+        const taskItems = [
+            { id: 'b1', description: 'Build app', startedAt: 70_000 },
+        ];
+
+        render(<BackgroundWorkBar tasks={['Build app']} taskItems={taskItems} subagents={subagents} onStop={onStop} onStopTask={onStopTask} />);
+
+        expect(screen.getByText('claude-sonnet-5-6 · high · 12.5k tokens'))
+            .toBeTruthy();
+        expect(screen.getByText('1m 00s'))
+            .toBeTruthy();
+        expect(screen.getByText('30s'))
+            .toBeTruthy();
+
+        // Clicking an item's Stop button calls onStopTask with only that item and does not toggle the card.
+        fireEvent.click(screen.getByRole('button', { name: 'Stop Inspect logs' }));
+        expect(onStopTask)
+            .toHaveBeenCalledWith({ id: 'a1', description: 'Inspect logs', kind: 'subagent' });
+        expect(onStop)
+            .not.toHaveBeenCalled();
+        expect(screen.getAllByRole('listitem'))
+            .toHaveLength(3);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Stop Build app' }));
+        expect(onStopTask)
+            .toHaveBeenCalledWith({ id: 'b1', description: 'Build app', kind: 'task' });
+        vi.useRealTimers();
     });
 });

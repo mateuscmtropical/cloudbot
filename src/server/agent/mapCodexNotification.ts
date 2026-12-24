@@ -91,14 +91,26 @@ function readContextTokens(method: string, params: unknown): number | undefined 
     return typeof inputTokens === 'number' ? inputTokens : undefined;
 }
 
+// The context window size Codex reports alongside token usage, when present.
+function readContextWindow(method: string, params: unknown): number | undefined {
+    if (method !== 'thread/tokenUsage/updated') {
+        return undefined;
+    }
+
+    const windowTokens = readRecord(readRecord(params).tokenUsage).modelContextWindow;
+
+    return typeof windowTokens === 'number' && Number.isFinite(windowTokens) && windowTokens > 0 ? windowTokens : undefined;
+}
+
 // A stopped turn ends with nothing, as a stop of the Claude engine does. A failed one names a usage limit when Codex says so.
 // Codex puts the reset time only in the message text, so no reset time is read here.
-function mapCodexTurnEnd(turn: CodexTurn, contextTokens?: number): AgentEvent[] {
+function mapCodexTurnEnd(turn: CodexTurn, contextTokens?: number, contextWindow?: number): AgentEvent[] {
     if (turn.status === 'completed') {
         const durationOption = turn.durationMs === null ? {} : { durationMs: turn.durationMs };
         const contextOption = contextTokens === undefined ? {} : { contextTokens };
+        const windowOption = contextWindow === undefined ? {} : { contextWindow };
 
-        return [{ type: 'turn_finished', ...durationOption, ...contextOption }];
+        return [{ type: 'turn_finished', ...durationOption, ...contextOption, ...windowOption }];
     }
 
     if (turn.status === 'interrupted') {
@@ -110,4 +122,4 @@ function mapCodexTurnEnd(turn: CodexTurn, contextTokens?: number): AgentEvent[] 
     return [{ type: 'turn_error', message: turn.error?.message ?? TURN_FAILED_MESSAGE, isUsageLimit }];
 }
 
-export { mapCodexNotification, mapCodexTurnEnd, readContextTokens, readItem };
+export { mapCodexNotification, mapCodexTurnEnd, readContextTokens, readContextWindow, readItem };

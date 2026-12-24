@@ -1,12 +1,13 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
-import type { BotSummary, ChatEvent, ChatMessage, ChatPersonCredentialsEvent, ChatWebhookUrlEvent, RunningSubagent } from '../shared/chatTypes.ts';
+import type { BotSummary, ChatContextUsage, ChatEvent, ChatMessage, ChatPersonCredentialsEvent, ChatWebhookUrlEvent, RunningBackgroundTask, RunningSubagent } from '../shared/chatTypes.ts';
 import type { ChannelDetail, ChannelSettings, ChannelSummary } from '../shared/channelTypes.ts';
 import type { MascotLook } from '../shared/mascot.ts';
 import type { MessageSearchHit } from '../shared/searchTypes.ts';
 import { BotList } from './components/BotList.tsx';
 import { ChannelView } from './components/ChannelView.tsx';
+import { ConfirmDialog } from './components/ConfirmDialog.tsx';
 import { GroupDialog } from './components/GroupDialog.tsx';
 import { ThreadBar } from './components/ThreadBar.tsx';
 import type { MessageActions } from './components/MessageItem.tsx';
@@ -19,10 +20,11 @@ import { useAppUpdate } from './useAppUpdate.ts';
 import { usePullToRefresh } from './usePullToRefresh.ts';
 import { announceAppReturn, describeAppReturn, readAppReturn } from './appReturn.ts';
 import type { DraftAttachment } from './components/Composer.tsx';
+import type { StopTaskTarget } from './components/BackgroundWorkBar.tsx';
 import { ConversationView } from './components/ConversationView.tsx';
 import { PullIndicator } from './components/PullIndicator.tsx';
 import { UpdateBanner } from './components/UpdateBanner.tsx';
-import { changeBotMascot, createBot, createChannel, deleteBot, deleteChannel, getChannel, updateChannel, getScreenHolder, listBots, listChannels, listMessages, listSlashCommands, postChannelMessage, RequestFailedError, stopChannel, sendMessage, stopTurn, submitChoice, submitCode, submitSecret, subscribeToAllBotEvents, subscribeToEvents, uploadAttachments, listUploads, removeUpload, renameBot } from './apiClient.ts';
+import { changeBotMascot, createBot, createChannel, deleteBot, deleteChannel, getChannel, updateChannel, getScreenHolder, listBots, listChannels, listMessages, listSlashCommands, postChannelMessage, RequestFailedError, stopChannel, sendMessage, stopTask, stopTurn, submitChoice, submitCode, submitSecret, subscribeToAllBotEvents, subscribeToEvents, uploadAttachments, listUploads, removeUpload, renameBot } from './apiClient.ts';
 import { mergeLoadedUploads } from './attachmentChips.ts';
 import { loadSeen, markUnread, saveSeen, unreadChatIds, updateSeen } from './unreadMarks.ts';
 import { applyTabIcon } from './tabIcon.ts';
@@ -85,7 +87,101 @@ interface FocusMessage {
 interface BackgroundWork {
     botId: string;
     tasks: string[];
+    taskItems: RunningBackgroundTask[];
     subagents: RunningSubagent[];
+    contextUsage?: ChatContextUsage | undefined;
+}
+
+// A pending stop action awaiting explicit owner confirmation in the confirm dialog.
+type PendingStop
+    = | { kind: 'turn'; chatId: string; botName: string; hasBackgroundWork: boolean }
+        | { kind: 'background'; chatId: string; summary: string }
+        | { kind: 'task'; chatId: string; taskId: string; description: string; itemKind: 'subagent' | 'task' }
+        | { kind: 'channel'; channelId: string; channelName: string };
+
+function describeBackgroundSummary(work: BackgroundWork | undefined): string {
+    if (work === undefined) {
+        return 'all running background work';
+    }
+
+    const subagentCount = work.subagents.filter(subagent => subagent.isInBackground).length;
+    const taskCount = work.taskItems.length > 0 ? work.taskItems.length : work.tasks.length;
+    const parts: string[] = [];
+
+    if (subagentCount > 0) {
+        parts.push(subagentCount === 1 ? '1 background subagent' : `${String(subagentCount)} background subagents`);
+    }
+
+    if (taskCount > 0) {
+        parts.push(taskCount === 1 ? '1 background task' : `${String(taskCount)} background tasks`);
+    }
+
+    return parts.length === 0 ? 'all running background work' : parts.join(' and ');
+}
+
+function describePendingStop(pending: PendingStop): { title: string; message: string } {
+    switch (pending.kind) {
+        case 'turn':
+            return {
+                title: pending.botName === '' ? 'Stop reply?' : `Stop ${pending.botName}?`,
+                message: pending.hasBackgroundWork
+                    ? 'This will stop the current reply. Running background work will keep going.'
+                    : 'This will stop the current reply.',
+            };
+        case 'background':
+            return {
+                title: 'Stop background work?',
+                message: `This will stop ${pending.summary}.`,
+            };
+        case 'task':
+            return {
+                title: pending.itemKind === 'subagent' ? 'Stop subagent?' : 'Stop task?',
+                message: `This will stop "${pending.description}". The main chat and other tasks will keep running.`,
+            };
+        case 'channel':
+            return {
+                title: pending.channelName === '' ? 'Stop group?' : `Stop ${pending.channelName}?`,
+                message: 'This will stop the current group round.',
+            };
+    }
+}
+
+function isPendingStopStillActive(
+    pending: PendingStop,
+    state: {
+        chatId: string | undefined;
+        isRunning: boolean;
+        backgroundWork: BackgroundWork | undefined;
+        selectedChannelId: string | undefined;
+        hasActiveChannelRound: boolean;
+    },
+): boolean {
+    switch (pending.kind) {
+        case 'turn':
+            return state.chatId === pending.chatId && state.isRunning;
+        case 'background': {
+            if (state.chatId !== pending.chatId || state.backgroundWork?.botId !== pending.chatId) {
+                return false;
+            }
+
+            const hasTasks = state.backgroundWork.tasks.length > 0 || state.backgroundWork.taskItems.length > 0;
+            const hasBgSubagents = state.backgroundWork.subagents.some(subagent => subagent.isInBackground);
+
+            return hasTasks || hasBgSubagents;
+        }
+        case 'task': {
+            if (state.chatId !== pending.chatId || state.backgroundWork?.botId !== pending.chatId) {
+                return false;
+            }
+
+            const hasSubagent = state.backgroundWork.subagents.some(subagent => subagent.id === pending.taskId);
+            const hasTaskItem = state.backgroundWork.taskItems.some(task => task.id === pending.taskId);
+
+            return hasSubagent || hasTaskItem;
+        }
+        case 'channel':
+            return state.selectedChannelId === pending.channelId && state.hasActiveChannelRound;
+    }
 }
 
 // The tool a bot is using now. Only the thinking bubble reads it.
@@ -180,6 +276,7 @@ function App(): ReactElement {
     const runningBotIdRef = useRef<string | undefined>(undefined);
     // What the chat on screen still does in the background, as its last turn event said.
     const [backgroundWork, setBackgroundWork] = useState<BackgroundWork | undefined>(undefined);
+    const [pendingStop, setPendingStop] = useState<PendingStop | undefined>(undefined);
     // The bot the owner pressed Stop for. Its turn ending is not a finish, so it shows no done face.
     const stoppedBotIdRef = useRef<string | undefined>(undefined);
     // A turn that ended just now. It drives the done face for a moment, and each end is a new object.
@@ -761,7 +858,13 @@ function App(): ReactElement {
                 return;
             }
 
-            setBackgroundWork({ botId: event.botId, tasks: event.backgroundTasks ?? [], subagents: event.subagents ?? [] });
+            setBackgroundWork({
+                botId: event.botId,
+                tasks: event.backgroundTasks ?? [],
+                taskItems: event.backgroundTaskItems ?? [],
+                subagents: event.subagents ?? [],
+                contextUsage: event.contextUsage,
+            });
 
             // Only the work beside the reply changed, so the draft and the running state stay.
             if (event.isSameReply === true) {
@@ -1049,17 +1152,15 @@ function App(): ReactElement {
 
     // Stop ends the whole round of the channel. The view reloads so the stop note and the dropped replies show.
     function handleStopChannel(): void {
-        if (selectedChannelId === undefined) {
+        if (selectedChannelId === undefined || channelDetail?.hasActiveRound !== true) {
             return;
         }
 
-        stopChannel(selectedChannelId)
-            .then(() => {
-                setChannelVersion(current => current + 1);
-            })
-            .catch(() => {
-                setErrorText('Could not stop the group.');
-            });
+        setPendingStop({
+            kind: 'channel',
+            channelId: selectedChannelId,
+            channelName: channelDetail.name,
+        });
     }
 
     function readRefusal(error: unknown): string {
@@ -1198,14 +1299,15 @@ function App(): ReactElement {
             return;
         }
 
-        stoppedBotIdRef.current = chatId;
+        const currentWork = backgroundWork?.botId === chatId ? backgroundWork : undefined;
+        const hasBgWork = currentWork !== undefined && (
+            currentWork.tasks.length > 0
+            || currentWork.taskItems.length > 0
+            || currentWork.subagents.some(subagent => subagent.isInBackground)
+        );
+        const botName = bots.find(bot => bot.id === selectedBotId)?.name ?? '';
 
-        const stopPromise = stopTurn(chatId);
-
-        stopPromise.catch(() => {
-            stoppedBotIdRef.current = undefined;
-            setErrorText('Could not stop the bot.');
-        });
+        setPendingStop({ kind: 'turn', chatId, botName, hasBackgroundWork: hasBgWork });
     }
 
     function handleStopBackgroundWork(): void {
@@ -1213,12 +1315,66 @@ function App(): ReactElement {
             return;
         }
 
-        stoppedBotIdRef.current = chatId;
-        stopTurn(chatId, true)
-            .catch(() => {
-                stoppedBotIdRef.current = undefined;
-                setErrorText('Could not stop the background work.');
-            });
+        const currentWork = backgroundWork?.botId === chatId ? backgroundWork : undefined;
+
+        setPendingStop({ kind: 'background', chatId, summary: describeBackgroundSummary(currentWork) });
+    }
+
+    function handleStopTask(target: StopTaskTarget): void {
+        if (chatId === undefined) {
+            return;
+        }
+
+        setPendingStop({
+            kind: 'task',
+            chatId,
+            taskId: target.id,
+            description: target.description,
+            itemKind: target.kind,
+        });
+    }
+
+    function executeConfirmedStop(confirmed: PendingStop): void {
+        setPendingStop(undefined);
+
+        switch (confirmed.kind) {
+            case 'turn': {
+                stoppedBotIdRef.current = confirmed.chatId;
+
+                const stopPromise = stopTurn(confirmed.chatId);
+
+                stopPromise.catch(() => {
+                    stoppedBotIdRef.current = undefined;
+                    setErrorText('Could not stop the bot.');
+                });
+
+                return;
+            }
+            case 'background':
+                stoppedBotIdRef.current = confirmed.chatId;
+                stopTurn(confirmed.chatId, true)
+                    .catch(() => {
+                        stoppedBotIdRef.current = undefined;
+                        setErrorText('Could not stop the background work.');
+                    });
+
+                return;
+            case 'task':
+                stopTask(confirmed.chatId, confirmed.taskId)
+                    .catch(() => {
+                        setErrorText(`Could not stop ${confirmed.description}.`);
+                    });
+
+                return;
+            case 'channel':
+                stopChannel(confirmed.channelId)
+                    .then(() => {
+                        setChannelVersion(current => current + 1);
+                    })
+                    .catch(() => {
+                        setErrorText('Could not stop the group.');
+                    });
+        }
     }
 
     function handleAttach(files: File[]): void {
@@ -1436,6 +1592,21 @@ function App(): ReactElement {
     }, [messages, chatId]);
     const activeToolName = activeTool?.botId === chatId ? activeTool?.toolName : undefined;
     const isRunning = chatId !== undefined && runningBotId === chatId;
+    const activePendingStop = pendingStop !== undefined && isPendingStopStillActive(pendingStop, {
+        chatId,
+        isRunning,
+        backgroundWork,
+        selectedChannelId,
+        hasActiveChannelRound: channelDetail?.hasActiveRound === true,
+    })
+        ? pendingStop
+        : undefined;
+
+    if (pendingStop !== undefined && activePendingStop === undefined) {
+        setPendingStop(undefined);
+    }
+
+    const pendingStopCopy = activePendingStop === undefined ? undefined : describePendingStop(activePendingStop);
     const isJustFinished = chatId !== undefined && finishedTurn?.botId === chatId;
     const liveMascotState = deriveMascotState({ isRunning, isOwnerTyping, isJustFinished, messages: visibleMessages });
     const selectedPaging = chatId === undefined ? undefined : olderPaging[chatId];
@@ -1766,14 +1937,33 @@ function App(): ReactElement {
                                     onSend={handleSend}
                                     onStop={handleStop}
                                     backgroundTasks={backgroundWork?.botId === chatId ? backgroundWork?.tasks : undefined}
+                                    backgroundTaskItems={backgroundWork?.botId === chatId ? backgroundWork?.taskItems : undefined}
                                     subagents={backgroundWork?.botId === chatId ? backgroundWork?.subagents : undefined}
+                                    contextUsage={backgroundWork?.botId === chatId ? backgroundWork?.contextUsage : undefined}
                                     onStopBackgroundWork={handleStopBackgroundWork}
+                                    onStopTask={handleStopTask}
                                     onAttach={handleAttach}
                                 />
                             </div>
                         )
                     : null}
             </main>
+            {activePendingStop !== undefined && pendingStopCopy !== undefined
+                ? (
+                        <ConfirmDialog
+                            title={pendingStopCopy.title}
+                            message={pendingStopCopy.message}
+                            confirmLabel="Stop"
+                            cancelLabel="Cancel"
+                            onCancel={() => {
+                                setPendingStop(undefined);
+                            }}
+                            onConfirm={() => {
+                                executeConfirmedStop(activePendingStop);
+                            }}
+                        />
+                    )
+                : null}
         </div>
     );
 }

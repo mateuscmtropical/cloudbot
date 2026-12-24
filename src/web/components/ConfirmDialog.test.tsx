@@ -58,4 +58,24 @@ describe('ConfirmDialog', () => {
         expect(onCancel)
             .toHaveBeenCalledTimes(1);
     });
+
+    it('cancels when dragged down on its sheet grab handle', () => {
+        const onCancel = vi.fn();
+        const view = render(<ConfirmDialog title="Delete Ana?" message="The bot data will be removed for good." onConfirm={vi.fn()} onCancel={onCancel} />);
+        const handle = view.container.querySelector('[data-sheet-handle="true"]');
+
+        if (handle === null) {
+            throw new Error('The sheet handle is missing');
+        }
+
+        const startTouch = { identifier: 1, target: handle, clientX: 100, clientY: 100 } as unknown as Touch;
+        const endTouch = { identifier: 1, target: handle, clientX: 100, clientY: 240 } as unknown as Touch;
+
+        fireEvent.touchStart(handle, { touches: [startTouch], targetTouches: [startTouch], changedTouches: [startTouch] });
+        fireEvent.touchMove(handle, { touches: [endTouch], targetTouches: [endTouch], changedTouches: [endTouch] });
+        fireEvent.touchEnd(handle, { touches: [], targetTouches: [], changedTouches: [endTouch] });
+
+        expect(onCancel)
+            .toHaveBeenCalledTimes(1);
+    });
 });

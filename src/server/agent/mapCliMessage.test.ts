@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { contextTokensOf, mapCliMessage, rememberResetsAt, withContextTokens, withResetsAt } from './mapCliMessage.ts';
+import { contextTokensOf, contextWindowOf, mapCliMessage, rememberResetsAt, withContextTokens, withResetsAt } from './mapCliMessage.ts';
 import type { CliMessage } from './mapCliMessage.ts';
 
 const FIXTURE_FOLDER = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'cli-stream');
@@ -155,13 +155,44 @@ describe('contextTokensOf', () => {
     });
 });
 
+describe('contextWindowOf', () => {
+    it('reads the context window for the main model from result modelUsage without guessing', () => {
+        const result = {
+            type: 'result',
+            subtype: 'success',
+            is_error: false,
+            result: 'ok',
+            total_cost_usd: 0,
+            duration_ms: 10,
+            modelUsage: {
+                'claude-sonnet-4-6': { contextWindow: 200_000 },
+                'claude-haiku-4-5': { contextWindow: 100_000 },
+            },
+        } as unknown as CliMessage;
+
+        expect(contextWindowOf(result, 'claude-sonnet-4-6'))
+            .toBe(200_000);
+        // Multiple models without a matching main model must not guess.
+        expect(contextWindowOf(result, undefined))
+            .toBeUndefined();
+    });
+
+    it('uses the single entry when only one model is present', () => {
+        const messages = fixtureMessages('text');
+        const result = messages.at(-1) as CliMessage;
+
+        expect(contextWindowOf(result))
+            .toBe(1_000_000);
+    });
+});
+
 describe('withContextTokens', () => {
-    it('puts the context size on a finished turn only', () => {
-        expect(withContextTokens({ type: 'turn_finished', durationMs: 1000 }, 32003))
-            .toEqual({ type: 'turn_finished', durationMs: 1000, contextTokens: 32003 });
-        expect(withContextTokens({ type: 'text', text: 'hi' }, 32003))
+    it('puts the context size and window on a finished turn only', () => {
+        expect(withContextTokens({ type: 'turn_finished', durationMs: 1000 }, 32003, 200_000))
+            .toEqual({ type: 'turn_finished', durationMs: 1000, contextTokens: 32003, contextWindow: 200_000 });
+        expect(withContextTokens({ type: 'text', text: 'hi' }, 32003, 200_000))
             .toEqual({ type: 'text', text: 'hi' });
-        expect(withContextTokens({ type: 'turn_finished' }, undefined))
+        expect(withContextTokens({ type: 'turn_finished' }, undefined, undefined))
             .toEqual({ type: 'turn_finished' });
     });
 });

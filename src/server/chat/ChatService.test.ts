@@ -1292,6 +1292,234 @@ describe('ChatService', () => {
             .not.toContain('memory_query');
     });
 
+    it('waits briefly for ai-memory readiness on a turn right after restart', async () => {
+        const memoryConfig = { type: 'http' as const, url: 'http://127.0.0.1:9226/mcp' };
+        let ready = false;
+        const runner = new FakeAgentRunner([{ event: { type: 'text', text: 'Hello' } }]);
+        const service = new ChatService({
+            botStore,
+            messageStore,
+            runner,
+            dataDir,
+            aiMemory: {
+                serverConfig: () => (ready ? memoryConfig : undefined),
+                waitUntilReady: async () => {
+                    await Promise.resolve();
+                    ready = true;
+
+                    return memoryConfig;
+                },
+            },
+        });
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const finished = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Hi');
+        await finished;
+
+        expect(runner.receivedRequests[0]?.mcpServers)
+            .toEqual({ memory: memoryConfig });
+        expect(runner.receivedRequests[0]?.systemPrompt)
+            .toContain(`project "${bot.id}"`);
+    });
+
+    it('attaches ai-memory to a live turn when readiness arrives late, retries after error with backoff, and gives the memory note once without waking an idle bot', async () => {
+        const memoryConfig = { type: 'http' as const, url: 'http://127.0.0.1:9226/mcp' };
+        const readyListeners = new Set<(config: typeof memoryConfig) => void>();
+        const attached: { name: string; config: unknown }[] = [];
+        const delivered: string[] = [];
+        let attachOutcome = false;
+        let releaseTurn!: () => void;
+        const turnGate = new Promise<void>((resolve) => {
+            releaseTurn = resolve;
+        });
+        let receivedRequest: TurnRequest | undefined;
+        const runner: AgentRunner = {
+            async* runTurn(request) {
+                receivedRequest = request;
+                if (request.inbox !== undefined) {
+                    request.inbox.deliver = (message) => {
+                        delivered.push(message.text);
+                        message.onRead?.();
+
+                        return true;
+                    };
+                    request.inbox.attachMcpServer = (name, config) => {
+                        attached.push({ name, config });
+
+                        return Promise.resolve(attachOutcome);
+                    };
+                    request.inbox.onOpen?.();
+                }
+
+                // Move turn to idle with background work keeping the live CLI open.
+                yield {
+                    type: 'background_work',
+                    tasks: ['Build app'],
+                    taskItems: [{ id: 'b1', description: 'Build app', startedAt: 1000 }],
+                    subagents: [],
+                    isReplying: false,
+                };
+                await turnGate;
+                yield { type: 'text', text: 'Done' };
+                yield { type: 'turn_finished' };
+            },
+        };
+        const nowSpy = vi.spyOn(Date, 'now')
+            .mockReturnValue(100_000);
+        const service = new ChatService({
+            botStore,
+            messageStore,
+            runner,
+            dataDir,
+            aiMemory: {
+                serverConfig: () => memoryConfig,
+                waitUntilReady: () => Promise.resolve(undefined),
+                onReady: (listener) => {
+                    readyListeners.add(listener);
+
+                    return () => {
+                        readyListeners.delete(listener);
+                    };
+                },
+            },
+        });
+
+        try {
+            const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+            const finished = waitForTurnFinish(service, bot.id);
+
+            await service.sendMessage(bot.id, 'Start work');
+            await vi.waitFor(() => {
+                expect(attached)
+                    .toHaveLength(1);
+            });
+            expect(receivedRequest?.mcpServers)
+                .toEqual({});
+            expect(receivedRequest?.dynamicMcpServerNames)
+                .toEqual(['memory']);
+            // First attach failed; an immediate second onReady inside cooldown must NOT loop fast.
+            readyListeners.forEach((listener) => {
+                listener(memoryConfig);
+            });
+            await Promise.resolve();
+            expect(attached)
+                .toHaveLength(1);
+
+            // After cooldown elapses, next onReady retries and succeeds, but does NOT wake the idle bot!
+            nowSpy.mockReturnValue(115_000);
+            attachOutcome = true;
+            readyListeners.forEach((listener) => {
+                listener(memoryConfig);
+            });
+            await vi.waitFor(() => {
+                expect(attached)
+                    .toHaveLength(2);
+            });
+            expect(delivered)
+                .toEqual([]);
+
+            // Next owner message carries the labelled memory paragraph once.
+            await service.sendMessage(bot.id, 'Follow up');
+            await vi.waitFor(() => {
+                expect(delivered)
+                    .toHaveLength(1);
+            });
+            expect(delivered[0])
+                .toContain('⟦from: the owner | instruction⟧');
+            expect(delivered[0])
+                .toContain(`project "${bot.id}"`);
+            expect(delivered[0])
+                .toContain('Follow up');
+
+            // A subsequent message does not repeat the memory note.
+            await service.sendMessage(bot.id, 'Second follow up');
+            await vi.waitFor(() => {
+                expect(delivered)
+                    .toHaveLength(2);
+            });
+            expect(delivered[1])
+                .not.toContain('Long-term memory is now connected');
+
+            releaseTurn();
+            await finished;
+            await vi.waitFor(() => {
+                expect(readyListeners.size)
+                    .toBe(0);
+            });
+        } finally {
+            nowSpy.mockRestore();
+        }
+    });
+
+    it('stops a single running subagent without stopping the turn and tells the bot the owner stopped it', async () => {
+        const stoppedIds: string[] = [];
+        const deliveredTexts: string[] = [];
+        let releaseTurn!: () => void;
+        const turnGate = new Promise<void>((resolve) => {
+            releaseTurn = resolve;
+        });
+        const runner: AgentRunner = {
+            async* runTurn(request) {
+                if (request.inbox !== undefined) {
+                    request.inbox.deliver = (message) => {
+                        deliveredTexts.push(message.text);
+
+                        return true;
+                    };
+                    request.inbox.stopTask = (taskId) => {
+                        stoppedIds.push(taskId);
+
+                        return taskId === 'agent-1';
+                    };
+                    request.inbox.onOpen?.();
+                }
+
+                yield {
+                    type: 'background_work',
+                    tasks: ['Build app'],
+                    taskItems: [{ id: 'bash-1', description: 'Build app', startedAt: 1000 }],
+                    subagents: [{ id: 'agent-1', description: 'Inspect logs', startedAt: 1000, isInBackground: true, model: 'claude-sonnet-5-6', effort: 'high', contextTokens: 5000 }],
+                    isReplying: true,
+                };
+                await turnGate;
+                yield { type: 'text', text: 'Still running' };
+                yield { type: 'turn_finished' };
+            },
+        };
+        const service = new ChatService({ botStore, messageStore, runner, dataDir });
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const finished = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Start');
+        await vi.waitFor(() => {
+            expect(service.readTurnState(bot.id).subagents)
+                .toHaveLength(1);
+        });
+
+        expect(await service.stopTask('missing-bot', 'agent-1'))
+            .toBeUndefined();
+        expect(await service.stopTask(bot.id, 'unknown-task'))
+            .toBe(false);
+        expect(await service.stopTask(bot.id, 'agent-1'))
+            .toBe(true);
+
+        expect(stoppedIds)
+            .toEqual(['agent-1']);
+        expect(deliveredTexts[0])
+            .toContain('⟦from: the owner | instruction⟧');
+        expect(deliveredTexts[0])
+            .toContain('Inspect logs');
+        expect(deliveredTexts[0])
+            .toContain('Do not start it again unless the owner asks');
+        // Main turn must still be running.
+        expect(service.readTurnState(bot.id).isRunning)
+            .toBe(true);
+
+        releaseTurn();
+        await finished;
+    });
+
     it('offers the WhatsApp tools and paragraph only when the connector is set', async () => {
         const connector: WhatsAppConnector = {
             connect: () => Promise.resolve({ status: 'invalid-phone-number-id' }),
@@ -2664,5 +2892,96 @@ describe('ChatService model choices', () => {
 
         expect(await runOneTurn(service, runner, bot.id, 'routine'))
             .toBeUndefined();
+    });
+
+    it('switches a live routine process to the chat model and effort before delivering an owner chat message, and on sheet changes', async () => {
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+
+        await modelStore.set(bot.id, { chat: 'sonnet', routines: 'opus', checkins: null, webhooks: null, search: null, browsing: null, documents: null });
+        await modelStore.setEfforts(bot.id, { chat: 'medium', routines: 'low', checkins: null, webhooks: null, search: null, browsing: null, documents: null });
+
+        const calls: string[] = [];
+        let releaseRoutine: (() => void) | undefined;
+        let routineStarted: (() => void) | undefined;
+        const routineReady = new Promise<void>((resolve) => {
+            routineStarted = resolve;
+        });
+
+        const runner: AgentRunner = {
+            async* runTurn(request: TurnRequest): AsyncIterable<AgentEvent> {
+                expect(request.model)
+                    .toBe('opus');
+                expect(request.effort)
+                    .toBe('low');
+
+                yield { type: 'session', sessionId: 's-routine', model: 'claude-opus-5-6' };
+                yield { type: 'background_work', tasks: [], subagents: [{ id: 'sub-1', description: 'Routine worker', startedAt: 1, isInBackground: true }], isReplying: false };
+
+                if (request.inbox !== undefined) {
+                    request.inbox.setModel = (model) => {
+                        calls.push(`setModel:${model ?? 'default'}`);
+
+                        return Promise.resolve(model === 'sonnet' ? 'claude-sonnet-5-6' : model === 'haiku' ? 'claude-haiku-5-5' : 'claude-opus-5-6');
+                    };
+                    request.inbox.setEffort = (effort) => {
+                        calls.push(`setEffort:${effort ?? 'default'}`);
+
+                        return Promise.resolve(effort !== null);
+                    };
+                    request.inbox.deliver = (message) => {
+                        calls.push(`deliver:${message.text}`);
+                        message.onRead?.();
+
+                        return true;
+                    };
+                    request.inbox.onOpen?.();
+                }
+
+                routineStarted?.();
+                await new Promise<void>((resolve) => {
+                    releaseRoutine = resolve;
+                });
+                yield { type: 'turn_finished' };
+            },
+        };
+
+        const service = new ChatService({ botStore, messageStore, runner, dataDir, modelStore });
+        const finished = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Run nightly routine', 'routine');
+        await routineReady;
+
+        // While the routine runs on Opus/low and before any chat message, live runtime reports Opus/low.
+        expect(service.getLiveRuntime(bot.id))
+            .toMatchObject({ provider: 'claude', model: 'claude-opus-5-6', requestedModel: 'opus', effort: 'low' });
+
+        // Owner sends a chat message: live process MUST switch to Sonnet/medium BEFORE delivering the message.
+        await service.sendMessage(bot.id, 'Hello from owner chat');
+        await vi.waitFor(() => {
+            expect(calls.some(entry => entry.startsWith('deliver:')))
+                .toBe(true);
+        });
+        expect(calls.slice(0, 3))
+            .toEqual(['setModel:sonnet', 'setEffort:medium', expect.stringContaining('Hello from owner chat')]);
+        expect(service.getLiveRuntime(bot.id))
+            .toMatchObject({ provider: 'claude', model: 'claude-sonnet-5-6', requestedModel: 'sonnet', effort: 'medium' });
+
+        // Owner changes model to haiku and clears effort to provider default in the "..." sheet while process lives.
+        await modelStore.set(bot.id, { chat: 'haiku', routines: 'opus', checkins: null, webhooks: null, search: null, browsing: null, documents: null });
+        await modelStore.setEfforts(bot.id, { chat: null, routines: 'low', checkins: null, webhooks: null, search: null, browsing: null, documents: null });
+        await service.applyChatModelChoice(bot.id);
+
+        expect(calls.slice(3))
+            .toEqual(['setModel:haiku', 'setEffort:default']);
+        // Model switched live to haiku, but effort could not be cleared live so it still answers on medium.
+        expect(service.getLiveRuntime(bot.id))
+            .toMatchObject({ provider: 'claude', model: 'claude-haiku-5-5', requestedModel: 'haiku', effort: 'medium' });
+
+        releaseRoutine?.();
+        await finished;
+        await vi.waitFor(() => {
+            expect(service.getLiveRuntime(bot.id))
+                .toBeUndefined();
+        });
     });
 });

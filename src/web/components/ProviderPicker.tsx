@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
-import type { BotProviderSummary, ProviderChoiceSummary } from '../../shared/providerTypes.ts';
+import type { ChatContextUsage } from '../../shared/chatTypes.ts';
+import type { BotProviderSummary, LiveRuntimeSummary, ProviderChoiceSummary, ProviderModelOptionSummary } from '../../shared/providerTypes.ts';
+import { shortModelName } from '../../shared/shortModelName.ts';
 import { readPermissionMode } from '../../shared/permissionModes.ts';
 import type { PermissionMode } from '../../shared/permissionModes.ts';
 import { getBotProvider, listProviders, savePermissionMode, saveProviderModel, startProviderConnect, switchBotProvider } from '../apiClient.ts';
+import { ContextUsageCard } from './ContextUsageCard.tsx';
 import { Field } from './Field.tsx';
 import { PopoverMenuSection } from './PopoverMenu.tsx';
 import { ProviderUsagePanel } from './ProviderUsagePanel.tsx';
@@ -21,8 +24,12 @@ interface ProviderPickerProps {
     onOpenSetupChat: (setupBotId: string) => void;
     // Called once the server has saved another provider for the bot.
     onProviderChanged?: (() => void) | undefined;
+    // Called once the server has saved another model or effort for the bot.
+    onModelChanged?: (() => void) | undefined;
     // Goes up each time the owner asks for the plan usage from the chat.
     usageRequestId?: number | undefined;
+    // Real context usage of the active chat after its last turn, when reported by the provider.
+    contextUsage?: ChatContextUsage | undefined;
     // Closes the menu around the picker.
     onClose: () => void;
 }
@@ -35,8 +42,17 @@ const PERMISSION_NOTES: Record<PermissionMode, string> = {
     yolo: 'Nothing is checked and your Block rules do not apply. A web page or a message can make the bot delete, send or spend. You take that risk.',
 };
 
+function formatLiveRuntime(liveRuntime: LiveRuntimeSummary, modelOptions: ProviderModelOptionSummary[]): string {
+    const modelLabel = liveRuntime.model === null
+        ? 'provider default'
+        : modelOptions.find(option => option.id === liveRuntime.model)?.label ?? liveRuntime.model;
+    const effortLabel = liveRuntime.effort ?? 'provider default';
+
+    return `${modelLabel} · ${effortLabel}`;
+}
+
 // The provider, model, effort and permissions of a bot. Every choice saves at once. The menu stays open, so the owner sees it land.
-function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onProviderChanged, usageRequestId, onClose }: ProviderPickerProps): ReactElement {
+function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onProviderChanged, onModelChanged, usageRequestId, contextUsage, onClose }: ProviderPickerProps): ReactElement {
     const [summary, setSummary] = useState<BotProviderSummary | undefined>(undefined);
     const [summaryState, setSummaryState] = useState<ListState>('loading');
     const [providers, setProviders] = useState<ProviderChoiceSummary[]>([]);
@@ -157,12 +173,22 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onPro
         const request = saveProviderModel(botId, model, effort);
 
         applyChange({ ...current, selectedModel: model, selectedEffort: effort }, request, 'The model could not be changed.');
+        request
+            .then(() => {
+                onModelChanged?.();
+            })
+            .catch(() => undefined);
     }
 
     function handleEffort(effort: string | null): void {
         const request = saveProviderModel(botId, current.selectedModel, effort);
 
         applyChange({ ...current, selectedEffort: effort }, request, 'The effort could not be changed.');
+        request
+            .then(() => {
+                onModelChanged?.();
+            })
+            .catch(() => undefined);
     }
 
     function handlePermissionMode(mode: PermissionMode): void {
@@ -243,9 +269,27 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onPro
                                             </Select>
                                         </Field>
                                     )}
+                            {current.liveRuntime === undefined
+                                ? null
+                                : (
+                                        <div className="provider-live-runtime" role="status">
+                                            <p className="provider-live-runtime-line">
+                                                {'Answering now: '}
+                                                <strong>{formatLiveRuntime(current.liveRuntime, current.modelOptions)}</strong>
+                                            </p>
+                                            <p className="provider-note">{current.liveRuntime.note}</p>
+                                        </div>
+                                    )}
                         </PopoverMenuSection>
                     )}
-            <ProviderUsagePanel isOpen={isOpen} currentProvider={current.provider} usageRequestId={usageRequestId} />
+            <ContextUsageCard contextUsage={contextUsage} />
+            <ProviderUsagePanel
+                isOpen={isOpen}
+                currentProvider={current.provider}
+                currentModel={shortModelName(current.liveRuntime?.model ?? current.model, current.label, current.modelOptions)}
+                currentEffort={current.liveRuntime !== undefined ? current.liveRuntime.effort : current.selectedEffort}
+                usageRequestId={usageRequestId}
+            />
             <WorkPicker botId={botId} providers={providers} refreshKey={[current.provider, changeCount, isOpen].join(':')} />
             <PopoverMenuSection title="Permissions">
                 <Field label="Mode" isInline>

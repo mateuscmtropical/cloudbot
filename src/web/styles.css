@@ -908,6 +908,43 @@ svg {
     pointer-events: auto;
 }
 
+/* Shared bottom-sheet chrome: fixed top cap (padding + grab handle) above a scrollable body,
+   so scrolled content never slips under the rounded top corners. */
+.sheet-surface {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.sheet-header {
+    display: none;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-3) var(--space-3) var(--space-3);
+    touch-action: none;
+    cursor: grab;
+}
+
+.sheet-handle {
+    display: block;
+    width: 36px;
+    height: 4px;
+    border-radius: var(--radius-control);
+    background: var(--color-surface-border);
+}
+
+.sheet-body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-color: var(--color-surface-border) transparent;
+    scrollbar-width: thin;
+}
+
 /* Stays in the page while closed. A closed popover animates to [hidden] and only then leaves the layout, through the
    discrete display transition. @starting-style gives the open its first frame. A browser without them just snaps. */
 .popover-menu-popover {
@@ -916,16 +953,21 @@ svg {
     z-index: 20;
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
     min-width: 200px;
     max-width: min(280px, calc(100vw - 24px));
-    padding: var(--space-2);
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - var(--size-round-button) - 32px);
+    padding: 0;
     border: 1px solid var(--color-surface-border);
     border-radius: var(--radius-card);
     background: var(--color-surface-raised);
     box-shadow: 0 12px 32px rgb(0 0 0 / 0.36);
     transform-origin: top right;
     transition: opacity 140ms ease-out, transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), display 200ms allow-discrete;
+}
+
+.popover-menu-body {
+    gap: var(--space-1);
+    padding: var(--space-2);
 }
 
 .popover-menu-popover[hidden] {
@@ -968,18 +1010,18 @@ svg {
     right: 0;
 }
 
-/* A panel holds settings sections. The sections bring their own spacing and the dividers run edge to edge. */
+/* A panel holds settings sections. Top padding stays on the outer shell so scrolling content never clips under the top corners. */
 .popover-menu-anchor.is-panel .popover-menu-popover {
-    gap: 0;
     width: 320px;
     max-width: calc(100vw - 24px);
     max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - var(--size-round-button) - 32px);
-    padding: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-color: var(--color-surface-border) transparent;
-    scrollbar-width: thin;
+    padding: var(--space-4) 0 0;
     color: var(--color-text);
+}
+
+.popover-menu-anchor.is-panel .popover-menu-body {
+    gap: 0;
+    padding: 0;
 }
 
 .popover-menu-section {
@@ -987,6 +1029,10 @@ svg {
     flex-direction: column;
     gap: var(--space-1);
     padding: var(--space-3);
+}
+
+.popover-menu-anchor.is-panel .popover-menu-section:first-child {
+    padding-top: 0;
 }
 
 .popover-menu-section + .popover-menu-section {
@@ -1003,6 +1049,7 @@ svg {
 
 /* Tapping beside a bottom sheet closes it. Only a phone shows the scrim. */
 .popover-menu-scrim {
+    z-index: 19;
     transition: opacity 220ms ease-out, display 220ms allow-discrete;
 }
 
@@ -1018,7 +1065,16 @@ svg {
 }
 
 @media (max-width: 720px) {
-    .popover-menu-anchor.is-panel .popover-menu-popover {
+    .sheet-header {
+        display: flex;
+    }
+
+    .popover-menu-popover,
+    .popover-menu-anchor.is-panel .popover-menu-popover,
+    .popover-menu-anchor.is-above-start .popover-menu-popover,
+    .popover-menu-anchor.is-above-end .popover-menu-popover,
+    .popover-menu-anchor.is-below-start .popover-menu-popover,
+    .popover-menu-anchor.is-below-end .popover-menu-popover {
         --popover-closed: translateY(100%);
         position: fixed;
         top: auto;
@@ -1026,16 +1082,46 @@ svg {
         bottom: 0;
         left: 0;
         width: 100%;
+        min-width: 0;
         max-width: none;
-        max-height: 85dvh;
-        padding-bottom: var(--safe-bottom);
+        max-height: calc(100dvh - var(--safe-top) - var(--space-4));
+        padding: 0;
         border-width: 1px 0 0;
         border-radius: var(--radius-card) var(--radius-card) 0 0;
+        transform-origin: bottom center;
         transition-duration: 140ms, 280ms, 280ms;
     }
 
+    .popover-menu-popover[hidden],
     .popover-menu-anchor.is-panel .popover-menu-popover[hidden] {
         transition-duration: 180ms;
+    }
+
+    .popover-menu-body {
+        padding: 0 var(--space-3) calc(var(--space-3) + var(--safe-bottom));
+    }
+
+    .popover-menu-anchor.is-panel .popover-menu-body {
+        padding: 0 0 var(--safe-bottom);
+    }
+
+    .modal.sheet-surface {
+        inset: auto 0 0 0;
+        width: 100%;
+        max-width: none;
+        max-height: calc(100dvh - var(--safe-top) - var(--space-4));
+        margin: 0;
+        padding: 0;
+        border-width: 1px 0 0;
+        border-radius: var(--radius-card) var(--radius-card) 0 0;
+    }
+
+    .modal.sheet-surface .sheet-header {
+        padding: var(--space-4) var(--space-4) var(--space-2);
+    }
+
+    .modal.sheet-surface .modal-content {
+        padding: 0 var(--space-4) calc(var(--space-4) + var(--safe-bottom));
     }
 }
 
@@ -1204,13 +1290,18 @@ button.list-row {
     width: min(360px, calc(100vw - 2 * var(--space-4)));
     max-height: calc(100dvh - 2 * var(--space-4));
     padding: 0;
-    overflow: auto;
+    overflow: hidden;
     border: 1px solid var(--color-surface-border);
     border-radius: var(--radius-card);
     background: var(--color-surface-raised);
     box-shadow: 0 12px 36px rgb(0 0 0 / 0.4);
     color: var(--color-text);
     transition: opacity 140ms ease-out, transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.modal[open] {
+    display: flex;
+    flex-direction: column;
 }
 
 .modal::backdrop {
@@ -1226,6 +1317,15 @@ button.list-row {
 
     .modal[open]::backdrop {
         opacity: 0;
+    }
+}
+
+@media (max-width: 720px) {
+    @starting-style {
+        .modal.sheet-surface[open] {
+            opacity: 0;
+            transform: translateY(100%);
+        }
     }
 }
 
@@ -1610,6 +1710,10 @@ button.list-row {
     pointer-events: none;
 }
 
+.conversation-header:has(.popover-menu-popover:not([hidden])) {
+    z-index: 30;
+}
+
 /* A fade behind the controls, dark at the top and clear at the bottom. Messages that scroll under them
    stay readable, and no bar shows. */
 .conversation-header::before {
@@ -1945,6 +2049,25 @@ button.list-row {
     border-radius: var(--space-2);
     background: color-mix(in srgb, var(--color-danger) 14%, transparent);
     color: var(--color-text);
+}
+
+.provider-live-runtime {
+    margin-top: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--space-2);
+    background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-accent) 24%, transparent);
+}
+
+.provider-live-runtime-line {
+    margin: 0;
+    color: var(--color-text);
+    font-size: 0.8125rem;
+    line-height: 1.4;
+}
+
+.provider-live-runtime .provider-note {
+    padding: var(--space-1) 0 0;
 }
 
 .provider-problem {
@@ -2350,12 +2473,13 @@ button.list-row {
 /* The subagents of a bot and its other work beside the chat, right above the message box. */
 .background-work {
     margin: 0 24px;
-    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
     border: 1px solid var(--color-surface-border);
     /* Half the height of one line, so the closed bar is a pill and the open one a card. */
     border-radius: 23px;
     background: var(--color-surface-control);
     font-size: 0.88em;
+    cursor: pointer;
 }
 
 .background-work-line {
@@ -2391,19 +2515,30 @@ button.list-row {
 }
 
 .background-work-toggle {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    min-height: 36px;
+    padding: 0 var(--space-1);
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: inherit;
+    text-align: left;
+}
+
+.background-work-chevron {
     display: grid;
     flex: none;
     place-items: center;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border: 0;
-    border-radius: 50%;
-    background: transparent;
+    width: 24px;
+    height: 24px;
     color: var(--color-text-muted);
 }
 
-.background-work-toggle svg {
+.background-work-chevron svg {
     width: 18px;
     height: 18px;
     fill: none;
@@ -2412,39 +2547,64 @@ button.list-row {
     transform: rotate(90deg);
 }
 
-.background-work-toggle[aria-expanded="false"] svg {
+.background-work-toggle[aria-expanded="false"] .background-work-chevron svg {
     transform: rotate(-90deg);
 }
 
 /* About five lines, so many subagents never push the chat away. */
 .background-work-list {
-    max-height: 132px;
+    max-height: 180px;
     margin: 0;
-    padding: 0 var(--space-3) var(--space-1) 16px;
+    padding: 0 var(--space-2) var(--space-1) var(--space-3);
     overflow-y: auto;
     list-style: none;
 }
 
-.background-work-list li {
+.background-work-item {
     display: flex;
-    align-items: baseline;
-    gap: var(--space-3);
-    padding: 3px 0;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) 0;
+}
+
+.background-work-item-main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
 }
 
 .background-work-name {
-    flex: 1;
     min-width: 0;
     overflow: hidden;
-    color: var(--color-text-muted);
+    color: var(--color-text);
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.background-work-meta {
+    min-width: 0;
+    color: var(--color-text-muted);
+    font-size: 0.85em;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
 }
 
 .background-work-time {
     flex: none;
     color: var(--color-text-muted);
     font-variant-numeric: tabular-nums;
+}
+
+.background-work-item-stop {
+    flex: none;
+    min-height: 28px;
+    padding: 0 var(--space-2);
+    border: 0;
+    border-radius: var(--radius-control);
+    background: var(--color-surface-avatar);
+    font-size: 0.85em;
 }
 
 .background-work-stop {
@@ -2539,6 +2699,10 @@ button.list-row {
 }
 
 .usage-strip-provider {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--color-text);
     font-weight: 600;
 }

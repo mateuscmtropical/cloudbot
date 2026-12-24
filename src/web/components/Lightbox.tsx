@@ -73,7 +73,7 @@ function Lightbox({ images, startIndex, onClose }: LightboxProps): ReactElement 
     }
 
     return (
-        <Modal className="lightbox" label={image?.name ?? 'Image'} onClose={onClose}>
+        <Modal className="lightbox" label={image?.name ?? 'Image'} isSheet={false} onClose={onClose}>
             <div
                 className="lightbox-stage"
                 onClick={handleClick}

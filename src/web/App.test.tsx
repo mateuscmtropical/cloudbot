@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { BotSummary, ChatEvent, ChatMessage, PendingUpload } from '../shared/chatTypes.ts';
 import { App } from './App.tsx';
-import { listBots, listChannels, listMessages, listUploads, RequestFailedError, sendMessage, stopTurn, subscribeToAllBotEvents, subscribeToEvents, uploadAttachments } from './apiClient.ts';
+import { listBots, listChannels, listMessages, listUploads, RequestFailedError, sendMessage, stopTask, stopTurn, subscribeToAllBotEvents, subscribeToEvents, uploadAttachments } from './apiClient.ts';
 import { APP_SIGN_IN_CHANNEL } from './appReturn.ts';
 import { MESSAGE_PAGE_SIZE } from './messageList.ts';
 import { getHubContext } from './peopleClient.ts';
@@ -36,6 +36,7 @@ vi.mock('./apiClient.ts', () => ({
     getScreenHolder: vi.fn(() => Promise.resolve('bot')),
     listMessages: vi.fn(),
     sendMessage: vi.fn(),
+    stopTask: vi.fn(),
     stopTurn: vi.fn(),
     submitChoice: vi.fn(),
     submitCode: vi.fn(),
@@ -692,6 +693,14 @@ describe('App mascot', () => {
             emitEvent.current?.({ type: 'turn', botId: 'bot-1', isRunning: true });
         });
         fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+        expect(stopTurn)
+            .not.toHaveBeenCalled();
+
+        const dialog = screen.getByRole('alertdialog', { name: 'Stop CloudBot?' });
+        const confirmStop = within(dialog)
+            .getByRole('button', { name: 'Stop' });
+
+        fireEvent.click(confirmStop);
 
         act(() => {
             emitEvent.current?.({ type: 'turn', botId: 'bot-1', isRunning: false });
@@ -1815,10 +1824,63 @@ describe('App thinking bubble', () => {
             .toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'Stop the background work' }));
         expect(stopTurn)
+            .not.toHaveBeenCalled();
+
+        const dialog = screen.getByRole('alertdialog', { name: 'Stop background work?' });
+
+        fireEvent.click(within(dialog)
+            .getByRole('button', { name: 'Stop' }));
+        expect(stopTurn)
             .toHaveBeenLastCalledWith('bot-1', true);
         emit({ type: 'turn', botId: 'bot-1', isRunning: false });
         expect(screen.queryByText('1 task in the background'))
             .toBeNull();
+    });
+
+    it('asks for confirmation before stopping a turn or subagent, cancels safely, and auto-closes if work ends', async () => {
+        vi.mocked(stopTurn)
+            .mockResolvedValue(undefined);
+        vi.mocked(stopTask)
+            .mockResolvedValue(undefined);
+        const { emit } = await renderApp();
+        const subagent = { id: 'a1', description: 'Inspect logs', startedAt: Date.now(), isInBackground: true, model: 'claude-sonnet-5-6', effort: 'high', contextTokens: 5000 };
+
+        emit({ type: 'turn', botId: 'bot-1', isRunning: true, subagents: [subagent] });
+
+        // Cancel leaves everything running.
+        fireEvent.click(screen.getByRole('button', { name: 'Stop Inspect logs' }));
+        const subagentDialog = screen.getByRole('alertdialog', { name: 'Stop subagent?' });
+
+        expect(subagentDialog.textContent)
+            .toContain('Inspect logs');
+        fireEvent.click(within(subagentDialog)
+            .getByRole('button', { name: 'Cancel' }));
+        expect(screen.queryByRole('alertdialog'))
+            .toBeNull();
+        expect(stopTask)
+            .not.toHaveBeenCalled();
+
+        // Confirming stops only that subagent.
+        fireEvent.click(screen.getByRole('button', { name: 'Stop Inspect logs' }));
+        fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Stop subagent?' }))
+            .getByRole('button', { name: 'Stop' }));
+        expect(stopTask)
+            .toHaveBeenCalledWith('bot-1', 'a1');
+        expect(stopTurn)
+            .not.toHaveBeenCalled();
+
+        // If the turn finishes while the general stop confirmation is open, it closes by itself.
+        fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+        expect(screen.getByRole('alertdialog', { name: 'Stop CloudBot?' }))
+            .toBeTruthy();
+
+        emit({ type: 'turn', botId: 'bot-1', isRunning: false });
+        await waitFor(() => {
+            expect(screen.queryByRole('alertdialog'))
+                .toBeNull();
+        });
+        expect(stopTurn)
+            .not.toHaveBeenCalled();
     });
 
     it('counts the subagents live, also after a new connection, and clears them when they end', async () => {

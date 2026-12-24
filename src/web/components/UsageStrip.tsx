@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 
+import { formatRuntimeBadge } from '../../shared/shortModelName.ts';
 import { pickStripLimits, usageLevel } from '../usageText.ts';
 import { useBotUsage } from '../useBotUsage.ts';
 import type { BotUsage } from '../useBotUsage.ts';
@@ -10,8 +11,16 @@ interface UsageStripProps {
     isRunning: boolean;
     // Goes up when the bot may run on another provider.
     changeCount: number;
+    // Goes up when the model or effort changed without switching providers.
+    refreshCount?: number | undefined;
     // Opens every limit of every provider.
     onOpen: () => void;
+}
+
+function providerHeading(label: string, activeModel: string | null | undefined, activeEffort: string | null | undefined): string {
+    const badge = formatRuntimeBadge(activeModel, activeEffort);
+
+    return badge === null ? label : `${label} ${badge}`;
 }
 
 function describeMissing(usage: BotUsage): string | undefined {
@@ -27,12 +36,14 @@ function describeMissing(usage: BotUsage): string | undefined {
         return undefined;
     }
 
-    return usage.hasSource ? `${usage.label}: the plan usage could not be read now` : `${usage.label} does not report its plan usage`;
+    const heading = providerHeading(usage.label, usage.activeModel, usage.activeEffort);
+
+    return usage.hasSource ? `${heading}: the plan usage could not be read now` : `${heading} does not report its plan usage`;
 }
 
 // How much of the plan the provider of this bot has used, in one line under the message box.
-function UsageStrip({ botId, isRunning, changeCount, onOpen }: UsageStripProps): ReactElement {
-    const usage = useBotUsage(botId, isRunning, changeCount);
+function UsageStrip({ botId, isRunning, changeCount, refreshCount = 0, onOpen }: UsageStripProps): ReactElement {
+    const usage = useBotUsage(botId, isRunning, changeCount, refreshCount);
     const missing = describeMissing(usage);
 
     return (
@@ -41,7 +52,7 @@ function UsageStrip({ botId, isRunning, changeCount, onOpen }: UsageStripProps):
                 ? <span>{missing}</span>
                 : (
                         <>
-                            <span className="usage-strip-provider">{usage.label}</span>
+                            <span className="usage-strip-provider">{providerHeading(usage.label, usage.activeModel, usage.activeEffort)}</span>
                             {pickStripLimits(usage.windows)
                                 .map(limit => (
                                     <span key={limit.label} className="usage-strip-limit" data-level={usageLevel(limit.usedPercent)}>

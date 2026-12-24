@@ -17,7 +17,7 @@ const IDLE_READ_MS = 300_000;
 
 // The plan usage of the provider the bot runs on. It is read again when a turn starts or ends, each minute during a turn,
 // once a minute after it, and then now and then. A hidden page asks for nothing until it is back.
-function useBotUsage(botId: string, isRunning: boolean, changeCount: number): BotUsage {
+function useBotUsage(botId: string, isRunning: boolean, changeCount: number, refreshCount = 0): BotUsage {
     const [kept, setKept] = useState<KeptUsage | undefined>(undefined);
 
     useEffect(() => {
@@ -57,7 +57,7 @@ function useBotUsage(botId: string, isRunning: boolean, changeCount: number): Bo
             clearTimeout(timer);
             document.removeEventListener('visibilitychange', read);
         };
-    }, [botId, isRunning, changeCount]);
+    }, [botId, isRunning, changeCount, refreshCount]);
 
     // Numbers from before a change of provider belong to the old one.
     return kept?.changeCount === changeCount ? kept.usage : 'loading';

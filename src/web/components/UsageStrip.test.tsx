@@ -159,4 +159,51 @@ describe('UsageStrip', () => {
         expect(getBotUsage)
             .toHaveBeenCalledTimes(2);
     });
+
+    it('shows short model and effort after the provider name, including providers without effort or usage data', async () => {
+        vi.mocked(getBotUsage)
+            .mockResolvedValueOnce({
+                provider: 'claude',
+                label: 'Claude',
+                activeModel: 'Sonnet',
+                activeEffort: 'medium',
+                hasSource: true,
+                windows: [{ label: 'Session', usedPercent: 70, resetsAt: null, resetsText: null }],
+            })
+            .mockResolvedValueOnce({
+                provider: 'grok',
+                label: 'Grok',
+                activeModel: '4',
+                activeEffort: null,
+                hasSource: false,
+                windows: [],
+            })
+            .mockResolvedValueOnce({
+                provider: 'claude',
+                label: 'Claude',
+                activeModel: 'Opus',
+                activeEffort: 'low',
+                hasSource: true,
+                windows: [{ label: 'Session', usedPercent: 70, resetsAt: null, resetsText: null }],
+            });
+
+        const { rerender } = render(<UsageStrip botId="bot-1" isRunning={false} changeCount={0} refreshCount={0} onOpen={vi.fn()} />);
+
+        await pass();
+        expect(shownText())
+            .toBe('Claude Sonnet mediumSession 70%');
+
+        rerender(<UsageStrip botId="bot-1" isRunning={false} changeCount={1} refreshCount={0} onOpen={vi.fn()} />);
+        await pass();
+        expect(shownText())
+            .toBe('Grok 4 does not report its plan usage');
+
+        // Refreshing model/effort updates in place without flashing loading.
+        rerender(<UsageStrip botId="bot-1" isRunning={false} changeCount={1} refreshCount={1} onOpen={vi.fn()} />);
+        expect(shownText())
+            .toBe('Grok 4 does not report its plan usage');
+        await pass();
+        expect(shownText())
+            .toBe('Claude Opus lowSession 70%');
+    });
 });

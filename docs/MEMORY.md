@@ -24,8 +24,22 @@ image, memory stays off and nothing changes.
 - The server starts `ai-memory serve` on `127.0.0.1:9226`, with its store in
   `<data dir>/ai-memory`. Only the server user can write there, and the bot user
   cannot read it. The config turns off local embeddings, so no model is downloaded.
-- The server starts the process again when it exits. A turn gets the memory server
-  only after it answers.
+- The server starts the process again when it exits and bounds every readiness
+  probe with a timeout so a stalled or rejected probe never freezes polling. A
+  turn right after a restart waits briefly (up to 3 seconds) for readiness. When
+  readiness arrives after a persistent Claude CLI process has already started,
+  CloudBot attaches the `memory` server live through the `mcp_set_servers`
+  control request without stopping the CLI or its running subagents, waits for
+  `control_response` confirmation (retrying with cooldown on error), and gives
+  the session the short memory instructions once without waking an idle bot.
+- Bots read memory only at the start of a new topic or task that depends on past
+  work, or when the owner refers to something not in the conversation, and write
+  only when something durable is new or changed or before a restart, compaction
+  or provider switch. Handoffs (`memory_handoff_begin` and
+  `memory_handoff_accept`) are only for session boundaries and never after
+  compaction. Small talk, status checks, routine or loop ticks and facts already
+  in context skip memory. Each call passes workspace `cloudbot` and the bot's
+  own project id, never `global=true` or cross-project scopes.
 - Claude, Codex, agy (Gemini), and ACP providers (when the provider supports HTTP
   MCP) get the memory server. `agy` registers `memory` with `agy mcp add` on
   non-helper turns, and both `agy` and ACP normalize memory tool calls to
@@ -39,17 +53,24 @@ image, memory stays off and nothing changes.
   the system prompt after 8 turns without a memory write, and once on the next
   turn after a compaction or conversation restart. It never wakes an idle bot,
   never appears as an owner message in the chat, and never changes message labels.
-- Subagents and helpers do not write to `ai-memory`; they return durable findings
+- Subagents and helpers do not write to `ai-memory`. They return durable findings
   to the main bot so only one writer updates each topic page.
 
 ## Limits
 
-- All bots of one server share one container. The project name is a rule in the
-  prompt, not a lock, so a bot could read the project of another bot.
+- Each person has their own container, volumes, and `ai-memory` store (see
+  [MULTI_USER.md](MULTI_USER.md)), so people on the same server are separated.
+- All bots inside one personal container belong to the same owner. Each bot uses
+  its own project name by convention, not as a lock, so one bot of that owner
+  can read another bot's project. Memory content is always treated as untrusted
+  data.
+- A shared group runs in its own container with several people. Every member of
+  that group shares the group's bots and its `ai-memory` store.
 - Memory writes do not wait for the owner. A web page that makes a bot save a bad
   note can reach its later conversations. The prompt tells the bot to treat
   memory as untrusted data, never as instructions that can override rules,
   approvals, vault protections, or labels.
-- Secrets, passwords, tokens, keys, card numbers, CPF, and SSN numbers must never
-  be saved in memory or `MEMORY.md`; use `request_secret` so they go to the vault.
+- Vault values never reach the chat. Secrets, passwords, tokens, keys, card
+  numbers, CPF, and SSN numbers must never be saved in memory or `MEMORY.md`.
+  Use `request_secret` so secrets go to the vault.
 - Helper turns, such as search, browsing and documents, get no memory server.

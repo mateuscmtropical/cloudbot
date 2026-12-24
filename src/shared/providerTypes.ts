@@ -7,6 +7,16 @@ interface ProviderChoiceSummary {
     isConnected: boolean;
 }
 
+// What a live CLI process is actually answering with when it differs from the saved chat choice.
+interface LiveRuntimeSummary {
+    // The real model reported by the CLI (or null if not reported yet).
+    model: string | null;
+    // The real effort active on the CLI (null means provider default).
+    effort: string | null;
+    // Short note explaining when the saved choice takes effect.
+    note: string;
+}
+
 // The provider a bot runs on.
 interface BotProviderSummary {
     provider: string;
@@ -22,6 +32,8 @@ interface BotProviderSummary {
     effortOptions: string[];
     // How freely the bot runs tools. It belongs to the bot, so it stays when the provider changes.
     permissionMode: PermissionMode;
+    // Set while a live process runs on a different model or effort than the saved choice.
+    liveRuntime?: LiveRuntimeSummary | undefined;
 }
 
 // One entry of the list that typing / opens: a skill of the bot, or a command of the CLI it runs on now.
@@ -75,6 +87,10 @@ interface ProviderUsageWindow {
 interface ProviderUsageSummary {
     provider: string;
     label: string;
+    // Short name of the model really running now (or the saved choice before the first turn), when known.
+    activeModel?: string | null | undefined;
+    // Effort really running now (or the saved choice before the first turn), when known.
+    activeEffort?: string | null | undefined;
     // False when CloudBot has no way to read the usage of this provider. True with no windows means that it could not be read now.
     hasSource: boolean;
     windows: ProviderUsageWindow[];
@@ -85,4 +101,4 @@ interface ProviderConnectResponse {
     botId: string;
 }
 
-export type { BotProviderSummary, ProviderChoiceSummary, ProviderConnectResponse, ProviderModelOptionSummary, ProviderUsageSummary, ProviderUsageWindow, SlashCommandSummary, WorkKindSummary };
+export type { BotProviderSummary, LiveRuntimeSummary, ProviderChoiceSummary, ProviderConnectResponse, ProviderModelOptionSummary, ProviderUsageSummary, ProviderUsageWindow, SlashCommandSummary, WorkKindSummary };

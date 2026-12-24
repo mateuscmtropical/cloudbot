@@ -15,7 +15,7 @@ import type { CodexFileChange, CodexMessage, CodexRequestId, CodexThreadItem, Co
 import type { LoopbackToolServer, LoopbackTurn } from './createLoopbackToolServer.ts';
 import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 import { AI_MEMORY_SERVER_NAME } from '../../shared/aiMemory.ts';
-import { mapCodexNotification, mapCodexTurnEnd, readContextTokens, readItem } from './mapCodexNotification.ts';
+import { mapCodexNotification, mapCodexTurnEnd, readContextTokens, readContextWindow, readItem } from './mapCodexNotification.ts';
 import { prepareAgentWorkspace } from './prepareAgentWorkspace.ts';
 import { codexAgentLaunch } from './codexAgentLaunch.ts';
 import { writeCodexTurnImages } from './writeCodexTurnImages.ts';
@@ -78,6 +78,7 @@ interface TurnProgress {
     setupError: string | undefined;
     // The input tokens of the last model call so far.
     contextTokens: number | undefined;
+    contextWindow: number | undefined;
     isCompaction: boolean;
 }
 
@@ -481,7 +482,7 @@ class CodexEngine implements AgentRunner {
         const pending = new Map<CodexRequestId, PendingCall>();
         const items = new Map<string, CodexThreadItem>();
         const decidedItemIds = new Set<string>();
-        const progress: TurnProgress = { threadId: undefined, turnId: undefined, isSessionReported: false, isTurnOver: false, toolCount: 0, approvalCount: 0, setupError: undefined, contextTokens: undefined, isCompaction: action === 'compact' };
+        const progress: TurnProgress = { threadId: undefined, turnId: undefined, isSessionReported: false, isTurnOver: false, toolCount: 0, approvalCount: 0, setupError: undefined, contextTokens: undefined, contextWindow: undefined, isCompaction: action === 'compact' };
         const reviewController = new AbortController();
         let nextId = 0;
 
@@ -916,7 +917,7 @@ class CodexEngine implements AgentRunner {
 
             progress.isTurnOver = true;
 
-            return mapCodexTurnEnd(turn, progress.contextTokens);
+            return mapCodexTurnEnd(turn, progress.contextTokens, progress.contextWindow);
         }
 
         if (method === 'thread/compacted' && progress.isCompaction) {
@@ -929,6 +930,12 @@ class CodexEngine implements AgentRunner {
 
         if (usedTokens !== undefined) {
             progress.contextTokens = usedTokens;
+        }
+
+        const windowTokens = readContextWindow(method, message.params);
+
+        if (windowTokens !== undefined) {
+            progress.contextWindow = windowTokens;
         }
 
         // The latest state of each item is kept, so a finished tool call is no longer matched to a new question.

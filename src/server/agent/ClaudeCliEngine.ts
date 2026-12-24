@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 
 import type { PermissionMode } from '../../shared/permissionModes.ts';
 import type { AgentEvent, TurnErrorEvent } from './AgentEvent.ts';
-import type { AgentRunner, ToolCallDecision, TurnImage, TurnMessage, TurnRequest } from './AgentRunner.ts';
+import type { AgentRunner, McpServerConfig, ToolCallDecision, TurnImage, TurnMessage, TurnRequest } from './AgentRunner.ts';
 import { CliWork } from './CliWork.ts';
 import { validateAgentIsolation } from './buildClaudeCommand.ts';
 import { buildCliDisallowedTools } from './buildCliDisallowedTools.ts';
@@ -15,7 +15,7 @@ import type { LoopbackToolServer, LoopbackTurn, LoopbackTurnGrant } from './crea
 import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 import { prepareAgentWorkspace } from './prepareAgentWorkspace.ts';
 import { TURN_MARKER_VARIABLE, createTurnMarker, endTurnLeftovers } from './endTurnLeftovers.ts';
-import { contextTokensOf, mapCliMessage, rememberResetsAt, withContextTokens, withResetsAt } from './mapCliMessage.ts';
+import { contextTokensOf, contextWindowOf, mapCliMessage, rememberResetsAt, withContextTokens, withResetsAt } from './mapCliMessage.ts';
 import type { CliMessage } from './mapCliMessage.ts';
 import { inheritedEnvironment } from '../childEnvironment.ts';
 import { isClaudeModel } from '../models/modelChoices.ts';
@@ -63,6 +63,8 @@ const KILL_WAIT_MS = 5000;
 const BACKGROUND_AFTER_MS = 15_000;
 // When the last background work ends, the CLI starts a reply about it. The input stays open this long for that reply to start.
 const BACKGROUND_SETTLE_MS = 1000;
+// Bounded wait for the CLI's control_response to mcp_set_servers so a hung attach never stalls a turn.
+const MCP_ATTACH_TIMEOUT_MS = 10_000;
 const NO_PROXY_VALUE = '127.0.0.1,localhost';
 const APPROVE_TOOL_FULL_NAME = `mcp__${PROFILE_SERVER_NAME}__${APPROVE_TOOL_NAME}`;
 // The CLI's own command. Sent as a user message, the CLI runs it as a command and answers with a result, as for a turn.
@@ -122,6 +124,26 @@ function buildPauseMessage(requestId: string): string {
 // The control request that moves one command or subagent the main agent waits for to the background, like Ctrl+B in the terminal.
 function buildBackgroundMessage(requestId: string, toolUseId: string): string {
     return buildControlMessage(requestId, { subtype: 'background_tasks', tool_use_id: toolUseId });
+}
+
+// The control request that adds or updates MCP servers on a live CLI process without restarting it or its background work.
+function buildMcpSetServersMessage(requestId: string, servers: Record<string, McpServerConfig>): string {
+    return buildControlMessage(requestId, { subtype: 'mcp_set_servers', servers });
+}
+
+// The control request that stops one running subagent or background task without ending the main turn or other tasks.
+function buildStopTaskMessage(requestId: string, taskId: string): string {
+    return buildControlMessage(requestId, { subtype: 'stop_task', task_id: taskId });
+}
+
+// The control request that changes the main turn's model on a live CLI process without touching running subagents.
+function buildSetModelMessage(requestId: string, model: string): string {
+    return buildControlMessage(requestId, { subtype: 'set_model', model });
+}
+
+// The control request that updates runtime flag settings (such as effortLevel) on a live CLI process without touching --settings.
+function buildApplyFlagSettingsMessage(requestId: string, settings: Record<string, unknown>): string {
+    return buildControlMessage(requestId, { subtype: 'apply_flag_settings', settings });
 }
 
 // A paused reply ends with an error result of the CLI. For the chat it is a reply that ended.
@@ -252,7 +274,14 @@ function buildGrant(request: TurnRequest): LoopbackTurnGrant {
     const reviewToolCall = request.reviewToolCall ?? refuseUnreviewed;
     const remoteServers = externalServers(request);
 
-    return { tools: request.tools ?? [], reviewToolCall, remoteServers, disallowedTools: request.disallowedTools, asksEachBuiltIn: (request.permissionMode ?? 'ask') === 'ask' };
+    return {
+        tools: request.tools ?? [],
+        reviewToolCall,
+        remoteServers,
+        extraAskServerNames: request.dynamicMcpServerNames,
+        disallowedTools: request.disallowedTools,
+        asksEachBuiltIn: (request.permissionMode ?? 'ask') === 'ask',
+    };
 }
 
 // Reads the flag at call time. A check after an await is not narrowed to the value read before it.
@@ -463,17 +492,78 @@ class ClaudeCliEngine implements AgentRunner {
         // It closes after the last result, and the CLI exits then.
         let inputEnded = false;
         const promptId = randomUUID();
-        const work = new CliWork(promptId);
+        const work = new CliWork(promptId, request.agents);
         // One timer per command that blocks the main agent, by its tool use.
         const blockTimers = new Map<string, NodeJS.Timeout>();
         const movedToolUses = new Set<string>();
         let settleTimer: NodeJS.Timeout | undefined;
+        const dynamicMcpServers = new Map<string, McpServerConfig>();
+        const pendingMcpRequests = new Map<string, { serverName: string; resolve: (attached: boolean) => void; timer: NodeJS.Timeout }>();
+        const pendingModelRequests = new Map<string, { requested: string; resolve: (model: string | undefined) => void; timer: NodeJS.Timeout }>();
+        const pendingEffortRequests = new Map<string, { requested: string; resolve: (applied: boolean) => void; timer: NodeJS.Timeout }>();
+        let currentEffort: string | null = request.effort ?? null;
+        const settlePendingMcp = (requestId: string, attached: boolean): void => {
+            const pending = pendingMcpRequests.get(requestId);
+
+            if (pending === undefined) {
+                return;
+            }
+
+            clearTimeout(pending.timer);
+            pendingMcpRequests.delete(requestId);
+
+            if (!attached) {
+                dynamicMcpServers.delete(pending.serverName);
+            }
+
+            pending.resolve(attached);
+        };
+        const settlePendingModel = (requestId: string, model: string | undefined): void => {
+            const pending = pendingModelRequests.get(requestId);
+
+            if (pending === undefined) {
+                return;
+            }
+
+            clearTimeout(pending.timer);
+            pendingModelRequests.delete(requestId);
+            pending.resolve(model);
+        };
+        const settlePendingEffort = (requestId: string, applied: boolean): void => {
+            const pending = pendingEffortRequests.get(requestId);
+
+            if (pending === undefined) {
+                return;
+            }
+
+            clearTimeout(pending.timer);
+            pendingEffortRequests.delete(requestId);
+
+            if (applied) {
+                currentEffort = pending.requested;
+            }
+
+            pending.resolve(applied);
+        };
         const endInput = (): void => {
             clearTimeout(settleTimer);
+            [...pendingMcpRequests.keys()].forEach((requestId) => {
+                settlePendingMcp(requestId, false);
+            });
+            [...pendingModelRequests.keys()].forEach((requestId) => {
+                settlePendingModel(requestId, undefined);
+            });
+            [...pendingEffortRequests.keys()].forEach((requestId) => {
+                settlePendingEffort(requestId, false);
+            });
 
             if (request.inbox !== undefined) {
                 request.inbox.deliver = undefined;
                 request.inbox.pauseReply = undefined;
+                request.inbox.attachMcpServer = undefined;
+                request.inbox.stopTask = undefined;
+                request.inbox.setModel = undefined;
+                request.inbox.setEffort = undefined;
             }
 
             if (!inputEnded) {
@@ -607,6 +697,85 @@ class ClaudeCliEngine implements AgentRunner {
 
             return true;
         };
+        const attachMcpServer = (name: string, config: McpServerConfig): Promise<boolean> => {
+            if (stdin === null || !canWrite()) {
+                return Promise.resolve(false);
+            }
+
+            dynamicMcpServers.set(name, config);
+
+            const requestId = `mcp-${randomUUID()}`;
+            const servers = Object.fromEntries(dynamicMcpServers);
+            const mcpMessage = buildMcpSetServersMessage(requestId, servers);
+
+            return new Promise<boolean>((resolve) => {
+                const timer = setTimeout(() => {
+                    settlePendingMcp(requestId, false);
+                }, MCP_ATTACH_TIMEOUT_MS);
+
+                timer.unref();
+                pendingMcpRequests.set(requestId, { serverName: name, resolve, timer });
+                stdin.write(mcpMessage);
+            });
+        };
+        const stopTask = (taskId: string): boolean => {
+            if (stdin === null || !canWrite() || !work.hasTask(taskId)) {
+                return false;
+            }
+
+            const requestId = `stop-task-${randomUUID()}`;
+            const stopTaskMessage = buildStopTaskMessage(requestId, taskId);
+
+            stdin.write(stopTaskMessage);
+
+            return true;
+        };
+        const setModel = (model: string | null): Promise<string | undefined> => {
+            if (stdin === null || !canWrite()) {
+                return Promise.resolve(undefined);
+            }
+
+            if (model !== null && !isClaudeModel(model)) {
+                return Promise.resolve(undefined);
+            }
+
+            const target = model ?? 'default';
+            const requestId = `model-${randomUUID()}`;
+            const modelMessage = buildSetModelMessage(requestId, target);
+
+            return new Promise<string | undefined>((resolve) => {
+                const timer = setTimeout(() => {
+                    settlePendingModel(requestId, undefined);
+                }, MCP_ATTACH_TIMEOUT_MS);
+
+                timer.unref();
+                pendingModelRequests.set(requestId, { requested: target, resolve, timer });
+                stdin.write(modelMessage);
+            });
+        };
+        const setEffort = (effort: string | null): Promise<boolean> => {
+            if (stdin === null || !canWrite()) {
+                return Promise.resolve(false);
+            }
+
+            // Clearing an already-set effort back to provider default cannot be done live via apply_flag_settings.
+            if (effort === null) {
+                return Promise.resolve(currentEffort === null);
+            }
+
+            const requestId = `effort-${randomUUID()}`;
+            const effortMessage = buildApplyFlagSettingsMessage(requestId, { effortLevel: effort });
+
+            return new Promise<boolean>((resolve) => {
+                const timer = setTimeout(() => {
+                    settlePendingEffort(requestId, false);
+                }, MCP_ATTACH_TIMEOUT_MS);
+
+                timer.unref();
+                pendingEffortRequests.set(requestId, { requested: effort, resolve, timer });
+                stdin.write(effortMessage);
+            });
+        };
         const pause = { isPending: false };
         const pauseReply = (): boolean => {
             if (!canWrite() || !work.isReplying || !work.hasBackgroundWork) {
@@ -649,12 +818,12 @@ class ClaudeCliEngine implements AgentRunner {
                 }, BACKGROUND_SETTLE_MS);
             }
         };
-        let reportedWork = JSON.stringify([[], [], true]);
+        let reportedWork = JSON.stringify([[], [], [], true]);
         const workEvents = (): AgentEvent[] => {
             // The start and the end of a reply without background work are known from the turn itself.
             const isReplying = !work.hasUsedBackground || work.isReplying;
-            const { tasks, subagents } = work;
-            const currentWork = JSON.stringify([tasks, subagents, isReplying]);
+            const { tasks, taskItems, subagents } = work;
+            const currentWork = JSON.stringify([tasks, taskItems, subagents, isReplying]);
 
             if (currentWork === reportedWork) {
                 return [];
@@ -662,7 +831,7 @@ class ClaudeCliEngine implements AgentRunner {
 
             reportedWork = currentWork;
 
-            return [{ type: 'background_work', tasks, subagents, isReplying }];
+            return [{ type: 'background_work', tasks, ...(taskItems.length === 0 ? {} : { taskItems }), subagents, isReplying }];
         };
         // The inbox opens once the session started. A message given to a CLI that failed before that could be lost on the retry.
         const openInbox = (): void => {
@@ -670,12 +839,18 @@ class ClaudeCliEngine implements AgentRunner {
                 request.inbox.deliver = deliver;
                 request.inbox.takesCommands = true;
                 request.inbox.pauseReply = pauseReply;
+                request.inbox.attachMcpServer = attachMcpServer;
+                request.inbox.stopTask = stopTask;
+                request.inbox.setModel = setModel;
+                request.inbox.setEffort = setEffort;
                 request.inbox.onOpen?.();
             }
         };
 
         let latestResetsAt: number | undefined;
+        let latestModel: string | undefined;
         let latestContextTokens: number | undefined;
+        let latestContextWindow: number | undefined;
         let sawResult = false;
 
         lines.on('line', (line: string) => {
@@ -688,6 +863,38 @@ class ClaudeCliEngine implements AgentRunner {
                 const message = parseCliLine(line);
 
                 if (message !== undefined) {
+                    if (message.type === 'control_response') {
+                        const response = message.response;
+                        const pendingMcp = pendingMcpRequests.get(response.request_id);
+
+                        if (pendingMcp !== undefined) {
+                            const serverErrors = response.response?.errors;
+                            const hasServerError = serverErrors !== undefined && Object.prototype.hasOwnProperty.call(serverErrors, pendingMcp.serverName);
+                            const isAttached = response.subtype === 'success' && !hasServerError;
+
+                            settlePendingMcp(response.request_id, isAttached);
+                        }
+
+                        const pendingModel = pendingModelRequests.get(response.request_id);
+
+                        if (pendingModel !== undefined) {
+                            if (response.subtype === 'success') {
+                                const appliedModel = response.response?.model ?? pendingModel.requested;
+
+                                latestModel = appliedModel;
+                                settlePendingModel(response.request_id, appliedModel);
+                            } else {
+                                settlePendingModel(response.request_id, undefined);
+                            }
+                        }
+
+                        const pendingEffort = pendingEffortRequests.get(response.request_id);
+
+                        if (pendingEffort !== undefined) {
+                            settlePendingEffort(response.request_id, response.subtype === 'success');
+                        }
+                    }
+
                     work.read(message);
                     releaseMainAgent();
                 }
@@ -699,6 +906,10 @@ class ClaudeCliEngine implements AgentRunner {
                 }
 
                 if (message?.type === 'system' && message.subtype === 'init') {
+                    if (message.model !== undefined) {
+                        latestModel = message.model;
+                    }
+
                     clearTimeout(settleTimer);
                     openInbox();
                 }
@@ -725,10 +936,28 @@ class ClaudeCliEngine implements AgentRunner {
                     continue;
                 }
 
+                if (
+                    message.type === 'assistant'
+                    && message.error === undefined
+                    && (message.parent_tool_use_id === null || message.parent_tool_use_id === undefined)
+                    && message.message.model !== undefined
+                    && !message.message.model.startsWith('<')
+                    && message.message.model !== latestModel
+                ) {
+                    latestModel = message.message.model;
+                    yield { type: 'runtime', model: latestModel };
+                }
+
                 const usedTokens = contextTokensOf(message);
 
                 if (usedTokens !== undefined) {
                     latestContextTokens = usedTokens;
+                }
+
+                const reportedWindow = contextWindowOf(message, latestModel);
+
+                if (reportedWindow !== undefined) {
+                    latestContextWindow = reportedWindow;
                 }
 
                 const isPausedResult = message.type === 'result' && pause.isPending;
@@ -753,7 +982,7 @@ class ClaudeCliEngine implements AgentRunner {
                 const turnEvents = agentEvents.map((agentEvent) => {
                     const resetEvent = withResetsAt(agentEvent, latestResetsAt);
 
-                    return withContextTokens(resetEvent, latestContextTokens);
+                    return withContextTokens(resetEvent, latestContextTokens, latestContextWindow);
                 });
 
                 yield* turnEvents;

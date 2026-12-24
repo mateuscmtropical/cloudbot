@@ -16,10 +16,18 @@ const AI_MEMORY_HOST = '127.0.0.1';
 const AI_MEMORY_PATH = '/usr/local/bin:/usr/bin:/bin';
 const PROBE_INTERVAL_MS = 500;
 const PROBE_TIMEOUT_MS = 1_000;
+// Bounded wait for a turn that starts right after a server restart, so it never hangs when ai-memory cannot start.
+const READY_WAIT_MS = 3_000;
 // A standard initialize request. The probe only checks that the server answers it.
 const INITIALIZE_BODY = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'cloudbot', version: '1.0.0' } } });
 
 type ProbeFunction = (url: string) => Promise<boolean>;
+type ReadyListener = (config: McpServerConfig) => void;
+
+interface WaitUntilReadyOptions {
+    timeoutMs?: number | undefined;
+    signal?: AbortSignal | undefined;
+}
 
 interface AiMemoryServiceOptions {
     binaryPath: string;
@@ -29,6 +37,7 @@ interface AiMemoryServiceOptions {
     // Tests inject fakes here. Production spawns the binary.
     spawnFunction?: DesktopSpawnFunction | undefined;
     probe?: ProbeFunction | undefined;
+    probeTimeoutMs?: number | undefined;
     log?: ((message: string) => void) | undefined;
 }
 
@@ -72,8 +81,9 @@ async function probeAiMemory(url: string): Promise<boolean> {
         });
         const isUp = response.ok;
 
-        // A stream answer may never end, so its body is dropped rather than read.
-        await response.body?.cancel();
+        // A stream answer may never end, so its body is dropped without blocking readiness.
+        void response.body?.cancel()
+            .catch(() => undefined);
 
         return isUp;
     } catch {
@@ -82,18 +92,53 @@ async function probeAiMemory(url: string): Promise<boolean> {
     }
 }
 
-// Runs the memory server beside the server process. The restart loop is the one the desktop uses. A turn gets the server
-// only after it answers, so no turn waits for it.
+// Guards every probe call with a hard timeout and catches rejections so a stuck or throwing probe never stalls polling.
+function runBoundedProbe(probe: ProbeFunction, url: string, timeoutMs: number): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+        let isSettled = false;
+        const finish = (isUp: boolean): void => {
+            if (isSettled) {
+                return;
+            }
+
+            isSettled = true;
+            clearTimeout(timer);
+            resolve(isUp);
+        };
+        const timer = setTimeout(() => {
+            finish(false);
+        }, timeoutMs);
+
+        timer.unref();
+        Promise.resolve()
+            .then(() => probe(url))
+            .then(
+                (isUp) => {
+                    finish(isUp);
+                },
+                () => {
+                    finish(false);
+                },
+            );
+    });
+}
+
+// Runs the memory server beside the server process. The restart loop is the one the desktop uses. Turns can wait briefly
+// for readiness right after a restart and live CLI processes can attach once readiness arrives later.
 class AiMemoryService {
     private readonly url: string;
     private readonly probe: ProbeFunction;
+    private readonly probeTimeoutMs: number;
     private readonly spawnFunction: DesktopSpawnFunction;
     private readonly supervisor: DesktopSupervisor;
     private readonly folder: string;
     private readonly configPath: string;
     private readonly log: (message: string) => void;
+    private readonly readyListeners = new Set<ReadyListener>();
+    private readonly stopWaiters = new Set<() => void>();
     private child: ChildProcess | undefined;
     private pollTimer: NodeJS.Timeout | undefined;
+    private isStarted = false;
     private isListening = false;
 
     constructor(options: AiMemoryServiceOptions) {
@@ -104,6 +149,7 @@ class AiMemoryService {
         this.configPath = configPath;
         this.url = memoryUrl(port);
         this.probe = options.probe ?? probeAiMemory;
+        this.probeTimeoutMs = options.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
         this.spawnFunction = options.spawnFunction ?? spawnAiMemory(options.folder);
         this.log = options.log ?? console.error;
         this.supervisor = new DesktopSupervisor({
@@ -123,18 +169,17 @@ class AiMemoryService {
             return;
         }
 
+        this.isStarted = true;
         this.supervisor.start();
     }
 
     stop(): void {
+        this.isStarted = false;
         this.supervisor.stop();
         this.child = undefined;
         this.isListening = false;
-
-        if (this.pollTimer !== undefined) {
-            clearTimeout(this.pollTimer);
-            this.pollTimer = undefined;
-        }
+        this.clearPollTimer();
+        this.releaseWaiters();
     }
 
     // The entry for a turn's MCP config, or undefined while the server does not answer.
@@ -142,17 +187,127 @@ class AiMemoryService {
         return this.isListening ? { type: 'http', url: this.url } : undefined;
     }
 
+    // Waits up to a short bounded timeout for ai-memory to answer after a start or restart.
+    waitUntilReady(options: WaitUntilReadyOptions = {}): Promise<McpServerConfig | undefined> {
+        const current = this.serverConfig();
+
+        if (current !== undefined) {
+            return Promise.resolve(current);
+        }
+
+        const signal = options.signal;
+
+        if (!this.isStarted || signal?.aborted === true) {
+            return Promise.resolve(undefined);
+        }
+
+        const timeoutMs = options.timeoutMs ?? READY_WAIT_MS;
+
+        if (timeoutMs <= 0) {
+            return Promise.resolve(undefined);
+        }
+
+        return new Promise<McpServerConfig | undefined>((resolve) => {
+            let isSettled = false;
+            const settle = (config: McpServerConfig | undefined): void => {
+                if (isSettled) {
+                    return;
+                }
+
+                isSettled = true;
+                clearTimeout(timer);
+                unsubscribe();
+                this.stopWaiters.delete(onStop);
+                signal?.removeEventListener('abort', onAbort);
+                resolve(config);
+            };
+            const onStop = (): void => {
+                settle(undefined);
+            };
+            const onAbort = (): void => {
+                settle(undefined);
+            };
+            const unsubscribe = this.onReady((config) => {
+                settle(config);
+            });
+            const timer = setTimeout(() => {
+                const latest = this.serverConfig();
+
+                settle(latest);
+            }, timeoutMs);
+
+            timer.unref();
+            this.stopWaiters.add(onStop);
+            signal?.addEventListener('abort', onAbort, { once: true });
+        });
+    }
+
+    // Notifies listeners whenever ai-memory finishes starting and answers initialize.
+    onReady(listener: ReadyListener): () => void {
+        this.readyListeners.add(listener);
+
+        return () => {
+            this.readyListeners.delete(listener);
+        };
+    }
+
+    private clearPollTimer(): void {
+        if (this.pollTimer !== undefined) {
+            clearTimeout(this.pollTimer);
+            this.pollTimer = undefined;
+        }
+    }
+
+    private releaseWaiters(): void {
+        const waiters = [...this.stopWaiters];
+
+        this.stopWaiters.clear();
+        waiters.forEach((waiter) => {
+            waiter();
+        });
+    }
+
+    private notifyReady(): void {
+        const config = this.serverConfig();
+
+        if (config === undefined) {
+            return;
+        }
+
+        const listeners = [...this.readyListeners];
+
+        listeners.forEach((listener) => {
+            try {
+                listener(config);
+            } catch {
+                // One listener failing must not stop other turns from hearing that memory is ready.
+            }
+        });
+    }
+
+    private markChildEnded(child: ChildProcess): void {
+        // A child that was already replaced or stopped leaves the state to the newer one.
+        if (this.child === child) {
+            this.child = undefined;
+            this.isListening = false;
+            this.clearPollTimer();
+        }
+    }
+
     private spawnServer(command: string, args: string[]): ChildProcess {
         const child = this.spawnFunction(command, args);
 
+        this.clearPollTimer();
         this.child = child;
         this.isListening = false;
         child.once('exit', () => {
-            // A child that was already replaced or stopped leaves the state to the newer one.
-            if (this.child === child) {
-                this.child = undefined;
-                this.isListening = false;
-            }
+            this.markChildEnded(child);
+        });
+        child.once('close', () => {
+            this.markChildEnded(child);
+        });
+        child.once('error', () => {
+            this.markChildEnded(child);
         });
         this.pollUntilListening(child);
 
@@ -161,19 +316,27 @@ class AiMemoryService {
 
     // Asks the server each interval until it answers. A child that exited or was replaced is not asked again.
     private pollUntilListening(child: ChildProcess): void {
-        void this.probe(this.url)
+        if (this.child !== child) {
+            return;
+        }
+
+        void runBoundedProbe(this.probe, this.url, this.probeTimeoutMs)
             .then((isUp) => {
                 if (this.child !== child) {
                     return;
                 }
 
                 if (isUp) {
+                    this.clearPollTimer();
                     this.isListening = true;
+                    this.notifyReady();
 
                     return;
                 }
 
+                this.clearPollTimer();
                 this.pollTimer = setTimeout(() => {
+                    this.pollTimer = undefined;
                     this.pollUntilListening(child);
                 }, PROBE_INTERVAL_MS);
                 this.pollTimer.unref();
@@ -201,5 +364,5 @@ function createAiMemoryService(options: { isEnabled: boolean; dataDir: string; b
     return new AiMemoryService({ binaryPath, folder });
 }
 
-export { AI_MEMORY_BINARY_PATH, AI_MEMORY_PORT, AiMemoryService, buildAiMemoryArguments, createAiMemoryService, renderAiMemoryConfig };
-export type { AiMemoryServiceOptions, ProbeFunction };
+export { AI_MEMORY_BINARY_PATH, AI_MEMORY_PORT, AiMemoryService, READY_WAIT_MS, buildAiMemoryArguments, createAiMemoryService, renderAiMemoryConfig };
+export type { AiMemoryServiceOptions, ProbeFunction, ReadyListener, WaitUntilReadyOptions };

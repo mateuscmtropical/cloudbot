@@ -1,7 +1,7 @@
 import { Suspense, createElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 
-import type { BotSummary, ChatMessage, ChatPersonCredentialsEvent, ChatWebhookUrlEvent, RunningSubagent } from '../../shared/chatTypes.ts';
+import type { BotSummary, ChatContextUsage, ChatMessage, ChatPersonCredentialsEvent, ChatWebhookUrlEvent, RunningBackgroundTask, RunningSubagent } from '../../shared/chatTypes.ts';
 import type { SlashCommandSummary } from '../../shared/providerTypes.ts';
 import { nextTap } from '../doubleTap.ts';
 import type { Tap } from '../doubleTap.ts';
@@ -15,6 +15,7 @@ import { sentMessageTexts } from '../sentHistory.ts';
 import { BUBBLE_DELAY_MS, isThinkingBubbleShown } from '../thinkingBubble.ts';
 import { useDelayedFlag } from '../useDelayedFlag.ts';
 import { BackgroundWorkBar } from './BackgroundWorkBar.tsx';
+import type { StopTaskTarget } from './BackgroundWorkBar.tsx';
 import { CloudMascot } from './CloudMascot.tsx';
 import { Composer } from './Composer.tsx';
 import { DraftBubble } from './DraftBubble.tsx';
@@ -88,9 +89,13 @@ interface ConversationViewProps {
     onStop: () => void;
     // What the bot does in the background, and how to end it. The bot can be talked to meanwhile.
     backgroundTasks?: string[] | undefined;
+    backgroundTaskItems?: RunningBackgroundTask[] | undefined;
     // The subagents that work now, in the background or not.
     subagents?: RunningSubagent[] | undefined;
+    // Real context usage of the active chat after its last turn.
+    contextUsage?: ChatContextUsage | undefined;
     onStopBackgroundWork?: (() => void) | undefined;
+    onStopTask?: ((target: StopTaskTarget) => void) | undefined;
     onAttach: (files: File[]) => void;
     // Webhook URLs the bot just made for this bot. Each is shown until the owner hides it.
     webhookUrls?: ChatWebhookUrlEvent[] | undefined;
@@ -160,8 +165,11 @@ function ConversationView({
     onSend,
     onStop,
     backgroundTasks = [],
+    backgroundTaskItems,
     subagents = [],
+    contextUsage,
     onStopBackgroundWork,
+    onStopTask,
     onAttach,
     webhookUrls = [],
     onHideWebhookUrl,
@@ -203,6 +211,8 @@ function ConversationView({
     const [usageRequestId, setUsageRequestId] = useState(0);
     // Goes up when the owner picks another provider in the menu.
     const [pickedProviderCount, setPickedProviderCount] = useState(0);
+    // Goes up when the owner changes model or effort in the menu so the strip refreshes without flashing.
+    const [pickedModelCount, setPickedModelCount] = useState(0);
     const [isRenaming, setIsRenaming] = useState(false);
     const lastNameTapRef = useRef<Tap | undefined>(undefined);
     const [shownBotId, setShownBotId] = useState(bot?.id);
@@ -501,9 +511,13 @@ function ConversationView({
                                             isOpen={isOptionsOpen}
                                             changeCount={providerChangeCount}
                                             usageRequestId={usageRequestId}
+                                            contextUsage={contextUsage}
                                             onOpenSetupChat={onOpenSetupChat}
                                             onProviderChanged={() => {
                                                 setPickedProviderCount(count => count + 1);
+                                            }}
+                                            onModelChanged={() => {
+                                                setPickedModelCount(count => count + 1);
                                             }}
                                             onClose={close}
                                         />
@@ -582,7 +596,17 @@ function ConversationView({
                     ? <ThinkingBubble activeToolName={activeToolName} mascotColor={bot.mascotColor} mascotShape={bot.mascotShape} />
                     : null}
             </div>
-            {onStopBackgroundWork === undefined ? null : <BackgroundWorkBar tasks={backgroundTasks} subagents={subagents} onStop={onStopBackgroundWork} />}
+            {onStopBackgroundWork === undefined
+                ? null
+                : (
+                        <BackgroundWorkBar
+                            tasks={backgroundTasks}
+                            taskItems={backgroundTaskItems}
+                            subagents={subagents}
+                            onStop={onStopBackgroundWork}
+                            onStopTask={onStopTask}
+                        />
+                    )}
             <Composer
                 botName={botName}
                 isRunning={isRunning}
@@ -605,6 +629,7 @@ function ConversationView({
                             botId={bot.id}
                             isRunning={isRunning}
                             changeCount={providerChangeCount + pickedProviderCount}
+                            refreshCount={pickedModelCount}
                             onOpen={() => {
                                 setIsMenuOpen(true);
                                 setUsageRequestId(requestId => requestId + 1);

@@ -1,4 +1,4 @@
-import type { RunningSubagent } from '../../shared/chatTypes.ts';
+import type { RunningBackgroundTask, RunningSubagent } from '../../shared/chatTypes.ts';
 
 interface TextDeltaEvent {
     type: 'text_delta';
@@ -31,12 +31,21 @@ interface SessionEvent {
     model?: string;
 }
 
+// Live model or effort reported by the CLI during a turn (for example after a runtime switch or assistant message).
+interface RuntimeEvent {
+    type: 'runtime';
+    model?: string | undefined;
+    effort?: string | null | undefined;
+}
+
 interface TurnFinishedEvent {
     type: 'turn_finished';
     costUsd?: number;
     durationMs?: number;
     // The input tokens of the last model call of the turn, which is the size of the context at that call.
     contextTokens?: number;
+    // The context window size reported by the provider CLI for the turn's model.
+    contextWindow?: number;
 }
 
 interface TurnErrorEvent {
@@ -76,6 +85,8 @@ interface BackgroundWorkEvent {
     type: 'background_work';
     // The background work that is no subagent.
     tasks: string[];
+    // Structured background tasks with ids, start times and optional live metadata.
+    taskItems?: RunningBackgroundTask[] | undefined;
     // An engine whose CLI does not report its subagents leaves this out.
     subagents?: RunningSubagent[] | undefined;
     isReplying: boolean;
@@ -92,6 +103,7 @@ type AgentEvent
         | ToolStartedEvent
         | ToolFinishedEvent
         | SessionEvent
+        | RuntimeEvent
         | TurnFinishedEvent
         | TurnErrorEvent
         | RateLimitEvent
@@ -105,6 +117,7 @@ export type {
     BackgroundWorkEvent,
     ImageEvent,
     RateLimitEvent,
+    RuntimeEvent,
     SessionEvent,
     TextDeltaEvent,
     TextEvent,
