@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { classifyToolCall } from './classifyToolCall.ts';
 import { createToolCallReviewer } from './createToolCallReviewer.ts';
@@ -16,11 +16,8 @@ describe('gallery approvals', () => {
             .toBe('always-ask');
     });
 
-    it('takes the install and share cards from the stores, and the review model only decides whether the card shows', async () => {
-        const askModel = vi.fn(() => Promise.resolve('{}'));
+    it('takes the install and share cards from the stores', async () => {
         const reviewer = createToolCallReviewer({
-            askModel,
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
             describeGalleryInstall: () => Promise.resolve({ decision: 'ask', summary: 'Install card.', detail: 'Name: "Ana"' }),
             describeGalleryShare: () => Promise.resolve({ decision: 'ask', summary: 'Share card.', detail: 'File: templates/ana.json' }),
         });
@@ -37,8 +34,6 @@ describe('gallery approvals', () => {
 
     it('refuses a gallery change when its card cannot be built', async () => {
         const reviewer = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
         });
         const verdict = await reviewer('bot-1', { toolName: 'mcp__cloudbot__gallery_share', input: {} }, new AbortController().signal);
 

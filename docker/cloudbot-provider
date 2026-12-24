@@ -7,8 +7,8 @@ set -eu
 provider="${1:-}"
 action="${2:-}"
 
-if [ "$#" -ne 2 ] || { [ "$action" != "acp" ] && [ "$action" != "acp-key-zen" ] && [ "$action" != "acp-key-go" ] && [ "$action" != "login" ] && [ "$action" != "status" ] && [ "$action" != "usage" ] && [ "$action" != "agy" ] && [ "$action" != "agy-review" ] && [ "$action" != "models" ] && [ "$action" != "commands" ]; }; then
-    echo "cloudbot-provider takes a provider and acp, an API-key action, agy, agy-review, commands, login, models, status or usage." >&2
+if [ "$#" -ne 2 ] || { [ "$action" != "acp" ] && [ "$action" != "acp-key-zen" ] && [ "$action" != "acp-key-go" ] && [ "$action" != "login" ] && [ "$action" != "status" ] && [ "$action" != "usage" ] && [ "$action" != "agy" ] && [ "$action" != "models" ] && [ "$action" != "commands" ]; }; then
+    echo "cloudbot-provider takes a provider and acp, an API-key action, agy, commands, login, models, status or usage." >&2
     exit 2
 fi
 
@@ -121,20 +121,6 @@ case "$provider:$action" in
         # A conversation compacts at this many tokens, as with the other CLIs. A model with a smaller window compacts earlier.
         export AGY_CLI_AUTO_COMPACT_OVERRIDE=400000
         exec /usr/local/bin/agy --input-format stream-json --output-format stream-json --print-timeout 0 "$@"
-        ;;
-    # The tool call review when Claude is not signed in. The hook gets no review address, so it refuses every tool and
-    # the model can only answer in text. Only a model slug is taken from the server.
-    gemini:agy-review)
-        unset CLOUDBOT_AGY_REVIEW_URL CLOUDBOT_TOOLS_TOKEN CLOUDBOT_AGY_CONVERSATION CLOUDBOT_AI_MEMORY_URL
-        mkdir -p "$HOME/.gemini/config"
-        printf '%s\n' '{"cloudbot-review":{"PreToolUse":[{"matcher":"","hooks":[{"type":"command","command":"/usr/local/bin/node /usr/local/lib/cloudbot/agy-hook.js","timeout":3900}]}]}}' > "$HOME/.gemini/config/hooks.json"
-        set --
-        case "${CLOUDBOT_AGY_MODEL:-}" in
-            '') ;;
-            *[!a-z0-9.-]*) ;;
-            *) set -- --model "$CLOUDBOT_AGY_MODEL" ;;
-        esac
-        exec /usr/local/bin/agy --input-format stream-json --output-format stream-json --print-timeout 60s --disable-slash-commands --mode plan "$@"
         ;;
     # Copilot has no auto mode for ACP, so auto allows file edits and keeps asking about commands.
     copilot:acp)

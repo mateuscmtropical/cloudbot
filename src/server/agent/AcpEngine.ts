@@ -16,7 +16,7 @@ import { AI_MEMORY_SERVER_NAME, normalizeAiMemoryToolCall } from '../../shared/a
 import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 import { prepareAgentWorkspace } from './prepareAgentWorkspace.ts';
 import { readAcpModelCatalog } from './readAcpModelCatalog.ts';
-import { namesProtectedFolder, readRecord, readString, toReviewedCall } from './reviewAcpCall.ts';
+import { readRecord, readString, toReviewedCall } from './reviewAcpCall.ts';
 import type { AcpToolCall } from './reviewAcpCall.ts';
 import { childPath } from '../childEnvironment.ts';
 import { readCliCommands, readCommandName } from '../providers/cliCommands.ts';
@@ -31,9 +31,6 @@ interface AcpEngineOptions {
     args: string[];
     // The HOME of the agent for a bot. CloudBot owns the folder, and the agent keeps its sign-in and config there.
     homeFor: (botId: string) => string;
-    // Folders the agent loads its sign-in and config from, as absolute paths or folder names such as .gemini. A question
-    // that names one is refused without a review, since a write there could run a program without a review next turn.
-    protectedFolders?: string[] | undefined;
     // The session mode that asks before each tool, for an agent whose default mode accepts some calls by itself.
     askModeId?: string | undefined;
     // The session modes of the owner's other choices, for a CLI that takes them over ACP. Others read CLOUDBOT_PERMISSION_MODE in docker/cloudbot-provider.
@@ -277,7 +274,6 @@ class AcpEngine implements AgentRunner {
                     disallowedTools: request.disallowedTools,
                     offersPromptTool: false,
                     reviewsEachCall: true,
-                    protectedFolders: this.options.protectedFolders,
                 });
 
         try {
@@ -471,7 +467,6 @@ class AcpEngine implements AgentRunner {
             }
 
             const isOverLimit = request.maxSteps !== undefined && permissionCount > request.maxSteps;
-            const isProtected = namesProtectedFolder(toolCall, this.options.protectedFolders ?? []);
             const baseReviewed = toReviewedCall(toolCall);
             const memoryCall = hasMemoryServer && baseReviewed.toolName.startsWith('acp__')
                 ? readAcpMemoryToolCall(toolCall)
@@ -483,10 +478,9 @@ class AcpEngine implements AgentRunner {
 
                 return withTimeout(reviewing, this.options.reviewTimeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS, { isAllowed: false, reason: REVIEW_FAILED_REASON });
             };
-            const refusal = isOverLimit ? 'The step limit was reached.' : 'This call names a folder that holds the sign-in or config of the agent.';
             const ownToolNames = (request.tools ?? []).map(tool => tool.name);
             const isOwnTool = reviewed.toolName.startsWith('acp__') && isOwnToolCall(toolCall, ownToolNames);
-            const decision: ToolCallDecision = isOverLimit || isProtected ? { isAllowed: false, reason: refusal } : isOwnTool ? { isAllowed: true } : await review();
+            const decision: ToolCallDecision = isOverLimit ? { isAllowed: false, reason: 'The step limit was reached.' } : isOwnTool ? { isAllowed: true } : await review();
             const optionId = pickOption(options, decision.isAllowed && !request.abortSignal.aborted);
 
             // Without a matching option the question is cancelled, which the agent treats as a refusal.
@@ -987,5 +981,5 @@ class AcpEngine implements AgentRunner {
     }
 }
 
-export { AcpEngine, namesProtectedFolder, readAcpMemoryToolCall, toReviewedCall };
+export { AcpEngine, readAcpMemoryToolCall, toReviewedCall };
 export type { AcpEngineOptions, AcpLaunch };

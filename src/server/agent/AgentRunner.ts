@@ -28,6 +28,8 @@ interface TurnImage {
 interface ToolCall {
     toolName: string;
     input: unknown;
+    // The CLI did not ask about this call. The hook of agy sends every call, so in Auto only the calls that always ask get a card.
+    isUnasked?: true;
 }
 
 // isAllowed false refuses the call. The reason goes to the model.

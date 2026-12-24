@@ -41,8 +41,6 @@ interface LoopbackTurnGrant {
     readOwnToolCall?: ((toolName: string, input: unknown) => OwnToolCall | undefined) | undefined;
     // False in Auto and YOLO: the CLI judges its own tools there, so CloudBot does not make it ask about each one.
     asksEachBuiltIn?: boolean | undefined;
-    // Extra folders protected for this turn when reviewing shell-started agy calls.
-    protectedFolders?: string[] | undefined;
 }
 
 interface OwnToolCall {
@@ -87,8 +85,6 @@ interface LoopbackServerOptions {
     // Set when a second user runs the CLI. The turn root is then created with mode 2710, and each turn folder with 2750.
     // Files get 0640. The root must be owned by the server user with the group of that second user.
     agentReadable?: boolean | undefined;
-    // Folders that hold provider sign-in, hooks or config. Shell-started agy calls naming one are refused before review.
-    protectedFolders?: string[] | undefined;
 }
 
 // What the CLI reported for one tool use, and what became of it. Each tool use gets one decision and one run at most.
@@ -112,7 +108,6 @@ interface TurnState {
     folder: string;
     fileMode: number;
     reviewToken: string;
-    protectedFolders: string[];
     isReleased: boolean;
     controller: AbortController;
 }
@@ -657,15 +652,7 @@ async function answerAgyReview(serverName: string, turn: TurnState, body: string
         return;
     }
 
-    const prepared = prepareAgyReviewCall(parsedBody.data.tool_name, parsedBody.data.input ?? {}, turn.protectedFolders, serverName);
-
-    if ('refusal' in prepared) {
-        writeJson(response, 200, { behavior: 'deny', message: prepared.refusal, decision: 'deny', reason: prepared.refusal });
-
-        return;
-    }
-
-    const call = prepared.call;
+    const call = prepareAgyReviewCall(parsedBody.data.tool_name, parsedBody.data.input ?? {}, serverName);
 
     if (turn.grant.disallowedTools?.includes(call.toolName) === true || turn.grant.disallowedTools?.includes(parsedBody.data.tool_name) === true) {
         writeJson(response, 200, { behavior: 'deny', message: BLOCKED_REASON, decision: 'deny', reason: BLOCKED_REASON });
@@ -695,7 +682,7 @@ async function answerAgyReview(serverName: string, turn: TurnState, body: string
     }
 
     const reviewSignal = AbortSignal.any([turn.controller.signal, disconnectController.signal]);
-    const decision = await decideCall(turn.grant.reviewToolCall, call, reviewSignal);
+    const decision = await decideCall(turn.grant.reviewToolCall, { ...call, isUnasked: true }, reviewSignal);
 
     response.off('close', onClose);
 
@@ -875,8 +862,7 @@ async function startLoopbackToolServer(serverName: string, options: LoopbackServ
             const folder = mkdtempSync(folderPrefix);
             const mcpConfigPath = join(folder, 'mcp.json');
             const settingsPath = join(folder, 'settings.json');
-            const protectedFolders = [...(options.protectedFolders ?? []), ...(grant.protectedFolders ?? []), folder];
-            const state: TurnState = { grant, calls: new Map(), refusedCalls: new Set(), preApprovedCalls: [], folder, fileMode, reviewToken, protectedFolders, isReleased: false, controller: new AbortController() };
+            const state: TurnState = { grant, calls: new Map(), refusedCalls: new Set(), preApprovedCalls: [], folder, fileMode, reviewToken, isReleased: false, controller: new AbortController() };
             const headers = { Authorization: `Bearer ${token}` };
             const loopbackServer = { [serverName]: { type: 'http', url: `${baseUrl}/mcp`, headers, timeout: OWNER_CALL_TIMEOUT_MS } };
             const remoteNames = Object.keys(grant.remoteServers ?? {});

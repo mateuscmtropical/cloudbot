@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -30,7 +30,6 @@ function makeContext(decide: (call: ToolCall) => ToolCallDecision, items: CodexT
         findItem: itemId => items.find(item => item.id === itemId),
         timeoutMs: 1000,
         workspaceDir: WORKSPACE_DIR,
-        codexHome: CODEX_HOME,
         hasStepsLeft: () => true,
     };
 }
@@ -153,89 +152,17 @@ describe('answerCodexRequest', () => {
             .toEqual([]);
     });
 
-    it('declines a command that names the Codex home or a project .codex folder without a review', async () => {
-        const context = makeContext(allow);
-        const requests = [
-            commandRequest(`/bin/bash -lc 'cat ${join(CODEX_HOME, 'auth.json')}'`),
-            commandRequest(`/bin/bash -lc 'cat ${join(WORKSPACE_DIR, '.codex', 'config.toml')}'`),
-            commandRequest('cat .codex/config.toml'),
-            commandRequest('/bin/bash -lc \'cat config.toml\'', 'command', { cwd: join(WORKSPACE_DIR, '.codex') }),
-        ];
+    it('leaves a command and a file change that name a Codex folder to the review', async () => {
+        const item: CodexFileChangeItem = { type: 'fileChange', id: 'project', status: 'inProgress', changes: [{ path: '.codex/config.toml', kind: { type: 'add' }, diff: 'x\n' }] };
+        const context = makeContext(allow, [item]);
 
-        const answers = await Promise.all(requests.map(params => answerCodexRequest('item/commandExecution/requestApproval', params, context)));
+        const command = await answerCodexRequest('item/commandExecution/requestApproval', commandRequest('cat .codex/config.toml'), context);
+        const patch = await answerCodexRequest('item/fileChange/requestApproval', { itemId: 'project' }, context);
 
-        expect(answers)
-            .toEqual([{ result: { decision: 'decline' } }, { result: { decision: 'decline' } }, { result: { decision: 'decline' } }, { result: { decision: 'decline' } }]);
-        // The floor runs before the review, so a command that names these folders never reaches it.
-        expect(context.calls)
-            .toEqual([]);
-    });
-
-    it('declines a file change inside the Codex home or a project .codex folder without a review', async () => {
-        const items: CodexFileChangeItem[] = [
-            { type: 'fileChange', id: 'home', status: 'inProgress', changes: [{ path: join(CODEX_HOME, 'config.toml'), kind: { type: 'update', move_path: null }, diff: '-a\n+b\n' }] },
-            { type: 'fileChange', id: 'move', status: 'inProgress', changes: [{ path: join(WORKSPACE_DIR, 'safe.txt'), kind: { type: 'update', move_path: join(CODEX_HOME, 'auth.json') }, diff: '-a\n+b\n' }] },
-            { type: 'fileChange', id: 'project', status: 'inProgress', changes: [{ path: join(WORKSPACE_DIR, '.codex', 'config.toml'), kind: { type: 'add' }, diff: 'x\n' }] },
-            { type: 'fileChange', id: 'relative', status: 'inProgress', changes: [{ path: 'src/../.codex/config.toml', kind: { type: 'add' }, diff: 'x\n' }] },
-        ];
-        const context = makeContext(allow, items);
-
-        const answers = await Promise.all(items.map(item => answerCodexRequest('item/fileChange/requestApproval', { itemId: item.id }, context)));
-
-        expect(answers)
-            .toEqual([{ result: { decision: 'decline' } }, { result: { decision: 'decline' } }, { result: { decision: 'decline' } }, { result: { decision: 'decline' } }]);
-        expect(context.calls)
-            .toEqual([]);
-    });
-
-    it.skipIf(process.platform === 'win32')('declines a file change that reaches the Codex home through a symlink', async () => {
-        const folder = mkdtempSync(join(tmpdir(), 'cloudbot-codex-link-'));
-        const workspace = join(folder, 'work');
-        const codexHome = join(folder, 'codex-home');
-
-        mkdirSync(workspace);
-        mkdirSync(codexHome);
-        symlinkSync(codexHome, join(workspace, 'link'), 'dir');
-
-        const item: CodexFileChangeItem = {
-            type: 'fileChange',
-            id: 'link',
-            status: 'inProgress',
-            changes: [{ path: join(workspace, 'link', 'config.toml'), kind: { type: 'add' }, diff: 'x\n' }],
-        };
-        const context = { ...makeContext(allow, [item]), workspaceDir: workspace, codexHome };
-
-        const answer = await answerCodexRequest('item/fileChange/requestApproval', { itemId: 'link' }, context);
-
-        expect(answer)
-            .toEqual({ result: { decision: 'decline' } });
-        expect(context.calls)
-            .toEqual([]);
-    });
-
-    it.skipIf(process.platform === 'win32')('declines a file change whose real path cannot be read', async () => {
-        const folder = mkdtempSync(join(tmpdir(), 'cloudbot-codex-link-'));
-        const workspace = join(folder, 'work');
-        const codexHome = join(folder, 'codex-home');
-
-        mkdirSync(workspace);
-        mkdirSync(codexHome);
-        symlinkSync(join(codexHome, 'missing.toml'), join(workspace, 'broken.toml'), 'file');
-
-        const item: CodexFileChangeItem = {
-            type: 'fileChange',
-            id: 'broken',
-            status: 'inProgress',
-            changes: [{ path: join(workspace, 'broken.toml'), kind: { type: 'add' }, diff: 'x\n' }],
-        };
-        const context = { ...makeContext(allow, [item]), workspaceDir: workspace, codexHome };
-
-        const answer = await answerCodexRequest('item/fileChange/requestApproval', { itemId: 'broken' }, context);
-
-        expect(answer)
-            .toEqual({ result: { decision: 'decline' } });
-        expect(context.calls)
-            .toEqual([]);
+        expect([command, patch])
+            .toEqual([{ result: { decision: 'accept' } }, { result: { decision: 'accept' } }]);
+        expect(context.calls.map(call => call.toolName))
+            .toEqual(['Bash', 'Write']);
     });
 
     it('shows the folder of a command that runs outside the workspace', async () => {

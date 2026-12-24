@@ -4,7 +4,7 @@ import { EMAIL_SEND_TOOL_FULL_NAME, EMAIL_SETUP_TOOL_FULL_NAME } from '../email/
 
 const GITHUB_WRITE_TOOL_NAME = 'github_write';
 
-// owner-only always waits for the owner. always-ask waits unless the review sees that the owner asked for it.
+// owner-only and always-ask wait for the owner in auto and ask modes; owner-only is elevated.
 type ToolCallClass = 'skip' | 'owner-only' | 'always-ask' | 'review';
 
 // Tools that only read, look, hand a result to the owner or edit the bot's own profile, which the owner asks for in the chat. They never need a review.
@@ -264,7 +264,7 @@ function classifyToolCall(call: ToolCall): ToolCallClass {
         return 'always-ask';
     }
 
-    // Built in tools and the bot's own tools are judged by the reviewer, which reads their input.
+    // Built-in tools and the bot's own tools are class review: bot-own tools run, others ask in auto and ask modes.
     if (!call.toolName.startsWith('mcp__') || call.toolName.startsWith(OWN_TOOL_PREFIX)) {
         return 'review';
     }

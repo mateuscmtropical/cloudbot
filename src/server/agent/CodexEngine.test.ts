@@ -537,25 +537,6 @@ describe('CodexEngine', () => {
             .toMatchObject({ result: { decision: 'accept' } });
     });
 
-    it('declines a patch inside the Codex home without a review', async () => {
-        const review = vi.fn((): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: true }));
-        const { engine, servers, home } = makeEngine((server) => {
-            server.say({ method: 'item/started', params: { item: { type: 'fileChange', id: 'call_2', status: 'inProgress', changes: [{ path: join(home, 'config.toml'), kind: { type: 'add' }, diff: 'x' }] } } });
-            server.say({ id: 'approval-1', method: 'item/fileChange/requestApproval', params: { itemId: 'call_2', reason: null, grantRoot: null } });
-            setTimeout(() => {
-                completeTurn(server);
-            }, 20);
-        });
-
-        await collect(engine.runTurn(makeRequest({ reviewToolCall: review })));
-        const answer = servers[0]?.sent.find(message => (message as { id?: unknown }).id === 'approval-1');
-
-        expect(review)
-            .not.toHaveBeenCalled();
-        expect(answer)
-            .toMatchObject({ result: { decision: 'decline' } });
-    });
-
     it('declines every call when the turn has no review', async () => {
         const { engine, servers } = makeEngine((server) => {
             server.say({ id: 'approval-1', method: 'item/commandExecution/requestApproval', params: { kind: 'command', itemId: 'call_1', command: 'ls' } });

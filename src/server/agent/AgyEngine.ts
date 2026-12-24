@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 
 import { z } from 'zod/v4';
 
-import { namesProtectedFolder, toReviewedCall } from './AcpEngine.ts';
+import { toReviewedCall } from './AcpEngine.ts';
 import type { AcpLaunch } from './AcpEngine.ts';
 import type { AgentEvent } from './AgentEvent.ts';
 import { childPath } from '../childEnvironment.ts';
@@ -13,7 +13,7 @@ import { AI_MEMORY_SERVER_NAME, AI_MEMORY_URL_ENV, normalizeAiMemoryToolCall } f
 import { PROFILE_SERVER_NAME } from './createProfileToolServer.ts';
 import { prepareAgentWorkspace } from './prepareAgentWorkspace.ts';
 import { toAgyModel } from './readAgyModelCatalog.ts';
-import { AGY_PROTECTED_REASON, readRecord, readString, toAgyCall } from './reviewAgyCall.ts';
+import { readRecord, readString, toAgyCall } from './reviewAgyCall.ts';
 import type { CliModelList } from '../providers/CliModelList.ts';
 
 interface AgyEngineOptions {
@@ -24,8 +24,6 @@ interface AgyEngineOptions {
     args: string[];
     launch: AcpLaunch;
     loopback: LoopbackToolServer;
-    // Folders agy loads its sign-in, hooks and config from. A call that names one is refused without a review.
-    protectedFolders: string[];
     // The models agy lists now. Without a list no model name is sent, and agy runs its own default.
     models?: Pick<CliModelList, 'read'> | undefined;
     // Reads the slash commands agy offers and keeps them for the message box.
@@ -66,13 +64,6 @@ interface AgyLine {
     result?: AgyResult;
 }
 
-// agy services that would act outside the turn or outside CloudBot, like its schedules, workflows, messages and
-// subagents, which run on their own. CloudBot refuses them, as it does the same Claude CLI services.
-const REFUSED_TOOLS = new Set([
-    'schedule', 'manage_task', 'run_workflow', 'send_message', 'manage_inbox', 'list_plugin_accounts', 'search_marketplace',
-    'define_subagent', 'invoke_subagent', 'manage_subagents', 'browser_subagent', 'delete_knowledge',
-]);
-const REFUSED_REASON = 'CloudBot does not allow this agy service. Use CloudBot routines and tools instead.';
 const MEMORY_UNAVAILABLE_REASON = 'The memory server is not enabled for this turn.';
 const REVIEW_FAILED_REASON = 'CloudBot could not review this call, so it was refused.';
 // agy prints this to stderr when it has no saved sign-in.
@@ -350,18 +341,8 @@ class AgyEngine implements AgentRunner {
             return review(call, signal);
         }
 
-        if (REFUSED_TOOLS.has(call.toolName)) {
-            return { isAllowed: false, reason: REFUSED_REASON };
-        }
-
         if (isOwnToolCall(call.toolName, call.input)) {
             return { isAllowed: true };
-        }
-
-        const agyCall = toAgyCall(call.toolName, call.input);
-
-        if (namesProtectedFolder(agyCall, this.options.protectedFolders)) {
-            return { isAllowed: false, reason: AGY_PROTECTED_REASON };
         }
 
         if (isMemoryServerCall(call.toolName, call.input)) {
@@ -376,9 +357,10 @@ class AgyEngine implements AgentRunner {
             }
         }
 
+        const agyCall = toAgyCall(call.toolName, call.input);
         const reviewed = toReviewedCall(agyCall);
 
-        return review(reviewed, signal);
+        return review({ ...reviewed, isUnasked: true }, signal);
     }
 
     private mapLine(line: string, textByStep: Map<number, string>): AgentEvent[] {

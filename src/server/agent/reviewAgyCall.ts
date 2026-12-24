@@ -1,9 +1,9 @@
 import type { ToolCall } from './AgentRunner.ts';
-import { namesProtectedFolder, toReviewedCall } from './reviewAcpCall.ts';
+import { toReviewedCall } from './reviewAcpCall.ts';
 import { classifyToolCall } from '../approvals/classifyToolCall.ts';
 
-// The kind of each agy tool, so the CloudBot rules check commands, paths and links the same way as for Claude.
-// Tools not listed are reviewed under their own name with all their arguments.
+// The kind of each agy tool, so the CloudBot rules classify commands, paths and links the same way as for Claude.
+// Tools not listed are classified under their own name with all their arguments.
 const AGY_KINDS = new Map<string, string>([
     ['run_command', 'execute'],
     ['send_command_input', 'execute'],
@@ -23,7 +23,6 @@ const AGY_KINDS = new Map<string, string>([
     ['read_url_content', 'fetch'],
 ]);
 
-const AGY_PROTECTED_REASON = 'This call names a folder that holds the agent sign-in or config, so it was refused.';
 // Plain server segment characters; combined with the __ check below so external servers cannot spoof internal prefixes.
 const SAFE_MCP_SEGMENT = /^[a-zA-Z0-9_-]+$/;
 const DEFAULT_PROFILE_SERVER_NAME = 'cloudbot';
@@ -80,24 +79,18 @@ function toExternalMcpCall(name: string, args: unknown, internalServerName = DEF
     return { toolName: `mcp__${serverName}__${toolName}`, input: input.Arguments ?? input.arguments ?? {} };
 }
 
-// Converts an agy hook call into the ToolCall CloudBot reviews, failing closed on protected folders and ensuring
-// unclassified tool names cannot collide with skipped CloudBot or Claude tool names.
+// Converts an agy hook call into the ToolCall CloudBot reviews, ensuring unclassified tool names cannot collide
+// with skipped CloudBot or Claude tool names.
 function prepareAgyReviewCall(
     name: string,
     args: unknown,
-    protectedFolders: string[],
     internalServerName = DEFAULT_PROFILE_SERVER_NAME,
-): { call: ToolCall } | { refusal: string } {
+): ToolCall {
     const agyCall = toAgyCall(name, args);
-
-    if (namesProtectedFolder(agyCall, protectedFolders)) {
-        return { refusal: AGY_PROTECTED_REASON };
-    }
-
     const externalMcp = toExternalMcpCall(name, args, internalServerName);
 
     if (externalMcp !== undefined) {
-        return { call: externalMcp };
+        return externalMcp;
     }
 
     if (!AGY_KINDS.has(name)) {
@@ -106,15 +99,13 @@ function prepareAgyReviewCall(
         // Only tools explicitly classified in AGY_KINDS may map to a skipped read/search tool name. Any other agy tool
         // whose raw name collides with a skipped or internal mcp__ name is prefixed so it is always reviewed.
         if (name.startsWith('mcp__') || classifyToolCall(unclassified) === 'skip') {
-            return { call: { toolName: `agy:${name}`, input: unclassified.input } };
+            return { toolName: `agy:${name}`, input: unclassified.input };
         }
 
-        return { call: unclassified };
+        return unclassified;
     }
 
-    const reviewed = toReviewedCall(agyCall);
-
-    return { call: reviewed };
+    return toReviewedCall(agyCall);
 }
 
-export { AGY_PROTECTED_REASON, prepareAgyReviewCall, readRecord, readString, toAgyCall };
+export { prepareAgyReviewCall, readRecord, readString, toAgyCall };

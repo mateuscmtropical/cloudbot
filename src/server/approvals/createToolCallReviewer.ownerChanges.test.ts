@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { classifyToolCall } from './classifyToolCall.ts';
 import { createToolCallReviewer } from './createToolCallReviewer.ts';
@@ -29,8 +29,6 @@ describe('rule and delete approvals', () => {
 
     it('shows the kind and text of a new rule on the card', async () => {
         const reviewer = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
             describeRuleChange: (botId, input) => describeRuleChange(fakeRuleStore([]), botId, input),
         });
 
@@ -43,26 +41,8 @@ describe('rule and delete approvals', () => {
             .toEqual({ decision: 'ask', summary: 'Add a rule to this bot.', detail: 'Rule (allow): "Read the weather."' });
     });
 
-    it('shows the target and the whole text of a hand-off the review asks about', async () => {
-        const reviewer = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{"category":"other","decision":"ask","summary":"Send a task to Ben.","reason":""}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
-        });
-
-        const verdict = await reviewer('bot-1', {
-            toolName: 'mcp__cloudbot__bot_send',
-            input: { bot: 'Ben', text: 'Summarize the notes.' },
-        }, signal);
-
-        expect(verdict)
-            .toEqual({ decision: 'ask', summary: 'Send a task to Ben.', detail: 'Bot: Ben\n\nSummarize the notes.' });
-    });
-
-    it('lets a hand-off the review allows run without a card', async () => {
-        const reviewer = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{"category":"other","decision":"allow","summary":"","reason":""}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
-        });
+    it('lets a hand-off run without a card', async () => {
+        const reviewer = createToolCallReviewer();
 
         const verdict = await reviewer('bot-1', {
             toolName: 'mcp__cloudbot__bot_send',
@@ -71,36 +51,6 @@ describe('rule and delete approvals', () => {
 
         expect(verdict)
             .toEqual({ decision: 'allow' });
-    });
-
-    it('lets a hand-off run when the review files it as a message but allows it', async () => {
-        const reviewer = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{"category":"send_message","decision":"allow","summary":"","reason":""}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
-        });
-
-        const verdict = await reviewer('bot-1', {
-            toolName: 'mcp__cloudbot__bot_send',
-            input: { bot: 'Ben', text: 'Summarize the notes.' },
-        }, signal);
-
-        expect(verdict)
-            .toEqual({ decision: 'allow' });
-    });
-
-    it('still denies a hand-off that the review denies', async () => {
-        const reviewer = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{"category":"send_message","decision":"deny","summary":"","reason":"An owner rule forbids it."}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
-        });
-
-        const verdict = await reviewer('bot-1', {
-            toolName: 'mcp__cloudbot__bot_send',
-            input: { bot: 'Ben', text: 'Summarize the notes.' },
-        }, signal);
-
-        expect(verdict)
-            .toEqual({ decision: 'deny', reason: 'An owner rule forbids it.' });
     });
 
     it('denies a block rule with a tool name that is not valid', async () => {
@@ -136,8 +86,6 @@ describe('rule and delete approvals', () => {
             { ok: false as const, reason: 'This is the last bot, so it cannot be deleted.' },
         ];
         const reviewer = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
             describeBotDelete: () => Promise.resolve(checks[0]!),
         });
 
@@ -149,8 +97,6 @@ describe('rule and delete approvals', () => {
             .toEqual(expect.objectContaining({ summary: 'Delete the bot "Ana".' }));
 
         const refuser = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
             describeBotDelete: () => Promise.resolve(checks[1]!),
         });
 
@@ -161,10 +107,7 @@ describe('rule and delete approvals', () => {
     });
 
     it('refuses a rule change, a bot delete or a limit change when its card cannot be built', async () => {
-        const reviewer = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
-        });
+        const reviewer = createToolCallReviewer();
 
         const verdicts = await Promise.all([RULE_CHANGE, BOT_DELETE, LIMITS_SET].map(toolName => reviewer('bot-1', { toolName, input: {} }, signal)));
 
@@ -177,8 +120,6 @@ describe('rule and delete approvals', () => {
     it('refuses to delete a bot whose name has hidden characters, and quotes the name on the card', async () => {
         const hiddenName = `Ana${String.fromCodePoint(0x202e)}`;
         const hiddenReviewer = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
             describeBotDelete: () => Promise.resolve({ ok: true, name: hiddenName }),
         });
         const hidden = await hiddenReviewer('bot-1', { toolName: BOT_DELETE, input: {} }, signal);
@@ -187,8 +128,6 @@ describe('rule and delete approvals', () => {
             .toBe('deny');
 
         const plainReviewer = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
             describeBotDelete: () => Promise.resolve({ ok: true, name: 'Ana' }),
         });
         const plain = await plainReviewer('bot-1', { toolName: BOT_DELETE, input: {} }, signal);

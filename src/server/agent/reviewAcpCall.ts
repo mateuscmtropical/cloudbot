@@ -11,9 +11,6 @@ interface AcpToolCall {
     content?: unknown;
 }
 
-// The input fields that hold the text a file edit writes, not a path or a command.
-const EDIT_TEXT_FIELDS = new Set(['content', 'text', 'new_string', 'old_string', 'newText', 'oldText', 'new_str', 'old_str']);
-
 function readRecord(value: unknown): Record<string, unknown> {
     return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {};
 }
@@ -40,8 +37,8 @@ function readContentText(toolCall: AcpToolCall): string | undefined {
     return texts.length === 0 ? undefined : texts.join('\n');
 }
 
-// The ACP tool kind decides which CloudBot rule reviews the call, so the command floor checks commands and paths
-// the same way as for Claude. A kind the engine does not know is reviewed under its own name, with all it shows.
+// The ACP tool kind decides which CloudBot rule classifies the call, the same way as for Claude.
+// A kind the engine does not know is classified under its own name, with all it shows.
 function toReviewedCall(toolCall: AcpToolCall): ToolCall {
     const input = readRecord(toolCall.rawInput);
     const path = toolCall.locations?.[0]?.path ?? readString(input, 'path', 'file_path', 'filePath', 'filepath', 'absolute_path', 'abs_path', 'file');
@@ -68,37 +65,5 @@ function toReviewedCall(toolCall: AcpToolCall): ToolCall {
     }
 }
 
-function escapeForPattern(text: string): string {
-    return text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-// This is a floor, not a parser. A path the command builds at run time gets past it, and the review still sees it.
-function namesProtectedFolder(toolCall: AcpToolCall, protectedFolders: string[]): boolean {
-    // The text a file edit writes is left out, so a README line or a .gitignore entry that names a folder is reviewed.
-    const rawInput = readRecord(toolCall.rawInput);
-    const kept = Object.entries(rawInput)
-        .filter(([name]) => !EDIT_TEXT_FIELDS.has(name));
-    const input = Object.fromEntries(kept);
-    const named = { title: toolCall.title, locations: toolCall.locations, input, shown: readContentText(toolCall) };
-    const text = JSON.stringify(named)
-        .replaceAll('\\\\', '/')
-        // Escaped line breaks and tabs in the JSON text separate words as spaces do.
-        .replaceAll(/\\[nrt]/g, ' ')
-        .toLowerCase();
-
-    return protectedFolders.some((folder) => {
-        const name = folder.toLowerCase();
-
-        if (name.startsWith('/')) {
-            return text.includes(name);
-        }
-
-        // A bare name matches unless a word character, a dot or a dash touches it, so `>.gemini/a` and `cd .gemini;` match.
-        const pattern = new RegExp(`(?<![\\w.-])${escapeForPattern(name)}(?![\\w-])`);
-
-        return pattern.test(text);
-    });
-}
-
-export { namesProtectedFolder, readRecord, readString, toReviewedCall };
+export { readRecord, readString, toReviewedCall };
 export type { AcpToolCall };

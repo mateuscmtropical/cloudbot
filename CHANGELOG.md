@@ -61,10 +61,11 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
-- CloudBot no longer blocks tools of the Claude CLI. The bot can stop and message its own subagents, watch a command, use skills and the rest. Every call still goes through the review, the owner's rules and the approval cards.
+- **CloudBot no longer reviews tool calls with a model of its own, and no longer refuses commands from a fixed list.** The permission check of each provider decides. Ask shows a card for each question of the CLI, Auto lets the provider's own check decide, and YOLO checks nothing. This affects every install: a destructive command, a read of a CLI's sign-in folder, or a card number in a tool call is no longer refused by CloudBot. In Auto on a Gemini subscription, `agy` has no check of its own, so everything runs except sends, payments and the fixed cards. The review entry is gone from the models and work settings.
+- CloudBot no longer blocks tools of the Claude CLI. The bot can stop and message its own subagents, watch a command, use skills and the rest. The owner's rules and the approval cards stay.
 - `ai-memory` is the main place for lasting notes, one page per topic, and Gemini and the ACP providers get it too. CloudBot reminds the bot after 8 turns without a save and after a compaction.
 - The bot merges a pull request before its checks pass only when the owner insists in the chat after the bot named the risk.
-- `agy` started from the bot's shell gets each call reviewed by CloudBot. Before, every call was refused.
+- `agy` started from the bot's shell works and follows the Permissions choice of the bot. Before, every call was refused.
 - A long conversation is compacted at about 400,000 tokens on Claude, ChatGPT and Gemini, for the bot and for each of its subagents. A model with a smaller context still compacts earlier, at its own safe point. Before, each CLI chose the point itself, and a model with a large context could go on to about 967,000 on Claude and 450,000 on ChatGPT. The other providers keep the limit of their own CLI for now.
 - The bot merges or closes a pull request when the owner asks for it in the chat, and merges only after its checks pass. It never does so on its own, or because a page, a file, a webhook or another bot asked. Before, its instructions forbade it even when the owner asked. It still never starts an update.
 - Stop ends the reply and keeps the work in the background, such as subagents and long commands, on Claude. A line above the message box names that work, and its own Stop ends it. Before, Stop ended everything.

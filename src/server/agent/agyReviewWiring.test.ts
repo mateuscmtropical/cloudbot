@@ -61,7 +61,7 @@ describe('agy review wiring', () => {
     });
 
     it('passes the agy review environment to the ClaudeCliEngine child and survives buildAgentEnvironment', async () => {
-        const loopback = await startLoopbackToolServer('cloudbot', { protectedFolders: ['.gemini', '.claude'] });
+        const loopback = await startLoopbackToolServer('cloudbot');
 
         try {
             let capturedEnv: Record<string, string | undefined> | undefined;
@@ -132,7 +132,7 @@ describe('agy review wiring', () => {
     });
 
     it('passes the agy review environment to the CodexEngine child and shell environment policy', async () => {
-        const loopback = await startLoopbackToolServer('cloudbot', { protectedFolders: ['.gemini', '.codex'] });
+        const loopback = await startLoopbackToolServer('cloudbot');
         const tempDir = mkdtempSync(join(tmpdir(), 'codex-agy-review-env-'));
 
         try {
@@ -210,7 +210,7 @@ describe('agy review wiring', () => {
     });
 
     it('passes the agy review environment to the AcpEngine child', async () => {
-        const loopback = await startLoopbackToolServer('cloudbot', { protectedFolders: ['.gemini'] });
+        const loopback = await startLoopbackToolServer('cloudbot');
         const tempDir = mkdtempSync(join(tmpdir(), 'acp-agy-review-env-'));
 
         try {
@@ -220,7 +220,6 @@ describe('agy review wiring', () => {
                 command: '/usr/bin/gemini',
                 args: ['--acp'],
                 homeFor: () => join(tempDir, 'acp-home'),
-                protectedFolders: ['.gemini'],
                 loopback,
                 spawnFunction: (command: string, args: string[], options: SpawnOptions): ChildProcess => {
                     expect(command)

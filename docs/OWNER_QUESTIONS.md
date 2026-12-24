@@ -154,8 +154,8 @@ Status: **open** means the default is in use and waits for the owner.
 - A tool name must be spelled as the CLI spells it. A wrong name blocks
   nothing, and `Bash(rm:*)` blocks only commands that start with `rm`, so a
   sentence is still needed for the intent.
-- A blocked call is refused by the CLI, and the bot continues. A review agent
-  that checks each call against the sentences is the next roadmap item.
+- A blocked call is refused by the CLI, and the bot continues. A rule with no tool
+  name is advice to the model.
 - Other options: rules for all bots at once, or a turn that pauses and asks the
   owner when a call is blocked.
 
@@ -166,34 +166,17 @@ Status: **open** means the default is in use and waits for the owner.
   and a restart all count as Deny. The owner answers in the chat with Approve
   or Deny. There is no "always allow" button yet.
 - A reviewer that fails asks the owner instead of letting the call run.
-- Which calls are sensitive is decided by the review agent (#72).
+- Which calls are sensitive is decided by tool name and pattern, and by the CLI of the provider.
 - Other options: a longer wait, or a notification outside the chat.
 
 ## Review agent (#72)
 
-- Status: open
-- Default: every call except reading and looking tools is reviewed by a
-  separate model call with no tools. Messages, purchases and bookings always
-  ask the owner. A model that fails asks the owner too.
-- Cost: one extra model call per reviewed call. This uses the same sign-in as
-  the bot.
-- Other options: review only some tools, use a cheaper model, or let the owner
-  pick which actions always ask.
+- Status: decided. The owner removed it. CloudBot has no review model and no list of
+  refused commands. The permission check of each provider decides, per the
+  Permissions choice of the bot.
 
 ## AI providers (#128)
 
-### Review model
-
-- Status: open
-- Default: the review agent runs on the review provider the owner picks in the
-  chat header's provider menu. Without a pick it runs on Claude, whatever
-  provider the bot uses.
-  Without Claude connected it runs on ChatGPT through Codex, then on Gemini
-  through agy. Without any of them, the call runs like in auto mode, with the
-  command floor and the always-ask tools still in place.
-- Why: the review prompt and its verdict format were built and checked on
-  Claude. A wrong verdict from another model would let a call run.
-- Other options: review on the bot's own provider.
 
 ### Providers without a key or a sign-in
 

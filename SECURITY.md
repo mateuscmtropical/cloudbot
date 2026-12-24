@@ -34,7 +34,7 @@ fixes.
   protection that the [threat model](docs/THREAT_MODEL.md) describes. For
   example: reading the vault or the data folder from the bot in Docker mode,
   getting the API key, making the browser reach a private address through the
-  gate, running a command the floor should refuse, skipping an owner approval,
+  gate, skipping an owner approval,
   using the owner session without the setup link, or making CloudBot log or
   store a secret.
 - A mistake in the docs that makes an install unsafe.

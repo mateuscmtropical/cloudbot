@@ -7,7 +7,7 @@ import { PassThrough } from 'node:stream';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { AcpEngine, namesProtectedFolder, toReviewedCall } from './AcpEngine.ts';
+import { AcpEngine, toReviewedCall } from './AcpEngine.ts';
 import { ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
 import type { ProviderId } from '../providers/providerIds.ts';
 import type { AgentEvent } from './AgentEvent.ts';
@@ -619,28 +619,6 @@ describe('AcpEngine', () => {
             .toBe(false);
         expect(await broken.engine.isSignedIn('bot-1', tmpdir()))
             .toBeUndefined();
-    });
-
-    it('finds a protected sign-in or config folder in a question', () => {
-        const folders = ['/home/bot/.copilot', '.gemini'];
-
-        expect(namesProtectedFolder({ kind: 'execute', rawInput: { command: 'cat /home/bot/.copilot/config.json' } }, folders))
-            .toBe(true);
-        expect(namesProtectedFolder({ kind: 'edit', locations: [{ path: '/work/.gemini/settings.json' }] }, folders))
-            .toBe(true);
-        expect(namesProtectedFolder({ kind: 'execute', rawInput: { command: 'echo .geminis' } }, folders))
-            .toBe(false);
-        expect(namesProtectedFolder({ kind: 'execute', rawInput: { command: 'echo a.gemini' } }, folders))
-            .toBe(false);
-
-        const touching = ['echo x >.gemini/a', 'cd .gemini; ls', '(cd .gemini)', 'rm -rf .gemini|cat', 'cp a .gemini\nls', 'x&&.gemini'];
-        const found = touching.map(command => namesProtectedFolder({ kind: 'execute', rawInput: { command } }, folders));
-
-        expect(found)
-            .toEqual(touching.map(() => true));
-        // The text an edit writes is not a path, so a .gitignore line goes to the review.
-        expect(namesProtectedFolder({ kind: 'edit', locations: [{ path: '/work/.gitignore' }], rawInput: { content: '.gemini/\n' } }, folders))
-            .toBe(false);
     });
 
     it('reviews a question that carries only the call id as the call its update described', async () => {

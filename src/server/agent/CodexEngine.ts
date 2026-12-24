@@ -407,7 +407,6 @@ class CodexEngine implements AgentRunner {
                     disallowedTools: request.disallowedTools,
                     offersPromptTool: false,
                     reviewsEachCall: isReviewedAtServer,
-                    protectedFolders: isAgent ? undefined : [codexHome],
                 });
         // The images of the prompt, and of each message the owner sends while the turn runs.
         const writtenImages: CodexTurnImages[] = [];
@@ -578,7 +577,6 @@ class CodexEngine implements AgentRunner {
                 findItem: (itemId: string) => items.get(itemId),
                 timeoutMs: this.options.reviewTimeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS,
                 workspaceDir: request.workspaceDir,
-                codexHome,
                 hasStepsLeft: () => request.maxSteps === undefined || approvalNumber <= request.maxSteps,
                 toolServer: toolTurn === undefined || !hasOwnTools
                     ? undefined

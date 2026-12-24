@@ -7,7 +7,7 @@ import type { ActionLog } from './ActionLog.ts';
 
 const AUDIT_LOG_TOOL_NAME = 'audit_log';
 const AUDIT_LOG_TOOL_FULL_NAME = `mcp__${PROFILE_SERVER_NAME}__${AUDIT_LOG_TOOL_NAME}`;
-const DESCRIPTION = 'Read the audit log of your own tool calls: what ran, what the owner approved or denied, what the review agent refused and what the block list stopped. Newest first. Use it when the owner asks what you did or what was blocked. Filter by decision and by hours back.';
+const DESCRIPTION = 'Read the audit log of your own tool calls: what ran, what the owner approved or denied, what was refused and what the block list stopped. Newest first. Use it when the owner asks what you did or what was blocked. Filter by decision and by hours back.';
 const DECISIONS = ['allowed', 'owner_approved', 'owner_denied', 'blocked', 'refused', 'not_answered', 'review_failed'] as const;
 const SHAPE = {
     decision: z.enum(DECISIONS)

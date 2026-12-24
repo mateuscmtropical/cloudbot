@@ -2,7 +2,7 @@
 interface TurnLimit {
     // Minutes of work per turn. The clock holds while the turn waits on the owner.
     minutes: number | null;
-    // Estimated US dollars per turn, review agent included.
+    // Estimated US dollars per turn.
     usd: number | null;
     // Agent steps per turn.
     steps: number | null;

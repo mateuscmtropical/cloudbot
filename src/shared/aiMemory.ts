@@ -7,7 +7,7 @@ const AI_MEMORY_URL_ENV = 'CLOUDBOT_AI_MEMORY_URL';
 // The name of the memory server in each turn's MCP config, so its tools are named mcp__memory__<tool>.
 const AI_MEMORY_SERVER_NAME = 'memory';
 const AI_MEMORY_TOOL_PREFIX = `mcp__${AI_MEMORY_SERVER_NAME}__`;
-// Only these five known tools bypass the review model. Every other tool on the memory server stays reviewed.
+// Only these five known tools run without a card.
 const AI_MEMORY_AUTO_ALLOWED_TOOLS = [
     'memory_query',
     'memory_read_page',

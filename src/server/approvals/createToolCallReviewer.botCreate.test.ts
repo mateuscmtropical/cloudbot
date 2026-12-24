@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { classifyToolCall } from './classifyToolCall.ts';
 import { createToolCallReviewer } from './createToolCallReviewer.ts';
@@ -6,16 +6,13 @@ import { createToolCallReviewer } from './createToolCallReviewer.ts';
 const BOT_CREATE = 'mcp__cloudbot__bot_create';
 
 describe('bot_create approval', () => {
-    it('always needs the owner, so it is never sent to the review model', () => {
+    it('always needs the owner', () => {
         expect(classifyToolCall({ toolName: BOT_CREATE, input: {} }))
             .toBe('always-ask');
     });
 
     it('asks the owner with the new bot name, title and first instructions on separate lines', async () => {
-        const askModel = vi.fn(() => Promise.resolve('{}'));
         const reviewer = createToolCallReviewer({
-            askModel,
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
         });
 
         const verdict = await reviewer('bot-1', {
@@ -29,8 +26,6 @@ describe('bot_create approval', () => {
 
     it('denies a card whose name, title or instructions have hidden characters', async () => {
         const reviewer = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
         });
         const hiddenName = `Ana${String.fromCodePoint(0x202e)}`;
         const verdict = await reviewer('bot-1', {
@@ -44,8 +39,6 @@ describe('bot_create approval', () => {
 
     it('denies a card whose name or title is not one short line', async () => {
         const reviewer = createToolCallReviewer({
-            askModel: vi.fn(() => Promise.resolve('{}')),
-            readContext: () => Promise.resolve({ ownerRules: [], recentMessages: [] }),
         });
         const verdict = await reviewer('bot-1', {
             toolName: BOT_CREATE,

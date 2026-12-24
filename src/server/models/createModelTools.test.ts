@@ -10,8 +10,8 @@ import type { ProviderModelChoice } from '../store/ModelStore.ts';
 
 type ToolHandler = (args: Record<string, unknown>, extra: unknown) => Promise<ModelToolResult>;
 
-const STORED: ModelChoices = { chat: 'haiku', routines: null, review: null, checkins: null, webhooks: null, search: null, browsing: null, documents: null };
-const STORED_EFFORTS: EffortChoices = { chat: null, routines: null, review: 'low', checkins: null, webhooks: null, search: null, browsing: null, documents: null };
+const STORED: ModelChoices = { chat: 'haiku', routines: null, checkins: null, webhooks: null, search: null, browsing: null, documents: null };
+const STORED_EFFORTS: EffortChoices = { chat: null, routines: 'low', checkins: null, webhooks: null, search: null, browsing: null, documents: null };
 
 interface FakeStore extends Pick<ModelStore, 'get' | 'set' | 'getEfforts' | 'setEfforts'> {
     // The last choices saved, or undefined when nothing was saved.
@@ -62,7 +62,7 @@ describe('createModelTools', () => {
         expect(result.isError)
             .toBeUndefined();
         expect(store.saved())
-            .toEqual({ chat: 'haiku', routines: null, review: null, checkins: null, webhooks: null, search: null, browsing: 'sonnet', documents: null });
+            .toEqual({ chat: 'haiku', routines: null, checkins: null, webhooks: null, search: null, browsing: 'sonnet', documents: null });
         expect(result.content[0]?.text)
             .toContain('browsing sonnet');
     });
@@ -114,7 +114,7 @@ describe('createModelTools', () => {
         expect(result.isError)
             .toBeUndefined();
         expect(store.savedEfforts())
-            .toEqual({ chat: 'max', routines: null, review: 'low', checkins: null, webhooks: null, search: null, browsing: null, documents: null });
+            .toEqual({ chat: 'max', routines: 'low', checkins: null, webhooks: null, search: null, browsing: null, documents: null });
         expect(store.saved())
             .toEqual(STORED);
         expect(result.content[0]?.text)
@@ -232,12 +232,12 @@ describe('createModelTools', () => {
         const store = createFakeStore(STORED);
         const setModels = findHandler(createModelTools(store, 'bot-1'));
 
-        const result = await setModels({ reviewEffort: null }, {});
+        const result = await setModels({ routinesEffort: null }, {});
 
-        expect(store.savedEfforts()?.review)
+        expect(store.savedEfforts()?.routines)
             .toBeNull();
         expect(result.content[0]?.text)
-            .toContain('review default model (default effort)');
+            .toContain('routines default model (default effort)');
     });
 
     it('sets a model and its effort in one call', async () => {

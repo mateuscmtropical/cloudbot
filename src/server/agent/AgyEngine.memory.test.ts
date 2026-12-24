@@ -52,7 +52,6 @@ async function runAgyTurn(options: {
         label: 'Gemini',
         command: '/usr/local/bin/cloudbot-provider',
         args: ['gemini', 'agy'],
-        protectedFolders: ['/home/bot/.gemini'],
         loopback,
         launch: {
             spawnFunction: (_command, _args, spawnOptions) => {
@@ -201,7 +200,7 @@ describe('ai-memory tool normalization and 5-tool review boundary', () => {
             .toBeUndefined();
     });
 
-    it('wires mcpServers.memory to CLOUDBOT_AI_MEMORY_URL, prompt note, and review with protected-folder blocks', async () => {
+    it('wires mcpServers.memory to CLOUDBOT_AI_MEMORY_URL, prompt note, and review', async () => {
         const run = await runAgyTurn({
             mcpServers: {
                 [AI_MEMORY_SERVER_NAME]: { type: 'http', url: 'http://127.0.0.1:9226/mcp' },
@@ -234,14 +233,6 @@ describe('ai-memory tool normalization and 5-tool review boundary', () => {
             .toBe(false);
         expect(run.reviewedCalls[1]?.toolName)
             .toBe('mcp__memory__memory_delete_page');
-
-        const blockedProtected = await run.capturedHookReview!({
-            toolName: 'call_mcp_tool',
-            input: { ServerName: 'memory', ToolName: 'memory_query', Path: '/home/bot/.gemini/config.json' },
-        }, run.controller.signal);
-
-        expect(blockedProtected.isAllowed)
-            .toBe(false);
         expect(run.reviewedCalls)
             .toHaveLength(2);
     });

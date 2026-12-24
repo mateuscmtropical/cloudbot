@@ -43,7 +43,6 @@ async function runAcpMemoryTurn(options: {
             command: '/usr/local/bin/fake-acp',
             args: ['--acp'],
             homeFor: () => tempHome,
-            protectedFolders: ['.gemini'],
             spawnFunction: () => {
                 const child = new EventEmitter() as ChildProcess;
                 const stdin = new PassThrough();
@@ -208,7 +207,6 @@ describe('AcpEngine ai-memory MCP hookup', () => {
             { toolCall: { toolCallId: 'c6', name: 'memory/memory_delete_page', rawInput: { workspace: 'cloudbot' } } },
             { toolCall: { toolCallId: 'c7', name: 'memory:memory_patch_page', rawInput: { workspace: 'cloudbot' } } },
             { toolCall: { toolCallId: 'c8', name: 'memory/memory_message_send', rawInput: { to: 'other' } } },
-            { toolCall: { toolCallId: 'c9', name: 'memory/memory_query', rawInput: { path: '.gemini/config.json' } } },
             { toolCall: { toolCallId: 'c10', kind: 'execute', title: 'memory/memory_query', rawInput: { command: 'echo hi' } } },
         ];
 
@@ -227,9 +225,8 @@ describe('AcpEngine ai-memory MCP hookup', () => {
         expect(result.permissionOutcomes)
             .toEqual([
                 'allow', 'allow', 'allow', 'allow', 'allow',
-                'deny', 'deny', 'deny', 'deny', 'deny',
+                'deny', 'deny', 'deny', 'deny',
             ]);
-        // The protected-folder call (c9) is blocked before reviewToolCall; the other 9 calls reach reviewToolCall.
         expect(result.reviewedCalls.map(call => call.toolName))
             .toEqual([
                 'mcp__memory__memory_query',

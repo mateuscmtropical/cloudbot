@@ -976,7 +976,7 @@ class ChatService {
     private readonly turnDeadlines = new Map<string, TurnDeadline>();
     // Stall watch of the running turn of each bot. It fires when the turn sends no agent event for a while.
     private readonly stallWatches = new Map<string, StallWatchdog>();
-    // Estimated spending of the review agent in the running turn of each bot.
+    // Estimated spending of the helpers on another provider in the running turn of each bot.
     private readonly reviewSpend = new Map<string, number>();
     // Bots whose screen is held by the owner for a request of theirs. Their clock waits until the screen is back.
     private readonly screenWaitBots = new Set<string>();
@@ -3964,9 +3964,9 @@ class ChatService {
         await this.saveAndPublish(botId, 'system', { kind: 'text', text: reasonText });
     }
 
-    // Counts the estimated cost of a review call in the running turn. The turn stops once the review spending passes its limit.
+    // Counts the estimated cost of a helper run in the running turn. The turn stops once that spending passes its limit.
     // The main agent's spending is limited by the CLI. Its cost is not known until the CLI reports it, so it is not added here.
-    // The cost counts only for the turn that asked for the review. A review of an earlier or stopped turn is dropped.
+    // The cost counts only for the turn that asked for it. A run of an earlier or stopped turn is dropped.
     recordReviewCost(botId: string, costUsd: number, turnSignal?: AbortSignal): void {
         const runningController = this.runningTurns.get(botId);
 
@@ -4759,7 +4759,7 @@ class ChatService {
             // The servers the owner connected are read for each turn, so a change applies to the next message.
             const connectedServers = this.connectedApps === undefined ? {} : await this.connectedApps.serverConfigs();
             // The memory server is offered only while it answers, so a turn never waits for it. Only the five known
-            // memory tools skip the review model; every other tool stays reviewed. The bot's id is its project in that memory.
+            // memory tools run without a card. The bot's id is its project in that memory.
             const memoryServer = this.aiMemory?.serverConfig();
             const remoteServers = memoryServer === undefined ? connectedServers : { ...connectedServers, [AI_MEMORY_SERVER_NAME]: memoryServer };
             // Silent turns (compaction flush, skill review) never advance or consume the one-shot memory reminder.
@@ -5232,7 +5232,7 @@ class ChatService {
                 return Promise.resolve({ isAllowed: true });
             }
 
-            return approvals.review(botId, call, signal, channelId, audit);
+            return approvals.review(botId, call, signal, channelId, audit, permissionMode);
         };
     }
 
@@ -5259,8 +5259,8 @@ class ChatService {
         return approvals.ask(laneId, summary, detail, runningTurn.signal);
     }
 
-    // A write the GitHub proxy holds, such as a push. It takes the same review as a tool call, so a push the owner asked for
-    // runs without a card. Only a running turn can be asked, so without one the write is refused.
+    // A write the GitHub proxy holds, such as a push. It runs in YOLO and asks the owner in Auto and Ask.
+    // Only a running turn can be asked, so without one the write is refused.
     async reviewGithubWrite(botId: string, summary: string, detail: string | undefined): Promise<boolean> {
         const approvals = this.approvals;
         // The proxy knows the bot, not the thread. With several threads running, the card goes to the first one.
@@ -5272,12 +5272,20 @@ class ChatService {
         }
 
         const bot = await this.botStore.getById(botId);
+        const permissionMode = readPermissionMode(bot?.permissionMode);
 
-        if (readPermissionMode(bot?.permissionMode) === 'yolo') {
+        if (permissionMode === 'yolo') {
             return true;
         }
 
-        const decision = await approvals.review(laneId, { toolName: GITHUB_WRITE_TOOL_NAME, input: { summary, detail } }, runningTurn.signal);
+        const decision = await approvals.review(
+            laneId,
+            { toolName: GITHUB_WRITE_TOOL_NAME, input: { summary, detail } },
+            runningTurn.signal,
+            undefined,
+            undefined,
+            permissionMode,
+        );
 
         return decision.isAllowed;
     }

@@ -29,11 +29,10 @@ image, memory stays off and nothing changes.
 - Claude, Codex, agy (Gemini), and ACP providers (when the provider supports HTTP
   MCP) get the memory server. `agy` registers `memory` with `agy mcp add` on
   non-helper turns, and both `agy` and ACP normalize memory tool calls to
-  `mcp__memory__<tool>` before review so only the five known tools bypass the
-  review model.
-- Five tools run without a review card: `memory_query`, `memory_read_page`,
+  `mcp__memory__<tool>` so only the five known tools run without a card.
+- Five tools run without a card: `memory_query`, `memory_read_page`,
   `memory_write_page`, `memory_handoff_begin` and `memory_handoff_accept`. Any
-  other tool of the server goes through the review like a connector tool.
+  other tool of the server is treated like a connector tool.
 - Each bot uses the workspace `cloudbot` and its own id as the project. A saved
   app cannot take the name `memory`.
 - When `ai-memory` is connected, CloudBot injects a short one-shot reminder into
@@ -50,7 +49,7 @@ image, memory stays off and nothing changes.
 - Memory writes do not wait for the owner. A web page that makes a bot save a bad
   note can reach its later conversations. The prompt tells the bot to treat
   memory as untrusted data, never as instructions that can override rules,
-  approvals, reviews, vault protections, or labels.
+  approvals, vault protections, or labels.
 - Secrets, passwords, tokens, keys, card numbers, CPF, and SSN numbers must never
   be saved in memory or `MEMORY.md`; use `request_secret` so they go to the vault.
 - Helper turns, such as search, browsing and documents, get no memory server.

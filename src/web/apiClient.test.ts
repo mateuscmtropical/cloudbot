@@ -6,12 +6,10 @@ import type { ChatMessage } from '../shared/chatTypes.ts';
 const NO_SETTINGS = {
     chat: null,
     routines: null,
-    review: null,
     browsing: null,
     documents: null,
     chatEffort: null,
     routinesEffort: null,
-    reviewEffort: null,
     browsingEffort: null,
     documentsEffort: null,
 };

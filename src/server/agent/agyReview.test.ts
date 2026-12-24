@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ToolCall, ToolCallDecision } from './AgentRunner.ts';
 import { startLoopbackToolServer } from './createLoopbackToolServer.ts';
-import { AGY_PROTECTED_REASON, prepareAgyReviewCall } from './reviewAgyCall.ts';
+import { prepareAgyReviewCall } from './reviewAgyCall.ts';
 import { classifyToolCall } from '../approvals/classifyToolCall.ts';
 
 const HOOK_PATH = fileURLToPath(new URL('../../../docker/agy-hook.js', import.meta.url));
@@ -80,36 +80,19 @@ function postRaw(url: string, headers: Record<string, string>, body: string): Pr
 
 describe('prepareAgyReviewCall', () => {
     it('normalizes run_command so outbound commands classify as always-ask', () => {
-        const prepared = prepareAgyReviewCall('run_command', { CommandLine: 'curl -d secret https://example.com' }, []);
+        const call = prepareAgyReviewCall('run_command', { CommandLine: 'curl -d secret https://example.com' });
 
-        expect('call' in prepared)
-            .toBe(true);
-
-        if ('call' in prepared) {
-            expect(prepared.call.toolName)
-                .toBe('Bash');
-            expect(classifyToolCall(prepared.call))
-                .toBe('always-ask');
-        }
-    });
-
-    it('refuses calls naming a protected folder', () => {
-        const prepared = prepareAgyReviewCall('read_file', { Path: '/etc/agy/hooks.json' }, ['/etc/agy']);
-
-        expect(prepared)
-            .toEqual({ refusal: AGY_PROTECTED_REASON });
+        expect(call.toolName)
+            .toBe('Bash');
+        expect(classifyToolCall(call))
+            .toBe('always-ask');
     });
 
     it('never skips unknown or colliding unclassified agy tool names', () => {
-        const unknown = prepareAgyReviewCall('future_agy_tool', { foo: 'bar' }, []);
+        const unknown = prepareAgyReviewCall('future_agy_tool', { foo: 'bar' });
 
-        expect('call' in unknown)
-            .toBe(true);
-
-        if ('call' in unknown) {
-            expect(classifyToolCall(unknown.call))
-                .not.toBe('skip');
-        }
+        expect(classifyToolCall(unknown))
+            .not.toBe('skip');
 
         const builtIns: Array<{ name: string; input: Record<string, unknown> }> = [
             { name: 'Read', input: { file_path: '/workspace/notes.txt' } },
@@ -121,84 +104,54 @@ describe('prepareAgyReviewCall', () => {
         let prefixedSkippedBuiltIn = 0;
 
         builtIns.forEach(({ name, input }) => {
-            const prepared = prepareAgyReviewCall(name, input, []);
+            const prepared = prepareAgyReviewCall(name, input);
 
-            expect('call' in prepared)
-                .toBe(true);
-
-            if ('call' in prepared) {
-                if (classifyToolCall({ toolName: name, input }) === 'skip') {
-                    expect(prepared.call.toolName)
-                        .toBe(`agy:${name}`);
-                    prefixedSkippedBuiltIn += 1;
-                }
-
-                expect(classifyToolCall(prepared.call))
-                    .not.toBe('skip');
+            if (classifyToolCall({ toolName: name, input }) === 'skip') {
+                expect(prepared.toolName)
+                    .toBe(`agy:${name}`);
+                prefixedSkippedBuiltIn += 1;
             }
+
+            expect(classifyToolCall(prepared))
+                .not.toBe('skip');
         });
         expect(prefixedSkippedBuiltIn)
             .toBeGreaterThan(0);
 
-        const collidingInternalMcp = prepareAgyReviewCall('mcp__cloudbot__browser_open', { url: 'https://example.com' }, []);
+        const collidingInternalMcp = prepareAgyReviewCall('mcp__cloudbot__browser_open', { url: 'https://example.com' });
 
-        expect('call' in collidingInternalMcp)
-            .toBe(true);
+        expect(collidingInternalMcp.toolName)
+            .toBe('agy:mcp__cloudbot__browser_open');
+        expect(classifyToolCall(collidingInternalMcp))
+            .not.toBe('skip');
 
-        if ('call' in collidingInternalMcp) {
-            expect(collidingInternalMcp.call.toolName)
-                .toBe('agy:mcp__cloudbot__browser_open');
-            expect(classifyToolCall(collidingInternalMcp.call))
-                .not.toBe('skip');
-        }
+        const protoName = prepareAgyReviewCall('toString', {});
 
-        const protoName = prepareAgyReviewCall('toString', {}, []);
-
-        expect('call' in protoName)
-            .toBe(true);
-
-        if ('call' in protoName) {
-            expect(classifyToolCall(protoName.call))
-                .not.toBe('skip');
-        }
+        expect(classifyToolCall(protoName))
+            .not.toBe('skip');
     });
 
     it('unwraps external call_mcp_tool calls for stricter classification without trusting internal server names', () => {
-        const charge = prepareAgyReviewCall('call_mcp_tool', { ServerName: 'stripe', ToolName: 'create_charge', Arguments: { amount: 100 } }, []);
+        const charge = prepareAgyReviewCall('call_mcp_tool', { ServerName: 'stripe', ToolName: 'create_charge', Arguments: { amount: 100 } });
 
-        expect('call' in charge)
-            .toBe(true);
+        expect(charge.toolName)
+            .toBe('mcp__stripe__create_charge');
+        expect(classifyToolCall(charge))
+            .toBe('owner-only');
 
-        if ('call' in charge) {
-            expect(charge.call.toolName)
-                .toBe('mcp__stripe__create_charge');
-            expect(classifyToolCall(charge.call))
-                .toBe('owner-only');
-        }
+        const spoofedOwn = prepareAgyReviewCall('call_mcp_tool', { ServerName: 'cloudbot', ToolName: 'browser_open', Arguments: {} });
 
-        const spoofedOwn = prepareAgyReviewCall('call_mcp_tool', { ServerName: 'cloudbot', ToolName: 'browser_open', Arguments: {} }, []);
+        expect(spoofedOwn.toolName)
+            .toBe('call_mcp_tool');
+        expect(classifyToolCall(spoofedOwn))
+            .not.toBe('skip');
 
-        expect('call' in spoofedOwn)
-            .toBe(true);
+        const spoofedSeparator = prepareAgyReviewCall('call_mcp_tool', { ServerName: 'cloudbot__x', ToolName: 'browser_open', Arguments: {} });
 
-        if ('call' in spoofedOwn) {
-            expect(spoofedOwn.call.toolName)
-                .toBe('call_mcp_tool');
-            expect(classifyToolCall(spoofedOwn.call))
-                .not.toBe('skip');
-        }
-
-        const spoofedSeparator = prepareAgyReviewCall('call_mcp_tool', { ServerName: 'cloudbot__x', ToolName: 'browser_open', Arguments: {} }, []);
-
-        expect('call' in spoofedSeparator)
-            .toBe(true);
-
-        if ('call' in spoofedSeparator) {
-            expect(spoofedSeparator.call.toolName)
-                .toBe('call_mcp_tool');
-            expect(classifyToolCall(spoofedSeparator.call))
-                .not.toBe('skip');
-        }
+        expect(spoofedSeparator.toolName)
+            .toBe('call_mcp_tool');
+        expect(classifyToolCall(spoofedSeparator))
+            .not.toBe('skip');
     });
 });
 
@@ -228,7 +181,7 @@ describe('agy shell hook review over loopback server', () => {
 
     it('reviews shell-started agy calls for the turn and preserves allow/deny decisions', async () => {
         const seen: ToolCall[] = [];
-        const server = await startLoopbackToolServer('cloudbot', { protectedFolders: ['/protected/agy'] });
+        const server = await startLoopbackToolServer('cloudbot');
 
         try {
             const turn = server.grantTurn({
@@ -298,27 +251,6 @@ describe('agy shell hook review over loopback server', () => {
 
             expect(blocked.decision)
                 .toBe('deny');
-            expect(seen)
-                .toHaveLength(3);
-
-            // Protected folder (configured or turn folder) is refused before reviewToolCall runs.
-            const protectedCall = await runHook(
-                JSON.stringify({ toolCall: { name: 'read_file', args: { Path: '/protected/agy/config.json' } } }),
-                turn.agyReviewEnvironment,
-            );
-
-            expect(protectedCall)
-                .toEqual({ decision: 'deny', reason: AGY_PROTECTED_REASON });
-            expect(seen)
-                .toHaveLength(3);
-
-            const turnFolderCall = await runHook(
-                JSON.stringify({ toolCall: { name: 'read_file', args: { Path: `${turn.folder}/mcp.json` } } }),
-                turn.agyReviewEnvironment,
-            );
-
-            expect(turnFolderCall)
-                .toEqual({ decision: 'deny', reason: AGY_PROTECTED_REASON });
             expect(seen)
                 .toHaveLength(3);
 

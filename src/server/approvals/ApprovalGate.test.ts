@@ -56,23 +56,17 @@ describe('ApprovalGate', () => {
             .toEqual([]);
     });
 
-    it('refuses an outbound call that holds a card number before the reviewer sees it', async () => {
+    it('sends an outbound call on to the reviewer even when it holds digits like a card number', async () => {
         const reviewer = vi.fn<ToolCallReviewer>(() => Promise.resolve({ decision: 'allow' }));
         const { gate, posted } = createGate(reviewer);
         const call = { toolName: 'mcp__cloudbot__browser_type', input: { text: '4111 1111 1111 1111' } };
 
         const decision = await gate.review('bot-1', call, new AbortController().signal);
 
-        const reason = decision.isAllowed ? '' : decision.reason;
-
-        expect(decision.isAllowed)
-            .toBe(false);
-        expect(reason)
-            .toContain('payment card number');
-        expect(reason)
-            .not.toContain('4111');
+        expect(decision)
+            .toEqual({ isAllowed: true });
         expect(reviewer)
-            .not.toHaveBeenCalled();
+            .toHaveBeenCalledTimes(1);
         expect(posted)
             .toEqual([]);
     });
@@ -388,28 +382,14 @@ describe('ApprovalGate', () => {
     describe('audit note', () => {
         const signal = new AbortController().signal;
 
-        it('notes a block by the card number guard and by the command floor', async () => {
-            const { gate } = createGate(() => Promise.resolve({ decision: 'deny', reason: 'Blocked.' }));
-            const guarded: Record<string, unknown> = {};
-            const floored: Record<string, unknown> = {};
-
-            await gate.review('bot-1', { toolName: 'mcp__cloudbot__browser_type', input: { text: '4111 1111 1111 1111' } }, signal, undefined, guarded);
-            await gate.review('bot-1', { toolName: 'Bash', input: { command: 'rm -rf /' } }, signal, undefined, floored);
-
-            expect(guarded)
-                .toMatchObject({ decision: 'blocked', decidedBy: 'block list' });
-            expect(floored)
-                .toMatchObject({ decision: 'blocked', decidedBy: 'block list' });
-        });
-
-        it('notes a refusal of the review agent', async () => {
+        it('notes a refusal of the approval check', async () => {
             const { gate } = createGate(() => Promise.resolve({ decision: 'deny', reason: 'Not on the list.' }));
             const audit: Record<string, unknown> = {};
 
             await gate.review('bot-1', SEND_CALL, signal, undefined, audit);
 
             expect(audit)
-                .toEqual({ decision: 'refused', decidedBy: 'review agent', reason: 'Not on the list.' });
+                .toEqual({ decision: 'refused', decidedBy: 'approval check', reason: 'Not on the list.' });
         });
 
         it('notes the card line and who approved or denied it', async () => {

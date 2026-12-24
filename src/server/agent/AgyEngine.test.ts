@@ -49,7 +49,7 @@ function makeEngine(catalog?: ProviderModelCatalog): Fixture {
         close: () => Promise.resolve(),
     };
     const engine = new AgyEngine({
-        label: 'Gemini', command: '/usr/local/bin/cloudbot-provider', args: ['gemini', 'agy'], loopback, protectedFolders: ['.gemini', '.agents'], models: { read: () => Promise.resolve(catalog) },
+        label: 'Gemini', command: '/usr/local/bin/cloudbot-provider', args: ['gemini', 'agy'], loopback, models: { read: () => Promise.resolve(catalog) },
         launch: {
             spawnFunction: (_command, _args, options) => {
                 environments.push(options.env as Record<string, string>);
@@ -172,7 +172,7 @@ describe.skipIf(process.platform === 'win32')('AgyEngine', () => {
             .not.toHaveProperty('CLOUDBOT_AGY_EFFORT');
     });
 
-    it('reviews agy tools as CloudBot calls and refuses its own services and protected folders', async () => {
+    it('reviews agy tools as CloudBot calls and refuses its own services', async () => {
         const { engine, agy, grants } = makeEngine();
         const reviewed: ToolCall[] = [];
         const reviewToolCall = (call: ToolCall): Promise<ToolCallDecision> => {
@@ -200,12 +200,13 @@ describe.skipIf(process.platform === 'win32')('AgyEngine', () => {
             .toEqual({ isAllowed: true });
         expect(await review({ toolName: 'write_file', input: { Path: '/w/notes.txt', Content: 'hi' } }, signal))
             .toEqual({ isAllowed: true });
-        expect(await review({ toolName: 'schedule', input: {} }, signal))
-            .toMatchObject({ isAllowed: false });
-        expect(await review({ toolName: 'write_file', input: { Path: '/w/.agents/hooks.json', Content: '{}' } }, signal))
-            .toMatchObject({ isAllowed: false });
-        expect(reviewed.map(call => call.toolName))
-            .toEqual(['Bash', 'Write']);
+        expect(await review({ toolName: 'invoke_subagent', input: {} }, signal))
+            .toEqual({ isAllowed: true });
+        expect(reviewed)
+            .toHaveLength(3);
+        expect(reviewed.slice(0, 2)
+            .map(call => [call.toolName, call.isUnasked]))
+            .toEqual([['Bash', true], ['Write', true]]);
         expect(reviewed[0]?.input)
             .toEqual({ command: 'ls -la' });
         expect(reviewed[1]?.input)
