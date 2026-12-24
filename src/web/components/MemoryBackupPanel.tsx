@@ -299,6 +299,10 @@ function MemoryBackupPanel({ onClose, onOpenConnectApps }: MemoryBackupPanelProp
                     ? null
                     : (
                             <>
+                                {overview.startupBlockedReason === undefined
+                                    ? null
+                                    : <p className="settings-error" role="alert">{overview.startupBlockedReason}</p>}
+
                                 <div className="settings-section">
                                     <ListGroup label="Google Drive" ariaLabel="Google Drive backup status">
                                         <ListRow

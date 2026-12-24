@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -24,6 +24,8 @@ import {
 } from './GoogleDriveBackupClient.ts';
 import type { GoogleDriveBackupClient } from './GoogleDriveBackupClient.ts';
 import { validateBackupArchive } from './memoryBackupArchive.ts';
+import { createOfflineMemoryBackupArchive } from './offlineMemorySnapshot.ts';
+import type { OfflineMemorySnapshotOptions, OfflineMemorySnapshotResult } from './offlineMemorySnapshot.ts';
 
 // Runs consistent ai-memory backups (local copy with rotation + optional Google Drive upload with size verification)
 // and safe restores strictly inside the server process, where only the cloudbot user can read the store.
@@ -32,7 +34,7 @@ const execFileAsync = promisify(execFile);
 const BACKUP_ROOT_NAME = 'backups';
 const BACKUP_SUBDIR_NAME = 'ai-memory';
 const DEFAULT_MAX_LOCAL_BACKUPS = 7;
-const MAX_PRE_UPGRADE_BACKUPS = 2;
+const MAX_PRE_UPGRADE_BACKUPS = 4;
 const MAX_PRE_RESTORE_BACKUPS = 2;
 const DEFAULT_BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const INITIAL_SCHEDULE_DELAY_MS = 60 * 1000;
@@ -41,8 +43,11 @@ const READY_BEFORE_BACKUP_MS = 10 * 1000;
 const READY_AFTER_RESTORE_MS = 15 * 1000;
 const MAX_COMMAND_BUFFER_BYTES = 1024 * 1024;
 const LAST_RESULT_SETTING_KEY = 'memory.backup.lastResult';
+const LAST_BINARY_VERSION_SETTING_KEY = 'memory.backup.lastBinaryVersion';
+const LAST_BINARY_VERSION_FILE = '.last-binary-version';
 const BACKUP_FILE_NAME_PATTERN = /^ai-memory-[a-z0-9._-]+\.tar\.gz$/i;
-const VERSION_TAG_PATTERN = /^[0-9]+(?:\.[0-9]+){1,2}(?:-[a-z0-9.]+)?$/i;
+const VERSION_TAG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/i;
+const BINARY_VERSION_OUTPUT_PATTERN = /ai-memory\s+([0-9]+(?:\.[0-9]+){1,2}(?:-[a-z0-9.]+)?)/i;
 
 interface CommandOutput {
     stdout: string;
@@ -70,6 +75,17 @@ type MemoryDriveClient = Pick<
     'connectionStatus' | 'uploadBackup' | 'listBackups' | 'downloadBackup'
 >;
 
+type OfflineSnapshotFunction = (options: OfflineMemorySnapshotOptions) => Promise<OfflineMemorySnapshotResult>;
+
+interface PreStartCheckResult {
+    canStart: boolean;
+    action: 'fresh' | 'unchanged' | 'backed_up' | 'blocked';
+    currentVersion?: string | undefined;
+    previousVersion?: string | undefined;
+    backupFileName?: string | undefined;
+    reason?: string | undefined;
+}
+
 interface AiMemoryBackupServiceOptions {
     dataDir: string;
     aiMemory: MemoryServiceControl;
@@ -79,6 +95,7 @@ interface AiMemoryBackupServiceOptions {
     backupIntervalMs?: number | undefined;
     initialDelayMs?: number | undefined;
     runCommand?: MemoryCommandRunner | undefined;
+    createOfflineSnapshot?: OfflineSnapshotFunction | undefined;
     now?: (() => Date) | undefined;
     log?: ((message: string) => void) | undefined;
 }
@@ -254,6 +271,14 @@ function parseStatusJson(stdout: string): MemoryRestoreStatusSummary | undefined
     };
 }
 
+function parseBinaryVersion(stdout: string): string | undefined {
+    const trimmed = stdout.trim();
+    const match = BINARY_VERSION_OUTPUT_PATTERN.exec(trimmed);
+    const version = match?.[1];
+
+    return version !== undefined && VERSION_TAG_PATTERN.test(version) ? version : undefined;
+}
+
 function readErrorMessage(error: unknown, fallback: string): string {
     if (error instanceof Error && error.message.trim() !== '') {
         return error.message;
@@ -271,12 +296,14 @@ class AiMemoryBackupService {
     private readonly backupIntervalMs: number;
     private readonly initialDelayMs: number;
     private readonly runCommand: MemoryCommandRunner;
+    private readonly createOfflineSnapshot: OfflineSnapshotFunction;
     private readonly now: () => Date;
     private readonly log: (message: string) => void;
     private isOperationRunning = false;
     private isScheduleActive = false;
     private scheduleTimer: NodeJS.Timeout | undefined;
     private lastResultCache: MemoryBackupResult | undefined;
+    private startupBlockedReason: string | undefined;
 
     constructor(options: AiMemoryBackupServiceOptions) {
         this.backupDir = join(options.dataDir, BACKUP_ROOT_NAME, BACKUP_SUBDIR_NAME);
@@ -287,12 +314,25 @@ class AiMemoryBackupService {
         this.backupIntervalMs = options.backupIntervalMs ?? DEFAULT_BACKUP_INTERVAL_MS;
         this.initialDelayMs = options.initialDelayMs ?? INITIAL_SCHEDULE_DELAY_MS;
         this.runCommand = options.runCommand ?? defaultRunCommand;
+        this.createOfflineSnapshot = options.createOfflineSnapshot ?? createOfflineMemoryBackupArchive;
         this.now = options.now ?? (() => new Date());
         this.log = options.log ?? console.error;
     }
 
     backupDirectory(): string {
         return this.backupDir;
+    }
+
+    blockedReason(): string | undefined {
+        return this.startupBlockedReason;
+    }
+
+    // Runs on server startup BEFORE aiMemory.start().
+    // If an existing database was last opened by a different or unknown ai-memory version, takes a consistent
+    // offline pre-upgrade snapshot without running the new binary on the database. If the snapshot fails,
+    // returns canStart: false so the new binary never migrates an unbacked-up database silently.
+    async prepareBeforeStart(): Promise<PreStartCheckResult> {
+        return this.withLock(() => this.performPreStartCheck());
     }
 
     startSchedule(): void {
@@ -398,6 +438,7 @@ class AiMemoryBackupService {
             driveBackups,
             ...(driveListError === undefined ? {} : { driveListError }),
             ...(lastResult === undefined ? {} : { lastResult }),
+            ...(this.startupBlockedReason === undefined ? {} : { startupBlockedReason: this.startupBlockedReason }),
             canManage: options.canManage ?? true,
         };
     }
@@ -429,7 +470,7 @@ class AiMemoryBackupService {
             return;
         }
 
-        if (this.isOperationRunning) {
+        if (this.isOperationRunning || this.startupBlockedReason !== undefined) {
             this.armScheduleTimer(this.backupIntervalMs);
 
             return;
@@ -733,6 +774,15 @@ class AiMemoryBackupService {
             const ready = await this.aiMemory.waitUntilReady({ timeoutMs: READY_AFTER_RESTORE_MS });
             const status = ready === undefined ? undefined : await this.readStatusSummary();
 
+            if (ready !== undefined) {
+                this.startupBlockedReason = undefined;
+                const resolvedVersion = status?.version ?? await this.readCurrentBinaryVersion();
+
+                if (resolvedVersion !== undefined && resolvedVersion !== '') {
+                    await this.saveLastBinaryVersion(resolvedVersion);
+                }
+            }
+
             return {
                 source: sourceKind,
                 fileName: displayFileName,
@@ -791,6 +841,211 @@ class AiMemoryBackupService {
         }
     }
 
+    private async performPreStartCheck(): Promise<PreStartCheckResult> {
+        const hasDatabase = await this.hasExistingDatabase();
+        const currentVersion = await this.readCurrentBinaryVersion();
+
+        if (!hasDatabase) {
+            this.startupBlockedReason = undefined;
+
+            if (currentVersion !== undefined) {
+                await this.saveLastBinaryVersion(currentVersion);
+            }
+
+            return {
+                canStart: true,
+                action: 'fresh',
+                ...(currentVersion === undefined ? {} : { currentVersion }),
+            };
+        }
+
+        if (currentVersion === undefined) {
+            const reason = 'Could not read the ai-memory binary version before startup, so ai-memory stayed off to protect the existing database.';
+
+            this.startupBlockedReason = reason;
+            this.log(`ai-memory pre-upgrade check failed: ${reason}`);
+
+            return { canStart: false, action: 'blocked', reason };
+        }
+
+        const previousVersion = await this.readLastBinaryVersion();
+
+        if (previousVersion === currentVersion) {
+            this.startupBlockedReason = undefined;
+
+            return {
+                canStart: true,
+                action: 'unchanged',
+                currentVersion,
+                previousVersion,
+            };
+        }
+
+        const backupDate = this.now();
+        let tempPath: string | undefined;
+
+        try {
+            await this.prepareBackupDirectory();
+
+            const tempToken = randomBytes(6)
+                .toString('hex');
+
+            tempPath = join(this.backupDir, `.tmp-pre-upgrade-${tempToken}.tar.gz`);
+
+            const storeFolder = this.aiMemory.storeFolder();
+            const configPath = this.aiMemory.configFilePath();
+            const snapshot = await this.createOfflineSnapshot({
+                storeFolder,
+                configPath,
+                destinationPath: tempPath,
+            });
+            const versionTag = previousVersion ?? (snapshot.schemaVersion === undefined ? 'unknown' : `schema-v${String(snapshot.schemaVersion)}`);
+            const fileName = await this.chooseUniqueFileName(backupDate, 'pre-upgrade', versionTag);
+            const finalPath = join(this.backupDir, fileName);
+
+            await rename(tempPath, finalPath);
+            tempPath = undefined;
+            await chmod(finalPath, 0o600);
+
+            const rotatedFiles = await this.rotateLocalBackups([fileName]);
+            const localRecord: LocalMemoryBackup = {
+                fileName,
+                sizeBytes: snapshot.sizeBytes,
+                createdAt: backupDate.toISOString(),
+                label: 'pre-upgrade',
+                isPreUpgrade: true,
+            };
+            const initialResult: MemoryBackupResult = {
+                local: localRecord,
+                drive: { status: 'skipped' },
+                rotatedFiles,
+            };
+
+            await this.saveLastResult(initialResult);
+            await this.saveLastBinaryVersion(currentVersion);
+            this.startupBlockedReason = undefined;
+            this.log(`Saved pre-upgrade ai-memory backup ${fileName} before starting ai-memory ${currentVersion}.`);
+            void this.uploadPreUpgradeInBackground(finalPath, backupDate, initialResult);
+
+            return {
+                canStart: true,
+                action: 'backed_up',
+                currentVersion,
+                ...(previousVersion === undefined ? {} : { previousVersion }),
+                backupFileName: fileName,
+            };
+        } catch (error: unknown) {
+            if (tempPath !== undefined) {
+                await rm(tempPath, { force: true })
+                    .catch(() => undefined);
+            }
+
+            const detail = readErrorMessage(error, 'Unknown pre-upgrade backup error.');
+            const reason = `ai-memory was kept stopped because the automatic pre-upgrade backup failed: ${detail}`;
+
+            this.startupBlockedReason = reason;
+            this.log(reason);
+
+            return {
+                canStart: false,
+                action: 'blocked',
+                currentVersion,
+                ...(previousVersion === undefined ? {} : { previousVersion }),
+                reason,
+            };
+        }
+    }
+
+    private async uploadPreUpgradeInBackground(localPath: string, backupDate: Date, baseResult: MemoryBackupResult): Promise<void> {
+        try {
+            const driveOutcome = await this.uploadToDriveIfConnected(localPath, backupDate);
+
+            if (this.lastResultCache?.local.fileName === baseResult.local.fileName) {
+                const updated: MemoryBackupResult = { ...baseResult, drive: driveOutcome };
+
+                await this.saveLastResult(updated);
+            }
+
+            if (driveOutcome.warning !== undefined) {
+                this.log(`ai-memory pre-upgrade backup: ${driveOutcome.warning}`);
+            }
+        } catch (error: unknown) {
+            const reason = readErrorMessage(error, 'Google Drive upload failed.');
+
+            this.log(`ai-memory pre-upgrade backup Drive upload failed: ${reason}`);
+        }
+    }
+
+    private async hasExistingDatabase(): Promise<boolean> {
+        const storeFolder = this.aiMemory.storeFolder();
+        const dbPath = join(storeFolder, 'db', 'memory.sqlite');
+
+        try {
+            const dbStats = await stat(dbPath);
+
+            return dbStats.isFile() && dbStats.size > 0;
+        } catch {
+            return false;
+        }
+    }
+
+    // Calls only --version with a clean PATH and no data-dir so the binary never opens or migrates the database.
+    private async readCurrentBinaryVersion(): Promise<string | undefined> {
+        try {
+            const binaryPath = this.aiMemory.getBinaryPath();
+            const output = await this.runCommand(binaryPath, ['--version'], { PATH: AI_MEMORY_PATH });
+
+            return parseBinaryVersion(output.stdout);
+        } catch {
+            return undefined;
+        }
+    }
+
+    private async readLastBinaryVersion(): Promise<string | undefined> {
+        if (this.settings !== undefined) {
+            try {
+                const saved = await this.settings.get(LAST_BINARY_VERSION_SETTING_KEY);
+                const trimmed = saved?.trim() ?? '';
+
+                return trimmed === '' ? undefined : trimmed;
+            } catch {
+                return undefined;
+            }
+        }
+
+        try {
+            const markerPath = join(this.backupDir, LAST_BINARY_VERSION_FILE);
+            const raw = await readFile(markerPath, 'utf8');
+            const trimmed = raw.trim();
+
+            return trimmed === '' ? undefined : trimmed;
+        } catch {
+            return undefined;
+        }
+    }
+
+    private async saveLastBinaryVersion(version: string): Promise<void> {
+        if (this.settings !== undefined) {
+            try {
+                await this.settings.set(LAST_BINARY_VERSION_SETTING_KEY, version);
+            } catch {
+                // Keep going if persisting the version marker fails.
+            }
+
+            return;
+        }
+
+        try {
+            await this.prepareBackupDirectory();
+            const markerPath = join(this.backupDir, LAST_BINARY_VERSION_FILE);
+
+            await writeFile(markerPath, `${version}\n`, { mode: 0o600 });
+            await chmod(markerPath, 0o600);
+        } catch {
+            // Keep going if persisting the fallback marker file fails.
+        }
+    }
+
     private async saveLastResult(result: MemoryBackupResult): Promise<void> {
         this.lastResultCache = result;
 
@@ -838,6 +1093,7 @@ export {
     AiMemoryBackupService,
     DEFAULT_BACKUP_INTERVAL_MS,
     DEFAULT_MAX_LOCAL_BACKUPS,
+    LAST_BINARY_VERSION_SETTING_KEY,
     LAST_RESULT_SETTING_KEY,
     MemoryBackupBusyError,
     MemoryBackupNotFoundError,
@@ -845,6 +1101,7 @@ export {
     buildBackupFileName,
     extractCommandErrorReason,
     isValidBackupFileName,
+    parseBinaryVersion,
     parseStatusJson,
 };
 export type {
@@ -855,5 +1112,7 @@ export type {
     MemoryCommandRunner,
     MemoryDriveClient,
     MemoryServiceControl,
+    OfflineSnapshotFunction,
+    PreStartCheckResult,
     RestoreBackupSource,
 };

@@ -1,18 +1,21 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     AiMemoryBackupService,
+    LAST_BINARY_VERSION_SETTING_KEY,
     MemoryBackupBusyError,
     MemoryBackupNotFoundError,
     MemoryBackupValidationError,
     buildBackupFileName,
     extractCommandErrorReason,
+    parseBinaryVersion,
     parseStatusJson,
 } from './AiMemoryBackupService.ts';
 import type { MemoryCommandRunner, MemoryDriveClient, MemoryServiceControl } from './AiMemoryBackupService.ts';
@@ -464,8 +467,211 @@ describe('AiMemoryBackupService', () => {
             .toEqual({ version: '3.8.1', pages: 7, sessions: 3 });
         expect(parseStatusJson('not json'))
             .toBeUndefined();
+        expect(parseBinaryVersion('ai-memory 3.8.1\n'))
+            .toBe('3.8.1');
+        expect(parseBinaryVersion('unknown output'))
+            .toBeUndefined();
         expect(extractCommandErrorReason({ stderr: '\u001b[2mINFO\u001b[0m\nError: refusing to restore: 1 other ai-memory process(es) running\n' }))
             .toBe('refusing to restore: 1 other ai-memory process(es) running');
+    });
+
+    it('takes an offline pre-upgrade backup before starting when an existing database has an older or unknown version', async () => {
+        await mkdir(join(storeFolder, 'db'), { recursive: true });
+        await mkdir(join(storeFolder, 'wiki', 'notes'), { recursive: true });
+        await writeFile(configPath, 'embedding_provider = "none"\n');
+        await writeFile(join(storeFolder, 'wiki', 'notes', 'sample.md'), '# Sample\n');
+
+        const existingDb = new DatabaseSync(join(storeFolder, 'db', 'memory.sqlite'));
+
+        existingDb.exec('CREATE TABLE refinery_schema_history (version INTEGER PRIMARY KEY);');
+        existingDb.exec('INSERT INTO refinery_schema_history (version) VALUES (112);');
+        existingDb.close();
+
+        const storedSettings = new Map<string, string>();
+        const settings = {
+            get: (key: string) => Promise.resolve(storedSettings.get(key)),
+            set: (key: string, value: string) => {
+                storedSettings.set(key, value);
+
+                return Promise.resolve();
+            },
+        };
+        const versionCalls: string[][] = [];
+        const service = new AiMemoryBackupService({
+            dataDir,
+            aiMemory: createMemoryControl(),
+            settings,
+            runCommand: (_binaryPath, args) => {
+                versionCalls.push(args);
+
+                if (args.includes('--version')) {
+                    return Promise.resolve({ stdout: 'ai-memory 3.8.1\n', stderr: '' });
+                }
+
+                return Promise.reject(new Error(`Unexpected command before start: ${args.join(' ')}`));
+            },
+            now: () => new Date('2026-12-24T20:00:00Z'),
+        });
+
+        const firstCheck = await service.prepareBeforeStart();
+
+        expect(firstCheck.canStart)
+            .toBe(true);
+        expect(firstCheck.action)
+            .toBe('backed_up');
+        expect(firstCheck.backupFileName)
+            .toBe('ai-memory-pre-upgrade-schema-v112-2026-12-24-200000.tar.gz');
+        expect(versionCalls)
+            .toEqual([['--version']]);
+        expect(storedSettings.get(LAST_BINARY_VERSION_SETTING_KEY))
+            .toBe('3.8.1');
+        expect(existsSync(join(service.backupDirectory(), firstCheck.backupFileName!)))
+            .toBe(true);
+
+        // A second startup with the same version skips taking another pre-upgrade backup.
+        const secondCheck = await service.prepareBeforeStart();
+
+        expect(secondCheck)
+            .toEqual({ canStart: true, action: 'unchanged', currentVersion: '3.8.1', previousVersion: '3.8.1' });
+    });
+
+    it('blocks ai-memory startup and records startupBlockedReason when the pre-upgrade backup fails', async () => {
+        await mkdir(join(storeFolder, 'db'), { recursive: true });
+        await writeFile(join(storeFolder, 'db', 'memory.sqlite'), 'corrupt sqlite bytes');
+
+        const storedSettings = new Map<string, string>([[LAST_BINARY_VERSION_SETTING_KEY, '3.5.0']]);
+        const settings = {
+            get: (key: string) => Promise.resolve(storedSettings.get(key)),
+            set: (key: string, value: string) => {
+                storedSettings.set(key, value);
+
+                return Promise.resolve();
+            },
+        };
+        const logs: string[] = [];
+        const service = new AiMemoryBackupService({
+            dataDir,
+            aiMemory: createMemoryControl(),
+            settings,
+            runCommand: () => Promise.resolve({ stdout: 'ai-memory 3.8.1\n', stderr: '' }),
+            log: (message) => {
+                logs.push(message);
+            },
+        });
+
+        const check = await service.prepareBeforeStart();
+
+        expect(check.canStart)
+            .toBe(false);
+        expect(check.action)
+            .toBe('blocked');
+        expect(check.reason)
+            .toContain('automatic pre-upgrade backup failed');
+        // Version marker must stay at 3.5.0 so the next restart does not treat the upgrade as completed.
+        expect(storedSettings.get(LAST_BINARY_VERSION_SETTING_KEY))
+            .toBe('3.5.0');
+        expect(logs.length)
+            .toBeGreaterThan(0);
+
+        const overview = await service.overview();
+
+        expect(overview.startupBlockedReason)
+            .toContain('automatic pre-upgrade backup failed');
+    });
+
+    it('blocks startup when the binary version cannot be read for an existing database', async () => {
+        await mkdir(join(storeFolder, 'db'), { recursive: true });
+        await writeFile(join(storeFolder, 'db', 'memory.sqlite'), 'SQLite format 3\0data');
+
+        const service = new AiMemoryBackupService({
+            dataDir,
+            aiMemory: createMemoryControl(),
+            runCommand: () => Promise.reject(new Error('cannot exec')),
+            log: () => undefined,
+        });
+        const check = await service.prepareBeforeStart();
+
+        expect(check.canStart)
+            .toBe(false);
+        expect(check.action)
+            .toBe('blocked');
+        expect(service.blockedReason())
+            .toContain('Could not read the ai-memory binary version');
+    });
+
+    it('starts cleanly without a pre-upgrade backup on a fresh store with no database yet', async () => {
+        const storedSettings = new Map<string, string>();
+        const service = new AiMemoryBackupService({
+            dataDir,
+            aiMemory: createMemoryControl(),
+            settings: {
+                get: (key: string) => Promise.resolve(storedSettings.get(key)),
+                set: (key: string, value: string) => {
+                    storedSettings.set(key, value);
+
+                    return Promise.resolve();
+                },
+            },
+            runCommand: () => Promise.resolve({ stdout: 'ai-memory 3.8.1\n', stderr: '' }),
+        });
+
+        const check = await service.prepareBeforeStart();
+
+        expect(check)
+            .toEqual({ canStart: true, action: 'fresh', currentVersion: '3.8.1' });
+        expect(storedSettings.get(LAST_BINARY_VERSION_SETTING_KEY))
+            .toBe('3.8.1');
+        expect(await service.listLocalBackups())
+            .toEqual([]);
+    });
+
+    it('keeps the binary version recorded when restore succeeds but status JSON has no version', async () => {
+        const storedSettings = new Map<string, string>([[LAST_BINARY_VERSION_SETTING_KEY, '3.8.1']]);
+        const service = new AiMemoryBackupService({
+            dataDir,
+            aiMemory: createMemoryControl(),
+            settings: {
+                get: (key: string) => Promise.resolve(storedSettings.get(key)),
+                set: (key: string, value: string) => {
+                    storedSettings.set(key, value);
+
+                    return Promise.resolve();
+                },
+            },
+            runCommand: async (_binaryPath, args) => {
+                if (args.includes('backup')) {
+                    const toIndex = args.indexOf('--to');
+                    const targetPath = args[toIndex + 1];
+
+                    if (targetPath !== undefined) {
+                        await createSampleArchive(targetPath);
+                    }
+
+                    return { stdout: '', stderr: '' };
+                }
+
+                if (args.includes('restore')) {
+                    return { stdout: 'restored', stderr: '' };
+                }
+
+                if (args.includes('status')) {
+                    return { stdout: 'invalid status output', stderr: '' };
+                }
+
+                if (args.includes('--version')) {
+                    return { stdout: 'ai-memory 3.8.1\n', stderr: '' };
+                }
+
+                return { stdout: '', stderr: '' };
+            },
+        });
+
+        const backup = await service.createBackup({ uploadToDrive: false });
+
+        await service.restoreBackup({ kind: 'local', fileName: backup.local.fileName });
+
+        expect(storedSettings.get(LAST_BINARY_VERSION_SETTING_KEY))
+            .toBe('3.8.1');
     });
 
     it('persists and reloads the last backup summary from settings', async () => {
