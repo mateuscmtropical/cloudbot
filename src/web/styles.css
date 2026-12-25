@@ -2659,14 +2659,14 @@ button.list-row {
     margin-bottom: var(--space-1);
 }
 
-/* One line on a phone too. A provider with long names wraps, so no limit is ever cut off. */
+/* One line on narrow phones too, down to 360px, with compact spacing and font size. */
 .usage-strip {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     align-self: center;
     justify-content: center;
-    gap: var(--space-1) var(--space-4);
+    column-gap: var(--space-4);
     max-width: calc(100% - 2 * var(--space-3));
     min-height: 32px;
     margin: 0 var(--space-3) var(--space-2);
@@ -2681,10 +2681,24 @@ button.list-row {
     cursor: pointer;
 }
 
-@media (max-width: 360px) {
+@media (max-width: 560px) {
     .usage-strip {
         column-gap: var(--space-2);
+        max-width: calc(100% - 2 * var(--space-2));
+        margin-inline: var(--space-2);
+        padding-inline: var(--space-2);
+        font-size: 0.6875rem;
+    }
+}
+
+@media (max-width: 420px) {
+    .usage-strip {
+        column-gap: var(--space-1);
+        max-width: 100%;
+        margin-inline: 0;
         padding-inline: var(--space-1);
+        font-size: 0.625rem;
+        letter-spacing: -0.015em;
     }
 }
 
@@ -2698,17 +2712,23 @@ button.list-row {
     outline: 2px solid var(--color-accent);
 }
 
-.usage-strip-provider {
-    max-width: 100%;
+.usage-strip-provider,
+.usage-strip-note {
+    flex: 0 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.usage-strip-provider {
     color: var(--color-text);
     font-weight: 600;
 }
 
 .usage-strip-limit {
     display: flex;
+    flex: 0 0 auto;
     flex-direction: column;
     gap: 3px;
     white-space: nowrap;
