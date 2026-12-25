@@ -433,6 +433,8 @@ interface TurnState {
     usedSkillTool: boolean;
     // How many of the saved messages a notification already told the owner about.
     noticedCount: number;
+    // Set when a silent in-process idle compaction just finished so its reply end skips owner notification.
+    suppressNextReplyNotice?: boolean | undefined;
 }
 
 // Every message a check-in stored so far, the earlier parts and the prompt message included, without repeats.
@@ -579,6 +581,8 @@ const COMMAND_LIST_WAIT_MS = 3 * 1000;
 const COMMAND_RUN_WAIT_MS = 30 * 1000;
 // The providers whose CLI has a compact command. The ACP engines have none, so their sessions are not compacted.
 const COMPACTING_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>(['claude', 'chatgpt']);
+// Sent in place to a live persistent CLI process during idle compaction so running background work stays alive.
+const LIVE_COMPACT_COMMAND = '/compact';
 
 // The idle compaction waiting for a bot, with the context size of its last main turn.
 interface IdleCompaction {
@@ -1067,6 +1071,10 @@ class ChatService {
     private readonly checkinCarry = new Map<string, string[]>();
     // The idle compaction of each bot that ended a main turn with a big context. A new turn or message cancels it.
     private readonly idleCompactions = new Map<string, IdleCompaction>();
+    // Monotonic counter per bot so a cancel during an async provider lookup drops the stale arm attempt.
+    private readonly idleCompactionGenerations = new Map<string, number>();
+    // Bots currently running an in-process idle /compact command inside a live persistent CLI session.
+    private readonly liveCompactions = new Set<string>();
     // Real context usage of each chat's last main-session turn, keyed by chat or thread id.
     private readonly chatContextUsage = new Map<string, ChatContextUsage>();
     // Serializes chat context persistence writes so older writes never overwrite newer values.
@@ -2040,6 +2048,8 @@ class ChatService {
             clearTimeout(idleCompaction.timer);
         });
         this.idleCompactions.clear();
+        this.idleCompactionGenerations.clear();
+        this.liveCompactions.clear();
         this.pendingPeopleCredentialsByBot.clear();
     }
 
@@ -2391,6 +2401,8 @@ class ChatService {
 
         this.usageWaitTimers.delete(botId);
         this.cancelIdleCompaction(botId);
+        this.idleCompactionGenerations.delete(botId);
+        this.liveCompactions.delete(botId);
         this.checkinCarry.delete(botId);
         this.pendingUploads.delete(botId);
         this.queuedTurns.delete(botId);
@@ -4441,7 +4453,7 @@ class ChatService {
     }
 
     // The reply ended or started again, or the work beside it changed.
-    private takeBackgroundWork(botId: string, work: BackgroundWork, turnState: TurnState, source: TurnSource): void {
+    private takeBackgroundWork(botId: string, work: BackgroundWork, turnState: TurnState, source: TurnSource, isSideSession: boolean): void {
         const wasReplying = this.backgroundWork.get(botId)?.isReplying ?? true;
 
         this.backgroundWork.set(botId, work);
@@ -4452,15 +4464,28 @@ class ChatService {
             return;
         }
 
+        if (work.isReplying) {
+            this.cancelIdleCompaction(botId);
+        }
+
         this.publishTurnState(botId);
 
         if (!work.isReplying) {
-            if (source !== 'webhook') {
+            const wasSilentReply = turnState.suppressNextReplyNotice === true;
+
+            turnState.suppressNextReplyNotice = false;
+
+            if (!wasSilentReply && source !== 'webhook') {
                 this.sendReplyNotice(botId, turnState);
             }
 
             // A command waits for the end of the reply, and it can run now.
             void this.deliverWaitingMessages(botId);
+
+            if (!wasSilentReply && !isSideSession && source !== 'compact' && turnState.contextTokens !== undefined && turnState.contextTokens >= IDLE_COMPACT_MIN_CONTEXT_TOKENS) {
+                this.armIdleCompaction(botId, turnState.contextTokens)
+                    .catch(reportBackgroundError);
+            }
         }
     }
 
@@ -4488,6 +4513,7 @@ class ChatService {
         this.browserShownBots.delete(botId);
         this.runningTurns.delete(botId);
         this.backgroundWork.delete(botId);
+        this.liveCompactions.delete(botId);
         this.pendingMemoryNotes.delete(botId);
         this.liveMemoryRetries.delete(botId);
         (this.helperRuns.get(botId) ?? []).forEach((run) => {
@@ -5617,12 +5643,13 @@ class ChatService {
 
     // Arms the idle compaction of a bot after a main turn. The next turn or message cancels it, and a provider without a compact command never arms it.
     private async armIdleCompaction(botId: string, contextTokens: number): Promise<void> {
+        this.cancelIdleCompaction(botId);
+
+        const generation = this.idleCompactionGenerations.get(botId) ?? 0;
         const sharedId = this.sharedIdOf(botId);
         const provider: ProviderId = (await this.providerTools?.providerFor(sharedId)) ?? 'claude';
 
-        this.cancelIdleCompaction(botId);
-
-        if (!COMPACTING_PROVIDERS.has(provider)) {
+        if ((this.idleCompactionGenerations.get(botId) ?? 0) !== generation || !COMPACTING_PROVIDERS.has(provider)) {
             return;
         }
 
@@ -5639,6 +5666,9 @@ class ChatService {
 
     private cancelIdleCompaction(botId: string): void {
         const idleCompaction = this.idleCompactions.get(botId);
+        const nextGeneration = (this.idleCompactionGenerations.get(botId) ?? 0) + 1;
+
+        this.idleCompactionGenerations.set(botId, nextGeneration);
 
         if (idleCompaction !== undefined) {
             clearTimeout(idleCompaction.timer);
@@ -5648,13 +5678,20 @@ class ChatService {
     }
 
     // Runs the memory flush and then the compaction, as one turn of the bot. The bot counts as busy meanwhile, so the hub keeps it awake.
+    // When a live persistent CLI process is idle between replies with background work running, sends /compact in place so subagents and tasks stay alive.
     private async compactIdleSession(botId: string, contextTokens: number): Promise<void> {
-        if (contextTokens < IDLE_COMPACT_MIN_CONTEXT_TOKENS) {
+        if (contextTokens < IDLE_COMPACT_MIN_CONTEXT_TOKENS || this.deletingBots.has(botId)) {
+            return;
+        }
+
+        if (this.runningTurns.has(botId)) {
+            await this.compactLiveSession(botId);
+
             return;
         }
 
         // Work that came in meanwhile has its own turn, and that turn arms the compaction again when it ends.
-        if (this.isBusy(botId) || this.isAtParallelLimit(botId) || this.deletingBots.has(botId)) {
+        if (this.isBusy(botId) || this.isAtParallelLimit(botId)) {
             return;
         }
 
@@ -5667,6 +5704,58 @@ class ChatService {
         const flushTurn: TurnInput = { botId, text: buildMemoryFlushMessage(), uploads: [], messageId: undefined, source: 'compact' };
 
         await this.runTurn(flushTurn, abortController);
+    }
+
+    // Serializes with pending message deliveries so an in-place /compact never races an owner message.
+    private compactLiveSession(botId: string): Promise<void> {
+        const previousDelivery = this.deliveries.get(botId) ?? Promise.resolve();
+        const delivery = previousDelivery
+            .then(() => this.sendLiveCompact(botId))
+            .catch(reportBackgroundError)
+            .finally(() => {
+                if (this.deliveries.get(botId) === delivery) {
+                    this.deliveries.delete(botId);
+                }
+            });
+
+        this.deliveries.set(botId, delivery);
+
+        return delivery;
+    }
+
+    private async sendLiveCompact(botId: string): Promise<void> {
+        const inbox = this.turnInboxes.get(botId);
+        const deliver = inbox?.deliver;
+        const waitingTurns = this.queuedTurns.get(botId) ?? [];
+        const unreadTurns = this.unreadTurns.get(botId) ?? [];
+        const isIdleBetweenReplies = this.backgroundWork.get(botId)?.isReplying === false;
+
+        if (
+            !this.runningTurns.has(botId)
+            || this.deletingBots.has(botId)
+            || this.usageWaitTimers.has(botId)
+            || this.liveCompactions.has(botId)
+            || waitingTurns.length > 0
+            || unreadTurns.length > 0
+            || !isIdleBetweenReplies
+            || deliver === undefined
+            || inbox?.takesCommands !== true
+        ) {
+            return;
+        }
+
+        this.liveCompactions.add(botId);
+
+        try {
+            const isTaken = await deliver({ text: LIVE_COMPACT_COMMAND, startsReply: true });
+
+            if (!isTaken) {
+                this.liveCompactions.delete(botId);
+            }
+        } catch (error: unknown) {
+            this.liveCompactions.delete(botId);
+            console.error('Could not compact the session of a bot.', error);
+        }
     }
 
     // Compacts the session the memory flush just wrote to. A failure is logged and never shown, since the owner did not ask for it.
@@ -6110,6 +6199,19 @@ class ChatService {
 
                 // Only the main session's context counts for the idle compaction and context meter. A side session has its own.
                 if (agentEvent.type === 'turn_finished' && !turnContext.isSideSession) {
+                    if (this.liveCompactions.delete(botId)) {
+                        turnState.contextTokens = undefined;
+                        turnState.suppressNextReplyNotice = true;
+                        this.clearChatContextUsage(botId);
+                        this.memoryReminders.recordCompactionOrRestart(botId);
+
+                        if (this.backgroundWork.has(botId)) {
+                            this.publishWorkState(botId);
+                        }
+
+                        continue;
+                    }
+
                     turnState.contextTokens = agentEvent.contextTokens;
 
                     if (!isSilentSource(turnContext.source)) {
@@ -6121,6 +6223,10 @@ class ChatService {
 
                         if (this.backgroundWork.has(botId)) {
                             this.publishWorkState(botId);
+                        }
+
+                        if (turnContext.source !== 'compact' && agentEvent.contextTokens !== undefined && agentEvent.contextTokens >= IDLE_COMPACT_MIN_CONTEXT_TOKENS && this.backgroundWork.get(botId)?.isReplying === false) {
+                            await this.armIdleCompaction(botId, agentEvent.contextTokens);
                         }
                     }
                 }
@@ -6135,6 +6241,13 @@ class ChatService {
                 // The reset time of the rejected event wins over the one the runner copies onto the error.
                 if (agentEvent.type === 'turn_error' && (turnState.isRejectedByLimit || agentEvent.isUsageLimit)) {
                     turnState.limit = { resetsAt: turnState.rejectedResetsAt ?? agentEvent.resetsAt };
+                }
+
+                if (agentEvent.type === 'turn_error' && this.liveCompactions.delete(botId)) {
+                    turnState.suppressNextReplyNotice = true;
+                    console.error('Could not compact the session of a bot.', new Error(agentEvent.message));
+
+                    continue;
                 }
 
                 if (isResumeAttempt && !hasSession && agentEvent.type === 'turn_error' && turnState.limit === undefined) {
@@ -6157,7 +6270,11 @@ class ChatService {
                     // subagents show all the same.
                     const isReplying = turnContext.inbox === undefined || agentEvent.isReplying;
 
-                    this.takeBackgroundWork(botId, { ...agentEvent, isReplying }, turnState, turnContext.source);
+                    this.takeBackgroundWork(botId, { ...agentEvent, isReplying }, turnState, turnContext.source, turnContext.isSideSession);
+                }
+
+                if (this.liveCompactions.has(botId) && (agentEvent.type === 'text' || agentEvent.type === 'text_delta')) {
+                    continue;
                 }
 
                 await this.handleAgentEvent(botId, agentEvent, toolNamesById, turnState, turnContext.channel);

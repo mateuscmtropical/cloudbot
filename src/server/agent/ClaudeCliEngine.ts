@@ -962,6 +962,10 @@ class ClaudeCliEngine implements AgentRunner {
                     yield { type: 'runtime', model: latestModel };
                 }
 
+                if (message.type === 'system' && message.subtype === 'compact_boundary') {
+                    latestContextTokens = undefined;
+                }
+
                 const usedTokens = contextTokensOf(message);
 
                 if (usedTokens !== undefined) {

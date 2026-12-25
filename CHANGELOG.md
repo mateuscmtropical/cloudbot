@@ -103,6 +103,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- Idle compaction now runs during long Claude conversations whose process stays alive for background subagents or tasks. After 4 minutes without main-agent replies when context is at least 40,000 tokens, CloudBot sends `/compact` in place without stopping or losing running background work, resets the timer on CLI-internal cron or task-notification replies, and clears stale context tokens on `compact_boundary`.
 - The running subagents and background tasks card above the message box now starts closed on page load, on reconnect, on chat switch and whenever new background work starts after earlier work finished.
 - Reopening a chat after heavy tool activity no longer leaves the message list blank until a new message is sent. The chat message endpoint now excludes hidden tool rows and disables HTTP caching, the global event stream flushes headers at once, back-forward cache restores reopen the event stream on `pageshow`, and client auto-paging advances past empty filtered pages.
 - The usage strip under the message box now stays on one line on narrow phones down to 360 px wide, keeping the model, Session, Week, Fable and Context indicators readable without wrapping.

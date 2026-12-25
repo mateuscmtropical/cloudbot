@@ -506,4 +506,42 @@ describe('ClaudeCliEngine background work', () => {
         await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS);
         await turnEnd;
     });
+
+    it('clears stale context tokens on compact_boundary and marks main assistant replies without init as replying', async () => {
+        await sayAll([
+            { type: 'system', subtype: 'background_tasks_changed', tasks: [BUILD_TASK] },
+            { type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-sonnet-5-6', content: [{ type: 'text', text: 'Working.' }], usage: { input_tokens: 200_000, cache_read_input_tokens: 76_000 } } },
+            RESULT,
+        ]);
+
+        expect(events.findLast(event => event.type === 'turn_finished'))
+            .toMatchObject({ type: 'turn_finished', contextTokens: 276_000 });
+
+        // A main-agent reply started by a CLI-internal cron or task notification without a new init flips isReplying back to true.
+        await sayAll([
+            { type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-sonnet-5-6', content: [{ type: 'text', text: 'Check.' }] } },
+        ]);
+        expect(events.at(-1))
+            .toMatchObject({ type: 'background_work', isReplying: true });
+
+        await sayAll([RESULT]);
+        expect(events.at(-1))
+            .toMatchObject({ type: 'background_work', isReplying: false });
+
+        // After /compact emits compact_boundary, the next result does not carry the stale pre-compaction context size.
+        await sayAll([
+            { type: 'system', subtype: 'compact_boundary' },
+            RESULT,
+        ]);
+        const postCompactFinished = events.findLast(event => event.type === 'turn_finished');
+
+        expect(postCompactFinished)
+            .toMatchObject({ type: 'turn_finished' });
+        expect(postCompactFinished)
+            .not.toHaveProperty('contextTokens');
+
+        await sayAll([{ type: 'system', subtype: 'background_tasks_changed', tasks: [] }]);
+        await vi.advanceTimersByTimeAsync(BACKGROUND_SETTLE_MS);
+        await turnEnd;
+    });
 });

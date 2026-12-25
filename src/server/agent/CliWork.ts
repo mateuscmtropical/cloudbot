@@ -274,11 +274,17 @@ class CliWork {
                 }
 
                 return;
+            case 'stream_event':
+                this.isReplying = true;
+
+                return;
             case 'assistant': {
                 const parentToolUseId = message.parent_tool_use_id ?? null;
                 const agentId = readOptionalString(message.agent_id);
 
                 if (parentToolUseId === null && agentId === undefined) {
+                    this.isReplying = true;
+
                     if (message.error === undefined) {
                         this.setMainModel(message.message.model);
                     }

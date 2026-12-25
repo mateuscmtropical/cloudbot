@@ -342,7 +342,7 @@ function mapRateLimitInfo(rateLimitInfo: CliRateLimitMessage['rate_limit_info'])
 // The tokens the model read in one call of the main turn, which is the size of the context at that call. Cached tokens count too.
 // A helper agent's call is left out, since its context is its own.
 function contextTokensOf(message: CliMessage): number | undefined {
-    if (message.type !== 'assistant' || (message.parent_tool_use_id ?? null) !== null) {
+    if (message.type !== 'assistant' || (message.parent_tool_use_id ?? null) !== null || message.agent_id !== undefined) {
         return undefined;
     }
 

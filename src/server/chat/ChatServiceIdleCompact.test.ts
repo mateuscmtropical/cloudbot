@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentEvent } from '../agent/AgentEvent.ts';
-import type { AgentRunner, TurnRequest } from '../agent/AgentRunner.ts';
+import type { AgentRunner, TurnMessage, TurnRequest } from '../agent/AgentRunner.ts';
 import type { ProviderToolDependencies } from '../providers/createProviderTools.ts';
 import { BotStore } from '../store/BotStore.ts';
 import { MessageStore } from '../store/MessageStore.ts';
@@ -77,6 +77,66 @@ class IdleRunner implements AgentRunner {
 
         return Promise.resolve();
     }
+}
+
+function createLiveRunner(): { runner: AgentRunner; delivered: TurnMessage[]; pushEvent: (event: AgentEvent) => void; close: () => void } {
+    const delivered: TurnMessage[] = [];
+    const queuedEvents: AgentEvent[] = [];
+    let wake: (() => void) | undefined;
+    let isClosed = false;
+    const notify = (): void => {
+        const currentWake = wake;
+
+        wake = undefined;
+        currentWake?.();
+    };
+    const pushEvent = (event: AgentEvent): void => {
+        queuedEvents.push(event);
+        notify();
+    };
+    const close = (): void => {
+        isClosed = true;
+        notify();
+    };
+    const nextEvent = async (): Promise<IteratorResult<AgentEvent>> => {
+        const queued = queuedEvents.shift();
+
+        if (queued !== undefined) {
+            return { value: queued, done: false };
+        }
+
+        if (isClosed) {
+            return { value: undefined, done: true };
+        }
+
+        await new Promise<void>((resolve) => {
+            wake = resolve;
+        });
+
+        return nextEvent();
+    };
+    const runner: AgentRunner = {
+        runTurn(request: TurnRequest): AsyncIterable<AgentEvent> {
+            const inbox = request.inbox;
+
+            if (inbox !== undefined) {
+                inbox.takesCommands = true;
+                inbox.deliver = (message: TurnMessage): boolean => {
+                    delivered.push(message);
+                    message.onRead?.();
+
+                    return true;
+                };
+                inbox.onOpen?.();
+            }
+
+            return {
+                [Symbol.asyncIterator]: () => ({ next: nextEvent }),
+            };
+        },
+    };
+
+    return { runner, delivered, pushEvent, close };
 }
 
 describe('ChatService idle compaction', () => {
@@ -258,5 +318,123 @@ describe('ChatService idle compaction', () => {
             .toHaveLength(2);
         expect(stored.map(message => message.role))
             .toEqual(expect.arrayContaining(['user', 'assistant']));
+    });
+
+    it('compacts a live persistent session after the idle delay without stopping running background subagents', async () => {
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const subagent = { id: 'sub-1', description: 'Long research', startedAt: 1, isInBackground: true };
+        const live = createLiveRunner();
+        const service = new ChatService({ botStore, messageStore, runner: live.runner, dataDir });
+
+        services.push(service);
+        await service.sendMessage(bot.id, 'Start working');
+
+        live.pushEvent({ type: 'session', sessionId: 'session-live' });
+        live.pushEvent({ type: 'text', text: 'Working in the background.' });
+        live.pushEvent({ type: 'turn_finished', contextTokens: 276_000, contextWindow: 400_000 });
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: false });
+
+        await vi.waitFor(() => {
+            expect(service.readTurnState(bot.id).contextUsage)
+                .toEqual({ usedTokens: 276_000, windowTokens: 400_000 });
+        });
+
+        // A CLI-internal reply (e.g. task notification or cron) before the idle delay resets the timer.
+        await vi.advanceTimersByTimeAsync(3 * 60 * 1000);
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: true });
+        live.pushEvent({ type: 'text', text: 'Subagent progress.' });
+        live.pushEvent({ type: 'turn_finished', contextTokens: 280_000, contextWindow: 400_000 });
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: false });
+
+        await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+        expect(live.delivered)
+            .toHaveLength(0);
+
+        // Once idle for the full 4-minute delay, /compact is delivered in place while subagents keep running.
+        await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+        expect(live.delivered)
+            .toHaveLength(1);
+        expect(live.delivered[0])
+            .toMatchObject({ text: '/compact', startsReply: true });
+        expect(service.readTurnState(bot.id).subagents)
+            .toEqual([subagent]);
+
+        // Compaction completes silently, clears stale context usage, and does not re-trigger another compaction.
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: true });
+        live.pushEvent({ type: 'text', text: 'Compacted.' });
+        live.pushEvent({ type: 'turn_finished' });
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: false });
+
+        await vi.waitFor(() => {
+            expect(service.readTurnState(bot.id).contextUsage)
+                .toBeUndefined();
+        });
+        expect(service.readTurnState(bot.id).subagents)
+            .toEqual([subagent]);
+
+        await vi.advanceTimersByTimeAsync(COMPACT_DELAY_MS);
+        expect(live.delivered)
+            .toHaveLength(1);
+
+        const stored = await messageStore.listByBot(bot.id, { limit: 10 });
+        const storedTexts = stored.map(message => (message.content as { text?: string }).text);
+
+        expect(storedTexts)
+            .not.toContain('Compacted.');
+
+        const ended = waitForTurnEnd(service, bot.id);
+
+        live.close();
+        await ended;
+    });
+
+    it('logs a failed live compaction without showing an error in chat or losing background subagents', async () => {
+        const consoleError = vi.spyOn(console, 'error')
+            .mockImplementation(() => undefined);
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const subagent = { id: 'sub-1', description: 'Long research', startedAt: 1, isInBackground: true };
+        const live = createLiveRunner();
+        const service = new ChatService({ botStore, messageStore, runner: live.runner, dataDir });
+
+        services.push(service);
+        await service.sendMessage(bot.id, 'Start working');
+
+        live.pushEvent({ type: 'session', sessionId: 'session-live' });
+        live.pushEvent({ type: 'text', text: 'Working.' });
+        live.pushEvent({ type: 'turn_finished', contextTokens: 276_000, contextWindow: 400_000 });
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: false });
+
+        await vi.waitFor(() => {
+            expect(service.readTurnState(bot.id).contextUsage)
+                .toEqual({ usedTokens: 276_000, windowTokens: 400_000 });
+            expect(service.readTurnState(bot.id).isRunning)
+                .toBe(false);
+        });
+
+        await vi.advanceTimersByTimeAsync(COMPACT_DELAY_MS);
+        expect(live.delivered)
+            .toHaveLength(1);
+
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: true });
+        live.pushEvent({ type: 'turn_error', message: 'Compaction refused', isUsageLimit: false });
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: false });
+
+        await vi.waitFor(() => {
+            expect(consoleError)
+                .toHaveBeenCalledWith('Could not compact the session of a bot.', expect.any(Error));
+        });
+        expect(service.readTurnState(bot.id).subagents)
+            .toEqual([subagent]);
+
+        const stored = await messageStore.listByBot(bot.id, { limit: 10 });
+        const storedTexts = stored.map(message => (message.content as { text?: string }).text);
+
+        expect(storedTexts)
+            .not.toContain('Compaction refused');
+
+        const ended = waitForTurnEnd(service, bot.id);
+
+        live.close();
+        await ended;
     });
 });
