@@ -6,7 +6,7 @@ import type { BotProviderSummary, LiveRuntimeSummary, ProviderChoiceSummary, Pro
 import { shortModelName } from '../../shared/shortModelName.ts';
 import { readPermissionMode } from '../../shared/permissionModes.ts';
 import type { PermissionMode } from '../../shared/permissionModes.ts';
-import { getBotProvider, listProviders, savePermissionMode, saveProviderModel, startProviderConnect, switchBotProvider } from '../apiClient.ts';
+import { RequestFailedError, disconnectProvider, getBotProvider, listProviders, savePermissionMode, saveProviderModel, startProviderConnect, switchBotProvider } from '../apiClient.ts';
 import { ContextUsageCard } from './ContextUsageCard.tsx';
 import { Field } from './Field.tsx';
 import { PopoverMenuSection } from './PopoverMenu.tsx';
@@ -58,6 +58,8 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onPro
     const [providers, setProviders] = useState<ProviderChoiceSummary[]>([]);
     const [listState, setListState] = useState<ListState>('loading');
     const [problem, setProblem] = useState<string | undefined>(undefined);
+    const [disconnecting, setDisconnecting] = useState<string>();
+    const [revision, setRevision] = useState(0);
     const lastChangeRef = useRef(0);
 
     const load = useCallback(() => {
@@ -95,9 +97,9 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onPro
     }, [botId]);
 
     // The server needs a while for the first check of the sign-ins, so reading early lets the menu open with the list ready.
-    useEffect(() => load(), [load, changeCount]);
+    useEffect(() => load(), [load, changeCount, revision]);
 
-    useEffect(() => (isOpen ? load() : undefined), [load, isOpen]);
+    useEffect(() => (isOpen ? load() : undefined), [load, isOpen, revision]);
 
     // Shows the choice at once and undoes it when the server refuses. Only the newest choice may touch the state.
     function applyChange(shown: BotProviderSummary, request: Promise<BotProviderSummary>, failure: string): void {
@@ -120,6 +122,29 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onPro
                     setProblem(failure);
                 }
             });
+    }
+
+    async function handleDisconnect(provider: ProviderChoiceSummary): Promise<void> {
+        const confirmed = window.confirm(`Disconnect ${provider.label} for all bots? This signs out or removes its saved key. Chats using it will need a new connection or a different provider. Work settings using it will follow the chat until you reconnect.`);
+
+        if (!confirmed) {
+            return;
+        }
+
+        setProblem(undefined);
+        setDisconnecting(provider.id);
+        try {
+            await disconnectProvider(provider.id);
+            setProviders(rows => rows.map(row => row.id === provider.id ? { ...row, isConnected: false } : row));
+            onProviderChanged?.();
+        } catch (error) {
+            const detail = error instanceof RequestFailedError ? error.serverMessage : undefined;
+
+            setProblem(detail ?? `Could not disconnect ${provider.label}. Try again.`);
+        } finally {
+            setDisconnecting(undefined);
+            setRevision(value => value + 1);
+        }
     }
 
     function handleConnect(provider: ProviderChoiceSummary): void {
@@ -146,6 +171,7 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onPro
     const current = summary;
     const connected = providers.filter(provider => provider.isConnected);
     const notConnected = providers.filter(provider => !provider.isConnected);
+    const isDisconnected = notConnected.some(provider => provider.id === current.provider);
     const efforts = current.modelOptions.find(option => option.id === current.selectedModel)?.efforts ?? current.effortOptions;
     // A model the provider lists shows by its name, such as GPT-6 Luna. Any other shows as the provider reports it.
     const modelLabel = current.modelOptions.find(option => option.id === current.model)?.label ?? current.model;
@@ -202,23 +228,45 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onPro
             <PopoverMenuSection title="Provider">
                 {listState === 'loading' && providers.length === 0 ? <p className="provider-note">Loading...</p> : null}
                 {listState === 'failed' && providers.length === 0 ? <p className="provider-note">The providers could not be loaded.</p> : null}
+                {problem === undefined ? null : <p className="provider-problem" role="alert">{problem}</p>}
+                {isDisconnected
+                    ? (
+                            <p className="provider-note is-warning" role="status">
+                                {current.label}
+                                {' '}
+                                is disconnected. Reconnect it or choose another provider for this chat.
+                            </p>
+                        )
+                    : null}
                 {connected.map((provider) => {
                     const isCurrent = provider.id === current.provider;
 
                     return (
-                        <button
-                            key={provider.id}
-                            type="button"
-                            className="provider-row"
-                            aria-pressed={isCurrent}
-                            onClick={() => {
-                                handleSwitch(provider);
-                            }}
-                        >
-                            <span className="provider-radio" aria-hidden="true" />
-                            <span className="provider-row-name">{provider.label}</span>
-                            {isCurrent && modelLabel !== null ? <span className="provider-row-model">{modelLabel}</span> : null}
-                        </button>
+                        <div className="provider-connected" key={provider.id}>
+                            <button
+                                type="button"
+                                className="provider-row"
+                                aria-pressed={isCurrent}
+                                onClick={() => {
+                                    handleSwitch(provider);
+                                }}
+                            >
+                                <span className="provider-radio" aria-hidden="true" />
+                                <span className="provider-row-name">{provider.label}</span>
+                                {isCurrent && modelLabel !== null ? <span className="provider-row-model">{modelLabel}</span> : null}
+                            </button>
+                            <button
+                                type="button"
+                                className="provider-disconnect"
+                                aria-label={`Disconnect ${provider.label}`}
+                                disabled={disconnecting !== undefined}
+                                onClick={() => {
+                                    void handleDisconnect(provider);
+                                }}
+                            >
+                                {disconnecting === provider.id ? 'Disconnecting...' : 'Disconnect'}
+                            </button>
+                        </div>
                     );
                 })}
                 {notConnected.map(provider => (
@@ -237,7 +285,7 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onPro
                     </button>
                 ))}
             </PopoverMenuSection>
-            {current.modelOptions.length === 0
+            {isDisconnected || current.modelOptions.length === 0
                 ? null
                 : (
                         <PopoverMenuSection title="Model and effort">
@@ -284,13 +332,14 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onPro
                     )}
             <ContextUsageCard contextUsage={contextUsage} />
             <ProviderUsagePanel
+                key={revision}
                 isOpen={isOpen}
                 currentProvider={current.provider}
                 currentModel={shortModelName(current.liveRuntime?.model ?? current.model, current.label, current.modelOptions)}
                 currentEffort={current.liveRuntime !== undefined ? current.liveRuntime.effort : current.selectedEffort}
                 usageRequestId={usageRequestId}
             />
-            <WorkPicker botId={botId} providers={providers} refreshKey={[current.provider, changeCount, isOpen].join(':')} />
+            <WorkPicker botId={botId} providers={providers} refreshKey={[current.provider, changeCount, isOpen, revision].join(':')} />
             <PopoverMenuSection title="Permissions">
                 <Field label="Mode" isInline>
                     <Select
@@ -309,7 +358,6 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onPro
                 </Field>
                 <p className={current.permissionMode === 'yolo' ? 'provider-note is-warning' : 'provider-note'}>{PERMISSION_NOTES[current.permissionMode]}</p>
             </PopoverMenuSection>
-            {problem === undefined ? null : <p className="provider-problem" role="alert">{problem}</p>}
         </div>
     );
 }

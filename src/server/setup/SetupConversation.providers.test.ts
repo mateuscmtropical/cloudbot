@@ -54,7 +54,7 @@ describe('setup conversation with other providers', () => {
         await rm(dataDir, { recursive: true, force: true, maxRetries: CLEANUP_RETRIES });
     });
 
-    async function fixture(): Promise<ProviderFixture> {
+    async function fixture(freeAvailable = false): Promise<ProviderFixture> {
         const bots = new BotStore(opened.db);
         const bot = await bots.create({ name: 'CloudBot', title: 'Assistant', description: '' });
         const messages = new MessageStore(opened.db);
@@ -106,6 +106,11 @@ describe('setup conversation with other providers', () => {
                 id: 'chatgpt',
                 label: 'ChatGPT',
                 site: 'OpenAI',
+                signOut: () => {
+                    isChatgptSignedIn = false;
+
+                    return Promise.resolve();
+                },
                 start: () => ({
                     link: Promise.resolve({ url: 'https://auth.openai.com/codex/device', code: USER_CODE }),
                     finished: finished.promise,
@@ -140,7 +145,7 @@ describe('setup conversation with other providers', () => {
                 isSignedIn: () => {
                     checkedProviders.push('opencode');
 
-                    return isOpenCodeCheckHeld ? new Promise<undefined>(() => undefined) : Promise.resolve(undefined);
+                    return isOpenCodeCheckHeld ? new Promise<undefined>(() => undefined) : Promise.resolve(freeAvailable ? true : undefined);
                 },
             }],
             apiKeys: [{ id: 'gemini', label: 'Gemini', site: 'Google AI Studio', secretName: 'GEMINI_API_KEY', checkKey: checkGeminiKey }, {
@@ -247,6 +252,72 @@ describe('setup conversation with other providers', () => {
 
         expect(restored.isDone())
             .toBe(true);
+    });
+
+    it('keeps free OpenCode disconnected across restarts even if the CLI is available', async () => {
+        const context = await fixture(true);
+        const choice = await latest(context, 'choice');
+
+        await context.chat.answerSetup(context.botId, choice.id, 'choice', 'provider:opencode');
+        const ways = await latest(context, 'choice');
+
+        await context.chat.answerSetup(context.botId, ways.id, 'choice', 'opencode');
+        await vi.waitFor(() => {
+            expect(context.setup.isDone())
+                .toBe(true);
+        });
+        await context.setup.disconnect('opencode');
+        const restored = await context.restart();
+
+        expect(restored.isDisconnected('opencode'))
+            .toBe(true);
+        expect(await restored.connectedProviders())
+            .not.toContain('opencode');
+    });
+
+    it('signs out and returns to setup after the last connection', async () => {
+        const context = await fixture();
+        const choice = await latest(context, 'choice');
+
+        await context.chat.answerSetup(context.botId, choice.id, 'choice', 'chatgpt');
+        context.finishChatgpt({ ok: true });
+        await vi.waitFor(() => {
+            expect(context.setup.isDone())
+                .toBe(true);
+        });
+        await context.setup.disconnect('chatgpt');
+
+        expect(context.setup.isDone())
+            .toBe(false);
+        expect(await context.setup.connectedProviders())
+            .toEqual([]);
+        const restored = await context.restart();
+
+        expect(restored.isDisconnected('chatgpt'))
+            .toBe(true);
+    });
+
+    it('deletes a saved key and lets the owner reconnect', async () => {
+        const context = await fixture();
+        const choice = await latest(context, 'choice');
+
+        await context.chat.answerSetup(context.botId, choice.id, 'choice', 'key:gemini');
+        const form = await latest(context, 'secureForm');
+
+        await context.chat.answerSetup(context.botId, form.id, 'secret', 'AIza-test-key');
+        await context.setup.disconnect('gemini');
+        expect(context.secrets.has('GEMINI_API_KEY'))
+            .toBe(false);
+        const next = await latest(context, 'choice');
+
+        await context.chat.answerSetup(context.botId, next.id, 'choice', 'key:gemini');
+        const again = await latest(context, 'secureForm');
+
+        await context.chat.answerSetup(context.botId, again.id, 'secret', 'AIza-test-key');
+        expect(context.setup.isDisconnected('gemini'))
+            .toBe(false);
+        expect(await context.setup.connectedProviders())
+            .toEqual(['gemini']);
     });
 
     it('switches the bot to a provider when its sign-in ends and marks the ready message', async () => {

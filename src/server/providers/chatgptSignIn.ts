@@ -1,5 +1,6 @@
 import { getCodexAuthStatus } from '../codexAuth/getCodexAuthStatus.ts';
 import type { CodexAppServerOptions } from '../codexAuth/openCodexAppServer.ts';
+import { signOutCodex } from '../codexAuth/signOutCodex.ts';
 import { startCodexLogin } from '../codexAuth/startCodexLogin.ts';
 import type { CodexLoginFailureReason } from '../codexAuth/startCodexLogin.ts';
 import type { ProviderSignIn } from '../setup/SetupConversation.ts';
@@ -18,6 +19,7 @@ function createChatgptSignIn(options: CodexAppServerOptions): ProviderSignIn {
         id: 'chatgpt',
         label: 'ChatGPT',
         site: 'OpenAI',
+        signOut: () => signOutCodex(options),
         start: () => {
             const session = startCodexLogin(options);
             const link = session.deviceCode.then(deviceCode => (deviceCode === null ? null : { url: deviceCode.verificationUrl, code: deviceCode.userCode }));

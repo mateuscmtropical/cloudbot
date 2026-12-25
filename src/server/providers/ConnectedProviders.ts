@@ -22,13 +22,13 @@ class ConnectedProviders {
 
     // The providers the last finished check saw, or undefined before the first one.
     last(): ProviderId[] | undefined {
-        return this.lastCheck?.connected;
+        return this.lastCheck?.version === this.readVersion() ? this.lastCheck.connected : undefined;
     }
 
     // Asks the providers now. A check already running is shared.
     check(): Promise<ProviderId[]> {
         return this.startCheck()
-            .then(check => check.connected);
+            .then(check => check.version === this.readVersion() ? check.connected : this.check());
     }
 
     // The last answer is used at once, and an old one is checked again in the background. Only the first call, and the first
@@ -37,10 +37,7 @@ class ConnectedProviders {
         const version = this.readVersion();
 
         if (this.lastCheck === undefined || this.lastCheck.version !== version) {
-            const check = await this.startCheck();
-            const current = check.version === version ? check : await this.startCheck();
-
-            return current.connected;
+            return this.check();
         }
 
         if (Date.now() - this.lastCheck.checkedAt > CONNECTED_FRESH_MS) {

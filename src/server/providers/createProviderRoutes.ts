@@ -155,6 +155,12 @@ async function saveClaudeChoice(options: ProviderRoutesOptions, botId: string, f
 async function summarize(options: ProviderRoutesOptions, botId: string): Promise<BotProviderSummary> {
     const provider = await options.providers.providerFor(botId);
 
+    if (options.providers.isDisconnected?.(provider) === true) {
+        const permissionMode = await options.permissionModes.get(botId);
+
+        return { provider, label: PROVIDER_LABELS[provider], model: null, modelOptions: [], selectedModel: null, selectedEffort: null, effortOptions: [], permissionMode };
+    }
+
     if (provider === 'claude') {
         return summarizeClaude(options, botId);
     }
@@ -202,6 +208,28 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
         return context.json(providers);
     });
 
+    routes.post('/api/providers/disconnect', async (context) => {
+        const payload: unknown = await context.req.json()
+            .catch(() => undefined);
+        const requested = (payload as { provider?: unknown } | undefined)?.provider;
+
+        if (typeof requested !== 'string' || !isProviderId(requested) || !options.providers.available.includes(requested) || options.providers.disconnect === undefined) {
+            return context.json(UNKNOWN_PROVIDER, 400);
+        }
+
+        try {
+            const disconnected = await options.providers.disconnect(requested);
+
+            if (!disconnected) {
+                return context.json({ error: 'This provider is busy. Stop its work or wait for it to finish and try again.' }, 409);
+            }
+
+            return context.json({ ok: true });
+        } catch {
+            return context.json({ error: 'Could not confirm disconnect. Finish any sign-in and retry. Check that the CLI supports logout.' }, 502);
+        }
+    });
+
     // The plan usage of the connected providers, read through their CLIs. It can take several seconds.
     routes.get('/api/providers/usage', async (context) => {
         if (options.providers.usage === undefined) {
@@ -228,6 +256,11 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
 
         try {
             const provider = await options.providers.providerFor(botId);
+
+            if (options.providers.isDisconnected?.(provider) === true) {
+                return context.json({ provider, label: PROVIDER_LABELS[provider], isDisconnected: true, hasSource: false, windows: [] });
+            }
+
             const botSummary = await summarize(options, botId);
             const live = options.getLiveRuntime?.(botId);
             const useLive = live !== undefined && live.provider === provider;
@@ -344,6 +377,11 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
         }
 
         const provider = await options.providers.providerFor(botId);
+
+        if (options.providers.isDisconnected?.(provider) === true) {
+            return context.json(NOT_CONNECTED, 400);
+        }
+
         const catalog = options.modelCatalogs?.get(provider);
 
         if (provider !== 'claude' && (catalog === undefined || catalog.models.length === 0)) {

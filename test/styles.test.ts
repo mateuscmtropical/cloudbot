@@ -14,11 +14,15 @@ describe('web stylesheet layout rules', () => {
             .toBe(openCount);
     });
 
-    it('keeps the usage strip on one line with compact sizing for narrow screens', () => {
+    it('keeps the usage strip on one line across the composer on narrow screens', () => {
         expect(stylesheet)
             .toMatch(/\.usage-strip\s*\{[^}]*flex-wrap:\s*nowrap;/);
         expect(stylesheet)
-            .toMatch(/@media\s*\(max-width:\s*420px\)\s*\{\s*\.usage-strip\s*\{[^}]*font-size:\s*0\.625rem;/);
+            .toMatch(/@media\s*\(max-width:\s*720px\)\s*\{\s*\.usage-strip\s*\{[^}]*align-self:\s*stretch;[^}]*margin-inline:\s*var\(--space-3\);[^}]*padding-inline:\s*0;/);
+        expect(stylesheet)
+            .toMatch(/\.usage-strip\s*\{[^}]*font-size:\s*clamp\(0\.65625rem, 2\.92vw, 0\.8125rem\);/);
+        expect(stylesheet)
+            .toMatch(/\.usage-strip-limit \.usage-bar\s*\{[^}]*height:\s*var\(--space-1\);/);
         expect(stylesheet)
             .toMatch(/\.usage-strip-limit\s*\{[^}]*flex:\s*0\s+0\s+auto;/);
     });

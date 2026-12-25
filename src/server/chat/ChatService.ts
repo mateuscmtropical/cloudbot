@@ -2735,8 +2735,11 @@ class ChatService {
 
         const providerTools = this.providerTools;
 
-        // The card offered only providers that were connected when it was posted, so the answer needs no new check.
         if (choiceId !== KEEP_WAITING_CHOICE_ID && providerTools !== undefined && isProviderId(choiceId)) {
+            if (providerTools.isDisconnected?.(choiceId) === true) {
+                throw new SetupAnswerError('That provider is disconnected. Connect it again first.');
+            }
+
             await providerTools.setProvider(botId, choiceId);
 
             if (this.usageWaitTimers.has(botId)) {

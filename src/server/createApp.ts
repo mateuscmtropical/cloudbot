@@ -286,6 +286,14 @@ function createApp(options: AppOptions): Hono {
     // In a shared group the hub names the person who acts. Elsewhere nobody does.
     const readActing = (context: Context): ActingPerson | undefined => (options.hubRole === 'group' ? readActingPerson(context, options.hubSecret) : undefined);
 
+    app.post('/api/providers/disconnect', async (context, next) => {
+        if (options.hubRole === 'group' && readActing(context)?.role !== 'owner') {
+            return context.json({ error: 'Only the group owner can disconnect providers.' }, 403);
+        }
+
+        return next();
+    });
+
     app.get('/api/hub-role', (context) => {
         const acting = readActing(context);
 

@@ -221,6 +221,10 @@ class ProviderUsage {
 
     constructor(private readonly sources: Partial<Record<ProviderId, UsageSource>>) {}
 
+    clear(provider: ProviderId): void {
+        this.kept.delete(provider);
+    }
+
     read(providers: ProviderId[]): Promise<ProviderUsageSummary[]> {
         const summaries = providers.map(async (provider) => {
             const windows = await this.windowsOf(provider);
@@ -247,7 +251,9 @@ class ProviderUsage {
         const windows = source()
             .catch(() => {
                 // The CLI could not answer, for example while signed out. The caller shows "not available".
-                this.kept.delete(provider);
+                if (this.kept.get(provider)?.windows === windows) {
+                    this.kept.delete(provider);
+                }
 
                 return [];
             });

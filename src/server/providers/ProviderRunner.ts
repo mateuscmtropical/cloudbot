@@ -57,6 +57,8 @@ interface PreparedTurn {
 
 // Runs each turn on the engine of the provider the bot uses.
 class ProviderRunner implements AgentRunner {
+    private readonly active = new Map<ProviderId, number>();
+    private readonly disconnecting = new Set<ProviderId>();
     private readonly options: ProviderRunnerOptions;
 
     constructor(options: ProviderRunnerOptions) {
@@ -64,7 +66,43 @@ class ProviderRunner implements AgentRunner {
     }
 
     async* runTurn(request: TurnRequest): AsyncGenerator<AgentEvent> {
-        const prepared = await this.prepareTurn(request);
+        const provider = request.provider ?? await this.options.providerFor(request.botId);
+
+        this.active.set(provider, (this.active.get(provider) ?? 0) + 1);
+        try {
+            yield* this.runOn(provider, request);
+        } finally {
+            this.release(provider);
+        }
+    }
+
+    async disconnect(provider: ProviderId, logout: () => Promise<void>): Promise<boolean> {
+        if (this.active.has(provider) || this.disconnecting.has(provider)) {
+            return false;
+        }
+
+        this.disconnecting.add(provider);
+        try {
+            await logout();
+
+            return true;
+        } finally {
+            this.disconnecting.delete(provider);
+        }
+    }
+
+    private release(provider: ProviderId): void {
+        const count = this.active.get(provider) ?? 0;
+
+        if (count <= 1) {
+            this.active.delete(provider);
+        } else {
+            this.active.set(provider, count - 1);
+        }
+    }
+
+    private async* runOn(provider: ProviderId, request: TurnRequest): AsyncGenerator<AgentEvent> {
+        const prepared = await this.prepareTurn(provider, request);
 
         if ('notice' in prepared) {
             yield { type: 'turn_error', message: prepared.notice, isUsageLimit: false };
@@ -72,7 +110,7 @@ class ProviderRunner implements AgentRunner {
             return;
         }
 
-        const { provider, runner, request: providerRequest } = prepared;
+        const { runner, request: providerRequest } = prepared;
         let notedDefaultModel = false;
 
         for await (const event of runner.runTurn(providerRequest)) {
@@ -87,17 +125,23 @@ class ProviderRunner implements AgentRunner {
 
     // Compacts the session on the engine of the request. The engine decides whether its provider can compact.
     async compactSession(request: TurnRequest): Promise<void> {
-        const prepared = await this.prepareTurn(request);
+        const provider = request.provider ?? await this.options.providerFor(request.botId);
 
-        if ('notice' in prepared) {
-            throw new Error(prepared.notice);
+        this.active.set(provider, (this.active.get(provider) ?? 0) + 1);
+        try {
+            const prepared = await this.prepareTurn(provider, request);
+
+            if ('notice' in prepared) {
+                throw new Error(prepared.notice);
+            }
+
+            await prepared.runner.compactSession?.(prepared.request);
+        } finally {
+            this.release(provider);
         }
-
-        await prepared.runner.compactSession?.(prepared.request);
     }
 
-    private async prepareTurn(request: TurnRequest): Promise<PreparedTurn | { notice: string }> {
-        const provider = request.provider ?? await this.options.providerFor(request.botId);
+    private async prepareTurn(provider: ProviderId, request: TurnRequest): Promise<PreparedTurn | { notice: string }> {
         const engine = this.options.engines[provider];
         const label = PROVIDER_LABELS[provider];
         const owner = request.provider === undefined ? 'This bot' : 'This work';
@@ -106,7 +150,7 @@ class ProviderRunner implements AgentRunner {
             return { notice: `${owner} uses ${label}, which this server does not have. Ask me to switch this bot to another provider.` };
         }
 
-        if (!await engine.isConnected()) {
+        if (this.disconnecting.has(provider) || !await engine.isConnected()) {
             return { notice: `${owner} uses ${label}, which is not connected. Ask me to connect ${label} or to switch this bot to another provider.` };
         }
 

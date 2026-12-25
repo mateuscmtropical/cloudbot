@@ -73,6 +73,44 @@ function putJson(body: unknown): RequestInit {
 }
 
 describe('provider routes', () => {
+    it('checks disconnect targets and keeps CLI errors private', async () => {
+        const { request, dependencies } = createTestApp(['claude']);
+        const disconnect = vi.fn<() => Promise<boolean>>()
+            .mockResolvedValueOnce(false)
+            .mockRejectedValueOnce(new Error('private'))
+            .mockResolvedValue(true);
+        const send = (provider: string): Response | Promise<Response> => request('/api/providers/disconnect', { ...putJson({ provider }), method: 'POST' });
+
+        dependencies.disconnect = disconnect;
+        expect((await send('cursor')).status)
+            .toBe(400);
+        expect((await send('claude')).status)
+            .toBe(409);
+        const failed = await send('claude');
+
+        expect(failed.status)
+            .toBe(502);
+        expect(await failed.text())
+            .not.toContain('private');
+        expect((await send('claude')).status)
+            .toBe(200);
+        expect(disconnect)
+            .toHaveBeenCalledTimes(3);
+    });
+
+    it('does not run a usage CLI for a disconnected chat', async () => {
+        const { request, dependencies } = createTestApp([]);
+
+        dependencies.isDisconnected = () => true;
+        dependencies.usageOf = vi.fn();
+        const response = await request('/api/bots/bot-1/usage');
+
+        expect(await response.json())
+            .toMatchObject({ isDisconnected: true, windows: [] });
+        expect(dependencies.usageOf)
+            .not.toHaveBeenCalled();
+    });
+
     it('serves the plan usage and an empty list without a usage source', async () => {
         const { request, dependencies } = createTestApp(['claude']);
         const empty = await request('/api/providers/usage');

@@ -99,6 +99,12 @@ describe('ChatService provider switch after a usage limit', () => {
                 isProviderSwitch: true,
             });
 
+        providerTools.isDisconnected = provider => provider === 'gemini';
+        await expect(service.answerSetup(bot.id, card.id, 'choice', 'gemini'))
+            .rejects
+            .toThrow('That provider is disconnected');
+        expect(providerTools.setProvider)
+            .not.toHaveBeenCalled();
         service.dispose();
     });
 

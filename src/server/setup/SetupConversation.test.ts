@@ -179,6 +179,52 @@ describe('setup conversation', () => {
         expect(await context.settings.get('claude.setup')).not.toContain(SECRET);
     });
 
+    it('removes the Claude key without signing out an unrelated account', async () => {
+        const context = await fixture(false);
+
+        context.vault.set(API_KEY_NAME, SECRET);
+        await context.settings.set('claude.setup', '{"step":"done","mode":"apiKey"}');
+        await context.setup.start();
+        await context.setup.disconnect('claude');
+        expect(context.setup.isClaudeConnected())
+            .toBe(false);
+        expect(context.vault.has(API_KEY_NAME))
+            .toBe(false);
+        expect(context.signOut)
+            .not.toHaveBeenCalled();
+    });
+
+    it('retires the chat sign-out button after disconnect from the menu', async () => {
+        const context = await fixture(false);
+
+        context.authStatus.mockResolvedValue({ isLoggedIn: true });
+        await context.settings.set('claude.setup', '{"step":"done","mode":"subscription"}');
+        await context.setup.start();
+        const card = await active(context, 'choice');
+
+        await context.setup.disconnect('claude');
+        expect(context.signOut)
+            .toHaveBeenCalledOnce();
+        expect(await context.messages.getById(card.id))
+            .toMatchObject({ content: { kind: 'text', text: 'Claude disconnected.' } });
+    });
+
+    it('keeps the Claude connection when logout fails', async () => {
+        const context = await fixture(false);
+
+        context.authStatus.mockResolvedValue({ isLoggedIn: true });
+        context.signOut.mockRejectedValue(new Error('logout failed'));
+        await context.settings.set('claude.setup', '{"step":"done","mode":"subscription"}');
+        await context.setup.start();
+        await expect(context.setup.disconnect('claude'))
+            .rejects
+            .toThrow();
+        expect(context.setup.isClaudeConnected())
+            .toBe(true);
+        expect(context.setup.isDisconnected('claude'))
+            .toBe(false);
+    });
+
     it('signs out only through the CLI logout callback and then offers the choice again', async () => {
         const context = await fixture();
         const choice = await active(context, 'choice');

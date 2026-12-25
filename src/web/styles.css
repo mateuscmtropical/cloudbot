@@ -1876,6 +1876,24 @@ button.list-row {
     padding: var(--space-4);
 }
 
+.provider-connected {
+    display: flex;
+    align-items: center;
+}
+
+.provider-connected .provider-row {
+    min-width: 0;
+}
+
+.provider-disconnect {
+    min-height: 40px;
+    padding-inline: var(--space-2);
+    border: 0;
+    background: transparent;
+    color: var(--color-accent);
+    font-size: 0.75rem;
+}
+
 .provider-row {
     display: flex;
     align-items: center;
@@ -2736,24 +2754,34 @@ button.list-row {
     cursor: pointer;
 }
 
-@media (max-width: 560px) {
+@media (max-width: 720px) {
     .usage-strip {
-        column-gap: var(--space-2);
-        max-width: calc(100% - 2 * var(--space-2));
-        margin-inline: var(--space-2);
-        padding-inline: var(--space-2);
-        font-size: 0.6875rem;
-    }
-}
-
-@media (max-width: 420px) {
-    .usage-strip {
+        align-self: stretch;
+        justify-content: space-between;
         column-gap: var(--space-1);
-        max-width: 100%;
-        margin-inline: 0;
-        padding-inline: var(--space-1);
-        font-size: 0.625rem;
+        margin-inline: var(--space-3);
+        padding-inline: 0;
+        font-size: clamp(0.65625rem, 2.92vw, 0.8125rem);
         letter-spacing: -0.015em;
+    }
+
+    .usage-strip-effort,
+    .usage-strip-brand {
+        display: none;
+    }
+
+    .usage-strip .usage-strip-limit {
+        max-width: 23%;
+        min-width: 0;
+    }
+
+    .usage-strip-limit > span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .usage-strip .usage-strip-limit .usage-bar {
+        height: var(--space-1);
     }
 }
 

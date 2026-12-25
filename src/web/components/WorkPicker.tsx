@@ -17,6 +17,10 @@ interface WorkPickerProps {
 }
 
 function describeUse(work: WorkKindSummary): string {
+    if (work.disconnectedProviderLabel !== undefined) {
+        return `${work.disconnectedProviderLabel} disconnected. Following chat (${work.usedProviderLabel}).`;
+    }
+
     return [work.usedProviderLabel, work.usedModel ?? 'Default model', work.usedEffort ?? 'Default effort'].join(', ');
 }
 

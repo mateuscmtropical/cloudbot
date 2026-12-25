@@ -17,6 +17,9 @@ interface ProviderToolResult {
 interface ProviderToolDependencies {
     // The providers this server can run. A provider without its CLI is left out.
     available: ProviderId[];
+    // Only the HTTP owner route calls disconnect. There is no tool for it.
+    disconnect?: (provider: ProviderId) => Promise<boolean>;
+    isDisconnected?: (provider: ProviderId) => boolean;
     connected: () => Promise<ProviderId[]>;
     // Asks the CLIs now, without a kept answer. Without it, connected is asked.
     checkConnected?: (() => Promise<ProviderId[]>) | undefined;
