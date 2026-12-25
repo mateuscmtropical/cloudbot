@@ -18,6 +18,8 @@ const PROBE_INTERVAL_MS = 500;
 const PROBE_TIMEOUT_MS = 1_000;
 // Bounded wait for a turn that starts right after a server restart, so it never hangs when ai-memory cannot start.
 const READY_WAIT_MS = 3_000;
+const STOP_GRACE_MS = 5_000;
+const STOP_KILL_WAIT_MS = 3_000;
 // A standard initialize request. The probe only checks that the server answers it.
 const INITIALIZE_BODY = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'cloudbot', version: '1.0.0' } } });
 
@@ -41,8 +43,12 @@ interface AiMemoryServiceOptions {
     log?: ((message: string) => void) | undefined;
 }
 
+function memoryBaseUrl(port: number): string {
+    return `http://${AI_MEMORY_HOST}:${String(port)}`;
+}
+
 function memoryUrl(port: number): string {
-    return `http://${AI_MEMORY_HOST}:${String(port)}/mcp`;
+    return `${memoryBaseUrl(port)}/mcp`;
 }
 
 // The global flags come before serve, as the upstream systemd unit writes them. The server listens on loopback only.
@@ -126,6 +132,8 @@ function runBoundedProbe(probe: ProbeFunction, url: string, timeoutMs: number): 
 // Runs the memory server beside the server process. The restart loop is the one the desktop uses. Turns can wait briefly
 // for readiness right after a restart and live CLI processes can attach once readiness arrives later.
 class AiMemoryService {
+    private readonly binaryPath: string;
+    private readonly baseUrl: string;
     private readonly url: string;
     private readonly probe: ProbeFunction;
     private readonly probeTimeoutMs: number;
@@ -145,8 +153,10 @@ class AiMemoryService {
         const port = options.port ?? AI_MEMORY_PORT;
         const configPath = join(options.folder, 'config.toml');
 
+        this.binaryPath = options.binaryPath;
         this.folder = options.folder;
         this.configPath = configPath;
+        this.baseUrl = memoryBaseUrl(port);
         this.url = memoryUrl(port);
         this.probe = options.probe ?? probeAiMemory;
         this.probeTimeoutMs = options.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
@@ -158,6 +168,22 @@ class AiMemoryService {
             spawnFunction: (command, args) => this.spawnServer(command, args),
             log: this.log,
         });
+    }
+
+    getBinaryPath(): string {
+        return this.binaryPath;
+    }
+
+    storeFolder(): string {
+        return this.folder;
+    }
+
+    configFilePath(): string {
+        return this.configPath;
+    }
+
+    serverBaseUrl(): string {
+        return this.baseUrl;
     }
 
     start(): void {
@@ -180,6 +206,48 @@ class AiMemoryService {
         this.isListening = false;
         this.clearPollTimer();
         this.releaseWaiters();
+    }
+
+    // Stops the server and waits until the child process actually exits, which ai-memory restore requires.
+    async stopAndWait(graceMs = STOP_GRACE_MS): Promise<void> {
+        const runningChild = this.child;
+
+        this.stop();
+
+        if (runningChild === undefined || typeof runningChild.exitCode === 'number' || typeof runningChild.signalCode === 'string') {
+            return;
+        }
+
+        await new Promise<void>((resolve) => {
+            let isDone = false;
+            const finish = (): void => {
+                if (isDone) {
+                    return;
+                }
+
+                isDone = true;
+                clearTimeout(killTimer);
+                clearTimeout(giveUpTimer);
+                runningChild.removeListener('exit', finish);
+                runningChild.removeListener('close', finish);
+                runningChild.removeListener('error', finish);
+                resolve();
+            };
+            const killTimer = setTimeout(() => {
+                try {
+                    runningChild.kill('SIGKILL');
+                } catch {
+                    finish();
+                }
+            }, graceMs);
+            const giveUpTimer = setTimeout(finish, graceMs + STOP_KILL_WAIT_MS);
+
+            killTimer.unref();
+            giveUpTimer.unref();
+            runningChild.once('exit', finish);
+            runningChild.once('close', finish);
+            runningChild.once('error', finish);
+        });
     }
 
     // The entry for a turn's MCP config, or undefined while the server does not answer.
@@ -364,5 +432,5 @@ function createAiMemoryService(options: { isEnabled: boolean; dataDir: string; b
     return new AiMemoryService({ binaryPath, folder });
 }
 
-export { AI_MEMORY_BINARY_PATH, AI_MEMORY_PORT, AiMemoryService, READY_WAIT_MS, buildAiMemoryArguments, createAiMemoryService, renderAiMemoryConfig };
+export { AI_MEMORY_BINARY_PATH, AI_MEMORY_PATH, AI_MEMORY_PORT, AiMemoryService, READY_WAIT_MS, buildAiMemoryArguments, createAiMemoryService, renderAiMemoryConfig };
 export type { AiMemoryServiceOptions, ProbeFunction, ReadyListener, WaitUntilReadyOptions };

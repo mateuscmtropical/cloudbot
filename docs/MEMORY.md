@@ -56,6 +56,44 @@ image, memory stays off and nothing changes.
 - Subagents and helpers do not write to `ai-memory`. They return durable findings
   to the main bot so only one writer updates each topic page.
 
+## Backups and restore
+
+- The CloudBot server runs consistent `ai-memory backup` snapshots inside the
+  server process, which owns `<data dir>/ai-memory`. The `bot` user cannot read
+  the store or the backup folder.
+- Backups are saved locally under `<data dir>/backups/ai-memory` (mode `0700`,
+  files mode `0600`) with automatic daily scheduling and rotation (keeping the
+  latest 7 regular backups and always preserving the latest pre-upgrade backup).
+- Every backup archive is checked before saving or restoring: gzip integrity,
+  tar structure, no path traversal or links, no excluded folders (`raw/`,
+  `models/`, `logs/`, `auth-tokens/`), and no secrets or tokens in `config.toml`.
+  Vault values, API keys, and OAuth tokens are never included in backups.
+- When Google Drive is connected in Connect apps, CloudBot uploads each backup
+  using the server's OAuth token to
+  `projects/cloudbot/backups/<DD-MM-YYYY>/ai-memory-backup` and verifies the
+  remote file size and MD5 checksum after upload. When Google Drive is not
+  connected or its sign-in expired, CloudBot keeps the local copy and shows a
+  clear warning.
+- From Account, Memory backups, the owner (or a group owner/admin in a shared
+  group) can create a backup now or restore a local or Google Drive backup.
+  Before restoring, CloudBot validates the archive, saves a local safety snapshot,
+  stops `ai-memory`, runs `ai-memory restore --force` without adopting an
+  unreviewed `config.toml`, restarts `ai-memory`, and checks `ai-memory status`.
+- Upgrading `ai-memory` from 3.5.0 to 3.8.1 runs SQLite schema migrations
+  automatically (`V113` through `V129`). Direct SQLite downgrade is not
+  supported: to roll back from 3.8.1 to 3.5.0, restore a pre-upgrade 3.5.0
+  backup using the 3.5.0 binary.
+- On every startup before `ai-memory` starts, CloudBot checks `ai-memory
+  --version` against the last recorded binary version. When an existing
+  `db/memory.sqlite` was last opened by a different or unknown version, CloudBot
+  creates and validates a consistent local pre-upgrade `.tar.gz` snapshot
+  offline (copying the SQLite database and any WAL files to a private staging
+  folder and running SQLite's online backup API and integrity check without ever
+  running the new binary on the database) and queues an upload to Google Drive
+  if connected. If this pre-upgrade backup fails, CloudBot refuses to start the
+  new `ai-memory` binary and shows an alert in Account, Memory backups so the
+  database is never migrated without a verified rollback copy.
+
 ## Limits
 
 - Each person has their own container, volumes, and `ai-memory` store (see
