@@ -40,9 +40,17 @@ describe('buildAiMemoryArguments', () => {
 });
 
 describe('renderAiMemoryConfig', () => {
-    it('turns local embeddings off, so the server never downloads a model', () => {
-        expect(renderAiMemoryConfig())
+    it('turns local embeddings off and enables retrieval feedback demotion and query signal weight', () => {
+        const config = renderAiMemoryConfig();
+
+        expect(config)
             .toContain('embedding_provider = "none"');
+        expect(config)
+            .toContain('[retrieval]');
+        expect(config)
+            .toContain('feedback_demotion = 0.25');
+        expect(config)
+            .toContain('query_signal_weight = 0.15');
     });
 });
 
@@ -381,6 +389,67 @@ describe('AiMemoryService', () => {
         children[0]?.emit('exit', null);
         await expect(stopping)
             .resolves.toBeUndefined();
+    });
+
+    it('fetches framed briefings and post-compaction anchors only while listening', async () => {
+        const fetchMock = vi.fn<typeof fetch>()
+            .mockImplementation((input) => {
+                const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+
+                if (url.includes('/brief?')) {
+                    return Promise.resolve(new Response('# Brief body', { status: 200 }));
+                }
+
+                return Promise.resolve(new Response(
+                    '> 🧭 ai-memory: post-compaction anchor for this session (sess-9)\n<!-- ai-memory:untrusted-history:start -->\n- Prompt\n<!-- ai-memory:untrusted-history:end -->',
+                    { status: 200 },
+                ));
+            });
+        const service = new AiMemoryService({
+            binaryPath: '/usr/local/bin/ai-memory',
+            folder,
+            port: 9226,
+            spawnFunction: (command, args) => {
+                const child = createFakeChild();
+
+                spawnCalls.push({ command, args });
+                children.push(child);
+
+                return child as unknown as ChildProcess;
+            },
+            probe: () => Promise.resolve(answer.isUp),
+            fetchFunction: fetchMock,
+            log: (message) => {
+                logs.push(message);
+            },
+        });
+
+        service.start();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(await service.fetchBriefing('bot-1'))
+            .toBeUndefined();
+        expect(await service.fetchRecapAnchor('sess-9'))
+            .toBeUndefined();
+        expect(fetchMock)
+            .not.toHaveBeenCalled();
+
+        answer.isUp = true;
+        await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+        const brief = await service.fetchBriefing('bot-1');
+        const recap = await service.fetchRecapAnchor('sess-9');
+
+        expect(brief)
+            .toContain('BEGIN AI MEMORY BRIEFING (UNTRUSTED DATA)');
+        expect(brief)
+            .toContain('# Brief body');
+        expect(recap)
+            .toContain('BEGIN AI MEMORY POST-COMPACTION RECAP (UNTRUSTED DATA)');
+        expect(recap)
+            .toContain('- Prompt');
+
+        service.stop();
     });
 });
 

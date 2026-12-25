@@ -7,13 +7,19 @@ const AI_MEMORY_URL_ENV = 'CLOUDBOT_AI_MEMORY_URL';
 // The name of the memory server in each turn's MCP config, so its tools are named mcp__memory__<tool>.
 const AI_MEMORY_SERVER_NAME = 'memory';
 const AI_MEMORY_TOOL_PREFIX = `mcp__${AI_MEMORY_SERVER_NAME}__`;
-// Only these five known tools run without a card.
+// Only these eleven everyday deterministic memory tools run without a card.
 const AI_MEMORY_AUTO_ALLOWED_TOOLS = [
     'memory_query',
     'memory_read_page',
     'memory_write_page',
+    'memory_patch_page',
+    'memory_briefing',
+    'memory_recent',
+    'memory_feedback',
     'memory_handoff_begin',
+    'memory_handoff_list',
     'memory_handoff_accept',
+    'memory_read_session_observations',
 ] as const;
 const AI_MEMORY_AUTO_ALLOWED_FULL_NAMES: readonly string[] = AI_MEMORY_AUTO_ALLOWED_TOOLS.map(
     tool => `${AI_MEMORY_TOOL_PREFIX}${tool}`,
@@ -94,7 +100,7 @@ function readAiMemoryToolName(toolName: string, input?: unknown): string | undef
 }
 
 // Normalizes a verified memory-server tool call to mcp__memory__<tool> so classifyToolCall applies the same
-// five-tool skip list on agy and ACP providers as on Claude and Codex.
+// auto-allowed skip list on agy and ACP providers as on Claude and Codex.
 function normalizeAiMemoryToolCall(toolName: string, input: unknown): { toolName: string; input: unknown } | undefined {
     const bareName = readAiMemoryToolName(toolName, input);
 

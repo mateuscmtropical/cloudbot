@@ -8,11 +8,27 @@ const PERIODIC_MEMORY_REMINDER = 'Memory check: only if something durable change
 const POST_COMPACT_MEMORY_REMINDER = 'Memory check: this conversation was compacted or restarted. Read memory only if the task depends on past work or missing context (do not claim a handoff after compaction), and write only if durable facts changed, never secrets.';
 
 const SESSION_RESET_COMMAND = /^\/(?:compact|clear|new)(?:\s|$)/i;
+const COMPACTION_COMMAND = /^\/compact(?:\s|$)/i;
+const NEW_CONVERSATION_COMMAND = /^\/(?:clear|new)(?:\s|$)/i;
+
+type TurnMemoryContextKind = 'none' | 'brief' | 'recap';
 
 function isSessionResetCommand(prompt: string): boolean {
     const trimmed = prompt.trim();
 
     return SESSION_RESET_COMMAND.test(trimmed);
+}
+
+function isCompactionCommand(prompt: string): boolean {
+    const trimmed = prompt.trim();
+
+    return COMPACTION_COMMAND.test(trimmed);
+}
+
+function isNewConversationCommand(prompt: string): boolean {
+    const trimmed = prompt.trim();
+
+    return NEW_CONVERSATION_COMMAND.test(trimmed);
 }
 
 // Replaces an unconsumed reminder at the end of a built system prompt so a retried restarted turn gets exactly one.
@@ -53,6 +69,7 @@ interface ConversationReminderState {
     turnsSinceWrite: number;
     hasRemindedWrite: boolean;
     needsPostResetReminder: boolean;
+    pendingContextMode: TurnMemoryContextKind;
 }
 
 interface MemoryReminderTrackerOptions {
@@ -120,13 +137,74 @@ class MemoryReminderTracker {
         state.hasRemindedWrite = false;
     }
 
-    // Marks the next real turn to reread memory pages after compaction or a conversation restart.
-    recordCompactionOrRestart(conversationKey: string): void {
+    // Marks the next real turn after compaction to fetch a post-compaction anchor and get a post-reset reminder.
+    recordCompaction(conversationKey: string): void {
         const state = this.getOrCreateState(conversationKey);
 
         state.needsPostResetReminder = true;
+        state.pendingContextMode = 'recap';
         state.turnsSinceWrite = 0;
         state.hasRemindedWrite = false;
+    }
+
+    // Marks the next real turn after a conversation reset or fresh inline session to fetch a project briefing.
+    recordRestart(conversationKey: string): void {
+        const state = this.getOrCreateState(conversationKey);
+
+        state.needsPostResetReminder = true;
+        state.pendingContextMode = 'brief';
+        state.turnsSinceWrite = 0;
+        state.hasRemindedWrite = false;
+    }
+
+    // Keeps compatibility with callers that mark compaction through one method. A null sessionId still resolves to brief.
+    recordCompactionOrRestart(conversationKey: string): void {
+        this.recordCompaction(conversationKey);
+    }
+
+    // Distinguishes /compact (post-compaction recap anchor) from /clear or /new (fresh conversation briefing).
+    recordSessionResetCommand(conversationKey: string, prompt: string): void {
+        if (isCompactionCommand(prompt)) {
+            this.recordCompaction(conversationKey);
+
+            return;
+        }
+
+        if (isNewConversationCommand(prompt)) {
+            this.recordRestart(conversationKey);
+        }
+    }
+
+    // Returns which memory context block to fetch for this turn without consuming pending state yet.
+    peekContextKind(conversationKey: string, sessionId: string | null, isConnected: boolean): TurnMemoryContextKind {
+        if (!isConnected) {
+            return 'none';
+        }
+
+        if (sessionId === null) {
+            return 'brief';
+        }
+
+        const state = this.stateByConversation.get(conversationKey);
+
+        return state?.pendingContextMode ?? 'none';
+    }
+
+    // Consumes the pending context mode once a turn is committed to run, so an aborted startup fetch never drops it.
+    consumeContextKind(conversationKey: string, sessionId: string | null, isConnected: boolean): TurnMemoryContextKind {
+        const kind = this.peekContextKind(conversationKey, sessionId, isConnected);
+
+        if (kind === 'none') {
+            return 'none';
+        }
+
+        const state = this.stateByConversation.get(conversationKey);
+
+        if (state !== undefined) {
+            state.pendingContextMode = 'none';
+        }
+
+        return kind;
     }
 
     clear(conversationKey: string): void {
@@ -144,6 +222,7 @@ class MemoryReminderTracker {
             turnsSinceWrite: 0,
             hasRemindedWrite: false,
             needsPostResetReminder: false,
+            pendingContextMode: 'none',
         };
 
         this.stateByConversation.set(conversationKey, created);
@@ -158,7 +237,9 @@ export {
     MemoryWriteAttemptTracker,
     PERIODIC_MEMORY_REMINDER,
     POST_COMPACT_MEMORY_REMINDER,
+    isCompactionCommand,
+    isNewConversationCommand,
     isSessionResetCommand,
     replacePromptReminder,
 };
-export type { MemoryReminderTrackerOptions };
+export type { MemoryReminderTrackerOptions, TurnMemoryContextKind };

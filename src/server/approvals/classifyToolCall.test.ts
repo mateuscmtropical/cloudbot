@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { AI_MEMORY_AUTO_ALLOWED_FULL_NAMES } from '../../shared/aiMemory.ts';
 import { classifyToolCall } from './classifyToolCall.ts';
 
 function classify(toolName: string): string {
@@ -27,18 +28,24 @@ describe('channel changes', () => {
 });
 
 describe('ai-memory tools', () => {
-    it('skips the review of the everyday memory tools, since their data stays in the container', () => {
-        expect(classify('mcp__memory__memory_query'))
-            .toBe('skip');
-        expect(classify('mcp__memory__memory_write_page'))
-            .toBe('skip');
-        expect(classify('mcp__memory__memory_handoff_accept'))
-            .toBe('skip');
+    it('skips the review of all eleven everyday deterministic memory tools, since their data stays in the container', () => {
+        expect(AI_MEMORY_AUTO_ALLOWED_FULL_NAMES)
+            .toHaveLength(11);
+        AI_MEMORY_AUTO_ALLOWED_FULL_NAMES.forEach((toolName) => {
+            expect(classify(toolName))
+                .toBe('skip');
+        });
     });
 
     it('reviews the other tools of the memory server like any connector', () => {
         expect(classify('mcp__memory__memory_delete_page'))
-            .not.toBe('skip');
+            .toBe('review');
+        expect(classify('mcp__memory__memory_restore_page'))
+            .toBe('review');
+        expect(classify('mcp__memory__memory_consolidate'))
+            .toBe('review');
+        expect(classify('mcp__memory__memory_message_send'))
+            .toBe('always-ask');
     });
 });
 

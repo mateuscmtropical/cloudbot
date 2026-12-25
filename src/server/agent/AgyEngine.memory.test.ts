@@ -112,8 +112,8 @@ async function runAgyTurn(options: {
     return { capturedHookReview, capturedEnv, capturedStdin, reviewedCalls, events, controller };
 }
 
-describe('ai-memory tool normalization and 5-tool review boundary', () => {
-    it('allows only the five known memory tools to skip review across agy and ACP formats', () => {
+describe('ai-memory tool normalization and daily auto-allowed review boundary', () => {
+    it('allows only the eleven known everyday memory tools to skip review across agy and ACP formats', () => {
         AI_MEMORY_AUTO_ALLOWED_TOOLS.forEach((tool) => {
             const agyCall = readMemoryToolCall('call_mcp_tool', {
                 ServerName: AI_MEMORY_SERVER_NAME,
@@ -153,11 +153,11 @@ describe('ai-memory tool normalization and 5-tool review boundary', () => {
     it('keeps every other memory tool reviewed or always-ask', () => {
         const reviewedTools = [
             'memory_delete_page',
-            'memory_patch_page',
+            'memory_restore_page',
             'memory_install_self_routing',
             'memory_consolidate',
             'memory_auto_improve',
-            'memory_recent',
+            'memory_forget_sweep',
         ];
 
         reviewedTools.forEach((tool) => {

@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import type { McpServerConfig } from '../agent/AgentRunner.ts';
 import { DesktopSupervisor } from '../desktop/DesktopSupervisor.ts';
 import type { DesktopSpawnFunction } from '../desktop/DesktopSupervisor.ts';
+import { fetchMemoryBriefing, fetchMemoryRecapAnchor } from './MemoryBriefing.ts';
+import type { MemoryFetchFunction } from './MemoryBriefing.ts';
 
 // The image installs the binary here. It is root-owned, so the bot user cannot replace it.
 const AI_MEMORY_BINARY_PATH = '/usr/local/bin/ai-memory';
@@ -20,6 +22,8 @@ const PROBE_TIMEOUT_MS = 1_000;
 const READY_WAIT_MS = 3_000;
 const STOP_GRACE_MS = 5_000;
 const STOP_KILL_WAIT_MS = 3_000;
+const AI_MEMORY_FEEDBACK_DEMOTION = 0.25;
+const AI_MEMORY_QUERY_SIGNAL_WEIGHT = 0.15;
 // A standard initialize request. The probe only checks that the server answers it.
 const INITIALIZE_BODY = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'cloudbot', version: '1.0.0' } } });
 
@@ -40,6 +44,7 @@ interface AiMemoryServiceOptions {
     spawnFunction?: DesktopSpawnFunction | undefined;
     probe?: ProbeFunction | undefined;
     probeTimeoutMs?: number | undefined;
+    fetchFunction?: MemoryFetchFunction | undefined;
     log?: ((message: string) => void) | undefined;
 }
 
@@ -57,8 +62,16 @@ function buildAiMemoryArguments(folder: string, configPath: string, port: number
 }
 
 // Local embeddings download a model on the first start. The bots do not need it, so the server stays offline.
+// Feedback demotion lowers stale or wrong pages in search, and query signals boost pages that proved useful.
 function renderAiMemoryConfig(): string {
-    return 'embedding_provider = "none"\n';
+    return [
+        'embedding_provider = "none"',
+        '',
+        '[retrieval]',
+        `feedback_demotion = ${String(AI_MEMORY_FEEDBACK_DEMOTION)}`,
+        `query_signal_weight = ${String(AI_MEMORY_QUERY_SIGNAL_WEIGHT)}`,
+        '',
+    ].join('\n');
 }
 
 // The server gets only HOME and PATH. HOME is its own folder, so nothing it writes outside the store lands in the server home.
@@ -137,6 +150,7 @@ class AiMemoryService {
     private readonly url: string;
     private readonly probe: ProbeFunction;
     private readonly probeTimeoutMs: number;
+    private readonly fetchFunction: MemoryFetchFunction | undefined;
     private readonly spawnFunction: DesktopSpawnFunction;
     private readonly supervisor: DesktopSupervisor;
     private readonly folder: string;
@@ -160,6 +174,7 @@ class AiMemoryService {
         this.url = memoryUrl(port);
         this.probe = options.probe ?? probeAiMemory;
         this.probeTimeoutMs = options.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
+        this.fetchFunction = options.fetchFunction;
         this.spawnFunction = options.spawnFunction ?? spawnAiMemory(options.folder);
         this.log = options.log ?? console.error;
         this.supervisor = new DesktopSupervisor({
@@ -253,6 +268,34 @@ class AiMemoryService {
     // The entry for a turn's MCP config, or undefined while the server does not answer.
     serverConfig(): McpServerConfig | undefined {
         return this.isListening ? { type: 'http', url: this.url } : undefined;
+    }
+
+    // Fetches a short, untrusted-data framed project brief for a new conversation while the server answers.
+    fetchBriefing(projectId: string, options: { signal?: AbortSignal | undefined } = {}): Promise<string | undefined> {
+        if (!this.isListening) {
+            return Promise.resolve(undefined);
+        }
+
+        return fetchMemoryBriefing({
+            baseUrl: this.baseUrl,
+            projectId,
+            signal: options.signal,
+            fetchFunction: this.fetchFunction,
+        });
+    }
+
+    // Fetches a short, untrusted-data framed post-compaction anchor for a compacted session while the server answers.
+    fetchRecapAnchor(sessionId: string, options: { signal?: AbortSignal | undefined } = {}): Promise<string | undefined> {
+        if (!this.isListening) {
+            return Promise.resolve(undefined);
+        }
+
+        return fetchMemoryRecapAnchor({
+            baseUrl: this.baseUrl,
+            sessionId,
+            signal: options.signal,
+            fetchFunction: this.fetchFunction,
+        });
     }
 
     // Waits up to a short bounded timeout for ai-memory to answer after a start or restart.
@@ -432,5 +475,16 @@ function createAiMemoryService(options: { isEnabled: boolean; dataDir: string; b
     return new AiMemoryService({ binaryPath, folder });
 }
 
-export { AI_MEMORY_BINARY_PATH, AI_MEMORY_PATH, AI_MEMORY_PORT, AiMemoryService, READY_WAIT_MS, buildAiMemoryArguments, createAiMemoryService, renderAiMemoryConfig };
+export {
+    AI_MEMORY_BINARY_PATH,
+    AI_MEMORY_FEEDBACK_DEMOTION,
+    AI_MEMORY_PATH,
+    AI_MEMORY_PORT,
+    AI_MEMORY_QUERY_SIGNAL_WEIGHT,
+    AiMemoryService,
+    READY_WAIT_MS,
+    buildAiMemoryArguments,
+    createAiMemoryService,
+    renderAiMemoryConfig,
+};
 export type { AiMemoryServiceOptions, ProbeFunction, ReadyListener, WaitUntilReadyOptions };

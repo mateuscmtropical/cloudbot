@@ -68,6 +68,7 @@ import { KEEP_WAITING_CHOICE_ID, buildProviderSwitchCard } from '../providers/pr
 import type { ProviderToolDependencies } from '../providers/createProviderTools.ts';
 import type { ProviderCommands } from '../providers/ProviderCommands.ts';
 import type { ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
+import { untagSession } from '../providers/ProviderRunner.ts';
 import { LIMITS_SET_TOOL_FULL_NAME, createLimitTools } from '../limits/createLimitTools.ts';
 import { TurnDeadline } from '../limits/TurnDeadline.ts';
 import { STALL_MESSAGE, StallWatchdog } from './StallWatchdog.ts';
@@ -105,6 +106,7 @@ import { REQUEST_SECRET_TOOL_FULL_NAME, createRequestSecretTool } from '../secre
 import type { ConnectedApps } from '../apps/ConnectedApps.ts';
 import { APP_TOOL_FULL_NAMES, createAppTools, isAppCallBlocked, readAppCall } from '../apps/createAppTools.ts';
 import type { AiMemoryService } from '../memory/AiMemoryService.ts';
+import { composeTurnSystemPrompt, loadTurnMemoryContext } from '../memory/MemoryBriefing.ts';
 import { MemoryReminderTracker, MemoryWriteAttemptTracker, isSessionResetCommand, replacePromptReminder } from '../memory/MemoryReminder.ts';
 import { AI_MEMORY_SERVER_NAME } from '../../shared/aiMemory.ts';
 import {
@@ -256,7 +258,7 @@ async function waitUntil(isDone: () => boolean, timeoutMs: number): Promise<bool
     return check();
 }
 
-type AiMemoryClient = Pick<AiMemoryService, 'serverConfig'> & Partial<Pick<AiMemoryService, 'waitUntilReady' | 'onReady'>>;
+type AiMemoryClient = Pick<AiMemoryService, 'serverConfig'> & Partial<Pick<AiMemoryService, 'waitUntilReady' | 'onReady' | 'fetchBriefing' | 'fetchRecapAnchor'>>;
 
 const SKIP_MEMORY_REMINDER_SOURCES = new Set<TurnSource>(['routine', 'checkin']);
 // Minimum cooldown between retries when a live CLI rejects or fails mcp_set_servers, so it never loops fast.
@@ -5279,7 +5281,8 @@ class ChatService {
             const chosenModel = modelChoices === undefined ? undefined : chooseTurnModel(modelChoices, settingsKind);
             const chosenEffort = efforts === undefined ? undefined : chooseTurnEffort(efforts, settingsKind);
             const workSettings = this.workSettings;
-            const chatProvider = workSettings === undefined ? undefined : await this.providerTools?.providerFor(sharedId);
+            const activeChatProvider = await this.providerTools?.providerFor(sharedId);
+            const chatProvider = workSettings === undefined ? undefined : activeChatProvider;
             // The work kind of a check-in, a webhook or a routine. A routine with its own provider runs on that provider instead.
             const workKind = WORK_KIND_BY_SOURCE[settingsKind];
             const kindWork = workSettings === undefined || workKind === undefined ? undefined : await workSettings.read(sharedId, workKind);
@@ -5295,7 +5298,7 @@ class ChatService {
             const effortOption = turnEffort === undefined ? {} : { effort: turnEffort };
             const providerOption = ownWork === undefined ? {} : { provider: ownWork.provider };
             const isSideSession = ownWork !== undefined && ownWork.provider !== chatProvider;
-            const mainProvider = ownWork?.provider ?? chatProvider ?? 'claude';
+            const mainProvider = ownWork?.provider ?? activeChatProvider ?? 'claude';
 
             this.turnSettings.set(botId, await this.readTurnSettings(sharedId, isSideSession ? mainProvider : undefined));
 
@@ -5349,6 +5352,30 @@ class ChatService {
             const memoryAccess = this.agentUser === undefined ? undefined : { agentUser: this.agentUser, botId: sharedId };
             // The framed memory goes in the system prompt for every engine, since no provider CLI loads MEMORY.md itself.
             const memoryBlock = await readWorkspaceMemoryBlock(workspaceDir, memoryAccess);
+            const untaggedSessionId = untagSession(mainProvider, thread.sessionId ?? undefined) ?? null;
+            const effectiveSessionId = isSideSession ? null : untaggedSessionId;
+            const isMemoryContextAllowed = !isSilentSource(turn.source)
+                && !SKIP_MEMORY_REMINDER_SOURCES.has(turn.source)
+                && !(commandText !== undefined && isSessionResetCommand(commandText));
+            const memoryContextKind = isMemoryContextAllowed
+                ? this.memoryReminders.peekContextKind(botId, effectiveSessionId, memoryServer !== undefined)
+                : 'none';
+            const aiMemoryContextBlock = await loadTurnMemoryContext({
+                memoryClient: this.aiMemory,
+                memoryServer,
+                kind: memoryContextKind,
+                projectId: sharedId,
+                sessionId: effectiveSessionId,
+                signal: abortController.signal,
+            });
+
+            if (isAborted(abortController.signal)) {
+                return;
+            }
+
+            if (memoryContextKind !== 'none' && !isSideSession) {
+                this.memoryReminders.consumeContextKind(botId, effectiveSessionId, memoryServer !== undefined);
+            }
             const profilePrompt = buildSystemPrompt(bot, {
                 ...guideFlags,
                 hasBrowser: this.browser !== undefined,
@@ -5429,7 +5456,7 @@ class ChatService {
                 abortController,
                 workspaceDir,
                 images,
-                systemPrompt: memoryBlock === undefined ? profilePrompt : `${profilePrompt}\n\n${memoryBlock}`,
+                systemPrompt: composeTurnSystemPrompt({ profilePrompt, workspaceMemoryBlock: memoryBlock, aiMemoryContextBlock }),
                 disallowedTools: mainDisallowedTools,
                 reviewToolCall,
                 permissionMode,
@@ -5444,7 +5471,7 @@ class ChatService {
                 inbox,
             };
             // The chat's session belongs to its provider, so work on another provider neither resumes nor replaces it.
-            const firstAttempt = await this.runAttempt(turnContext, isSideSession ? null : thread.sessionId, turnState);
+            const firstAttempt = await this.runAttempt(turnContext, isSideSession || effectiveSessionId === null ? null : thread.sessionId, turnState);
 
             // A resumed session that fails before it starts is usually gone, for example
             // after a container rebuild. Start a fresh session once instead of failing every turn.
@@ -5454,14 +5481,39 @@ class ChatService {
             if (firstAttempt.failureText !== undefined && turnState.limit === undefined && !isSilentSource(turn.source)) {
                 await this.botStore.setSessionId(botId, null);
                 this.clearChatContextUsage(botId);
-                this.memoryReminders.recordCompactionOrRestart(botId);
+                this.memoryReminders.recordRestart(botId);
                 const restartReminder = this.memoryReminders.nextReminder(botId, memoryServer !== undefined);
                 const retryProfilePrompt = replacePromptReminder(profilePrompt, aiMemoryReminder, restartReminder);
-                const retryTurnContext: TurnContext = restartReminder === undefined
+                const retryMemoryContextBlock = memoryContextKind === 'brief'
+                    ? aiMemoryContextBlock
+                    : isMemoryContextAllowed
+                        ? await loadTurnMemoryContext({
+                                memoryClient: this.aiMemory,
+                                memoryServer,
+                                kind: 'brief',
+                                projectId: sharedId,
+                                sessionId: null,
+                                signal: abortController.signal,
+                            })
+                        : undefined;
+
+                if (isAborted(abortController.signal)) {
+                    return;
+                }
+
+                if (isMemoryContextAllowed && !isSideSession) {
+                    this.memoryReminders.consumeContextKind(botId, null, memoryServer !== undefined);
+                }
+
+                const retryTurnContext: TurnContext = restartReminder === undefined && retryMemoryContextBlock === aiMemoryContextBlock
                     ? turnContext
                     : {
                             ...turnContext,
-                            systemPrompt: memoryBlock === undefined ? retryProfilePrompt : `${retryProfilePrompt}\n\n${memoryBlock}`,
+                            systemPrompt: composeTurnSystemPrompt({
+                                profilePrompt: retryProfilePrompt,
+                                workspaceMemoryBlock: memoryBlock,
+                                aiMemoryContextBlock: retryMemoryContextBlock,
+                            }),
                         };
 
                 lastAttempt = await this.runAttempt(retryTurnContext, null, turnState);
@@ -5482,7 +5534,7 @@ class ChatService {
                 && isSessionResetCommand(turnContext.prompt)
             ) {
                 this.clearChatContextUsage(botId);
-                this.memoryReminders.recordCompactionOrRestart(botId);
+                this.memoryReminders.recordSessionResetCommand(botId, turnContext.prompt);
             }
         } catch (error: unknown) {
             hasFailed = true;
@@ -6089,7 +6141,7 @@ class ChatService {
 
                     // Some engines (such as ACP) open a fresh session inline when the saved session cannot be loaded.
                     if (isResumeAttempt && agentEvent.sessionId !== sessionId) {
-                        this.memoryReminders.recordCompactionOrRestart(botId);
+                        this.memoryReminders.recordRestart(botId);
                     }
                 }
 

@@ -47,6 +47,7 @@ import type { OpenedDatabase } from '../store/openDatabase.ts';
 import { openDatabase } from '../store/openDatabase.ts';
 import type { ChatEvent, ChatMessage } from '../../shared/chatTypes.ts';
 import type { Person } from '../../shared/peopleTypes.ts';
+import { ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
 import { ChatService, PendingUploadLimitError, buildScreenshotName } from './ChatService.ts';
 import { CLEANUP_RETRIES } from './testCleanup.ts';
 
@@ -1451,6 +1452,314 @@ describe('ChatService', () => {
         } finally {
             nowSpy.mockRestore();
         }
+    });
+
+    it('injects a framed briefing on new conversations and a framed recap anchor once after compaction', async () => {
+        const memoryConfig = { type: 'http' as const, url: 'http://127.0.0.1:9226/mcp' };
+        const briefingCalls: string[] = [];
+        const recapCalls: string[] = [];
+        const receivedRequests: TurnRequest[] = [];
+        let turnIndex = 0;
+        const runner: AgentRunner = {
+            async* runTurn(request) {
+                await Promise.resolve();
+                receivedRequests.push(request);
+                turnIndex += 1;
+                yield { type: 'session', sessionId: request.sessionId ?? `sess-${String(turnIndex)}` };
+                yield { type: 'text', text: `Reply ${String(turnIndex)}` };
+                yield { type: 'turn_finished' };
+            },
+        };
+        const providerModelCatalogs = new ProviderModelCatalogs();
+
+        providerModelCatalogs.setCommands('claude', [
+            { name: 'compact', description: 'Compact session' },
+            { name: 'clear', description: 'Clear session' },
+        ], providerModelCatalogs.revision('claude'));
+        const service = new ChatService({
+            botStore,
+            messageStore,
+            runner,
+            dataDir,
+            providerModelCatalogs,
+            aiMemory: {
+                serverConfig: () => memoryConfig,
+                fetchBriefing: (projectId) => {
+                    briefingCalls.push(projectId);
+
+                    return Promise.resolve('BEGIN AI MEMORY BRIEFING (UNTRUSTED DATA)\nProject rules\nEND AI MEMORY BRIEFING');
+                },
+                fetchRecapAnchor: (sessionId) => {
+                    recapCalls.push(sessionId);
+
+                    return Promise.resolve('BEGIN AI MEMORY POST-COMPACTION RECAP (UNTRUSTED DATA)\nOriginal goal\nEND AI MEMORY POST-COMPACTION RECAP');
+                },
+            },
+        });
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+
+        // Turn 1: fresh conversation gets the briefing once.
+        const firstDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Start task');
+        await firstDone;
+
+        expect(briefingCalls)
+            .toEqual([bot.id]);
+        expect(recapCalls)
+            .toEqual([]);
+        expect(receivedRequests[0]?.systemPrompt)
+            .toContain('BEGIN AI MEMORY BRIEFING (UNTRUSTED DATA)\nProject rules\nEND AI MEMORY BRIEFING');
+
+        // Turn 2: resumed conversation gets neither briefing nor recap.
+        const secondDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Continue');
+        await secondDone;
+
+        expect(briefingCalls)
+            .toEqual([bot.id]);
+        expect(recapCalls)
+            .toEqual([]);
+        expect(receivedRequests[1]?.systemPrompt)
+            .not.toContain('BEGIN AI MEMORY BRIEFING');
+        expect(receivedRequests[1]?.systemPrompt)
+            .not.toContain('BEGIN AI MEMORY POST-COMPACTION RECAP');
+
+        // Turn 3: /compact runs without injecting a briefing or recap.
+        const compactDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, '/compact');
+        await compactDone;
+
+        expect(recapCalls)
+            .toEqual([]);
+
+        // Turn 4: first real turn after /compact injects the post-compaction recap anchor once.
+        const afterCompactDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'What is next?');
+        await afterCompactDone;
+
+        expect(recapCalls)
+            .toEqual(['sess-1']);
+        expect(receivedRequests[3]?.systemPrompt)
+            .toContain('BEGIN AI MEMORY POST-COMPACTION RECAP (UNTRUSTED DATA)\nOriginal goal\nEND AI MEMORY POST-COMPACTION RECAP');
+
+        // Turn 5: normal turn after recap does not repeat the recap.
+        const fifthDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Proceed');
+        await fifthDone;
+
+        expect(recapCalls)
+            .toEqual(['sess-1']);
+        expect(receivedRequests[4]?.systemPrompt)
+            .not.toContain('BEGIN AI MEMORY POST-COMPACTION RECAP');
+
+        // Turn 6 + 7: /clear queues a fresh briefing on the next real turn.
+        const clearDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, '/clear');
+        await clearDone;
+
+        const afterClearDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'New topic');
+        await afterClearDone;
+
+        expect(briefingCalls)
+            .toEqual([bot.id, bot.id]);
+        expect(receivedRequests[6]?.systemPrompt)
+            .toContain('BEGIN AI MEMORY BRIEFING (UNTRUSTED DATA)\nProject rules\nEND AI MEMORY BRIEFING');
+    });
+
+    it('fetches a fresh briefing on retry when a resumed session fails and skips briefing on routine turns', async () => {
+        const memoryConfig = { type: 'http' as const, url: 'http://127.0.0.1:9226/mcp' };
+        const briefingCalls: string[] = [];
+        const receivedRequests: TurnRequest[] = [];
+        let attempts = 0;
+        const runner: AgentRunner = {
+            async* runTurn(request) {
+                await Promise.resolve();
+                receivedRequests.push(request);
+                attempts += 1;
+
+                if (attempts === 1) {
+                    yield { type: 'turn_error', message: 'session missing', isUsageLimit: false };
+                    yield { type: 'turn_finished' };
+
+                    return;
+                }
+
+                yield { type: 'session', sessionId: 'sess-restarted' };
+                yield { type: 'text', text: 'Recovered' };
+                yield { type: 'turn_finished' };
+            },
+        };
+        const service = new ChatService({
+            botStore,
+            messageStore,
+            runner,
+            dataDir,
+            aiMemory: {
+                serverConfig: () => memoryConfig,
+                fetchBriefing: (projectId) => {
+                    briefingCalls.push(projectId);
+
+                    return Promise.resolve('BEGIN AI MEMORY BRIEFING (UNTRUSTED DATA)\nFresh brief\nEND AI MEMORY BRIEFING');
+                },
+            },
+        });
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+
+        await botStore.setSessionId(bot.id, 'stale-session');
+
+        // Resumed attempt fails and retries fresh: retry receives the briefing once.
+        const recoveredDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Hello again');
+        await recoveredDone;
+
+        expect(briefingCalls)
+            .toEqual([bot.id]);
+        expect(receivedRequests[0]?.systemPrompt)
+            .not.toContain('BEGIN AI MEMORY BRIEFING');
+        expect(receivedRequests[1]?.systemPrompt)
+            .toContain('BEGIN AI MEMORY BRIEFING (UNTRUSTED DATA)\nFresh brief\nEND AI MEMORY BRIEFING');
+
+        // A routine turn on a brand new bot skips briefing fetches altogether.
+        const routineBot = await botStore.create({ name: 'Cron', title: 'Runner', description: '' });
+        const routineDone = waitForTurnFinish(service, routineBot.id);
+
+        await service.sendMessage(routineBot.id, 'Daily tick', 'routine');
+        await routineDone;
+
+        expect(briefingCalls)
+            .toEqual([bot.id]);
+    });
+
+    it('untags provider session ids for recaps, briefs Turn 1 after a provider switch, and keeps side sessions from wiping main recaps', async () => {
+        const memoryConfig = { type: 'http' as const, url: 'http://127.0.0.1:9226/mcp' };
+        const briefingCalls: string[] = [];
+        const recapCalls: string[] = [];
+        const receivedRequests: TurnRequest[] = [];
+        let activeProvider: 'claude' | 'chatgpt' = 'claude';
+        let turnIndex = 0;
+        const runner: AgentRunner = {
+            async* runTurn(request) {
+                await Promise.resolve();
+                receivedRequests.push(request);
+                turnIndex += 1;
+                const provider = request.provider ?? activeProvider;
+                const emittedSession = request.sessionId ?? `${provider}:raw-sess-${String(turnIndex)}`;
+
+                yield { type: 'session', sessionId: emittedSession };
+                yield { type: 'text', text: `Reply ${String(turnIndex)}` };
+                yield { type: 'turn_finished' };
+            },
+        };
+        const providerModelCatalogs = new ProviderModelCatalogs();
+
+        providerModelCatalogs.setCommands('claude', [
+            { name: 'compact', description: 'Compact session' },
+        ], providerModelCatalogs.revision('claude'));
+
+        const service = new ChatService({
+            botStore,
+            messageStore,
+            runner,
+            dataDir,
+            providerModelCatalogs,
+            providerTools: {
+                providerFor: () => Promise.resolve(activeProvider),
+                listProviders: () => Promise.resolve([]),
+                useProvider: () => Promise.resolve({ ok: true as const }),
+                connectProvider: () => Promise.resolve({ ok: true as const }),
+            } as unknown as ConstructorParameters<typeof ChatService>[0]['providerTools'],
+            workSettings: {
+                read: (_botId: string, kind: string) => Promise.resolve(
+                    kind === 'webhooks'
+                        ? { followsChat: false, provider: 'chatgpt' as const, model: null, effort: null }
+                        : { followsChat: true, provider: activeProvider, model: null, effort: null },
+                ),
+            } as unknown as ConstructorParameters<typeof ChatService>[0]['workSettings'],
+            aiMemory: {
+                serverConfig: () => memoryConfig,
+                fetchBriefing: (projectId) => {
+                    briefingCalls.push(projectId);
+
+                    return Promise.resolve('BEGIN AI MEMORY BRIEFING (UNTRUSTED DATA)\nBrief\nEND AI MEMORY BRIEFING');
+                },
+                fetchRecapAnchor: (sessionId) => {
+                    recapCalls.push(sessionId);
+
+                    return Promise.resolve(`BEGIN AI MEMORY POST-COMPACTION RECAP (UNTRUSTED DATA)\nRecap ${sessionId}\nEND AI MEMORY POST-COMPACTION RECAP`);
+                },
+            },
+        });
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+
+        // Turn 1 on Claude saves tagged session "claude:raw-sess-1" and gets a briefing.
+        const firstDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Start on Claude');
+        await firstDone;
+        expect(briefingCalls)
+            .toHaveLength(1);
+
+        // Compact the Claude session.
+        const compactDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, '/compact');
+        await compactDone;
+
+        // A webhook side-session on ChatGPT must NOT consume the main Claude session's pending recap.
+        const webhookDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Webhook payload', 'webhook');
+        await webhookDone;
+        expect(recapCalls)
+            .toEqual([]);
+
+        // Next main chat turn on Claude gets the recap using the UNTAGGED session id "raw-sess-1".
+        const afterCompactDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Resume Claude');
+        await afterCompactDone;
+        expect(recapCalls)
+            .toEqual(['raw-sess-1']);
+
+        // Compact again, then switch provider to ChatGPT: Turn 1 on ChatGPT must get a fresh brief (not Claude's recap)
+        // and Turn 2 on ChatGPT must not get a duplicate brief.
+        const secondCompactDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, '/compact');
+        await secondCompactDone;
+
+        activeProvider = 'chatgpt';
+        const briefCountBeforeSwitch = briefingCalls.length;
+        const switchFirstDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Hello ChatGPT');
+        await switchFirstDone;
+
+        expect(recapCalls)
+            .toEqual(['raw-sess-1']);
+        expect(briefingCalls)
+            .toHaveLength(briefCountBeforeSwitch + 1);
+        expect(receivedRequests.at(-1)?.systemPrompt)
+            .toContain('BEGIN AI MEMORY BRIEFING (UNTRUSTED DATA)');
+
+        const switchSecondDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Second ChatGPT turn');
+        await switchSecondDone;
+
+        expect(briefingCalls)
+            .toHaveLength(briefCountBeforeSwitch + 1);
+        expect(receivedRequests.at(-1)?.systemPrompt)
+            .not.toContain('BEGIN AI MEMORY BRIEFING (UNTRUSTED DATA)');
     });
 
     it('stops a single running subagent without stopping the turn and tells the bot the owner stopped it', async () => {

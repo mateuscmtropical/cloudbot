@@ -23,7 +23,10 @@ image, memory stays off and nothing changes.
 
 - The server starts `ai-memory serve` on `127.0.0.1:9226`, with its store in
   `<data dir>/ai-memory`. Only the server user can write there, and the bot user
-  cannot read it. The config turns off local embeddings, so no model is downloaded.
+  cannot read it. The config turns off local embeddings so no model is
+  downloaded, and enables `[retrieval]` `feedback_demotion = 0.25` and
+  `query_signal_weight = 0.15` so feedback and read signals improve search
+  ranking.
 - The server starts the process again when it exits and bounds every readiness
   probe with a timeout so a stalled or rejected probe never freezes polling. A
   turn right after a restart waits briefly (up to 3 seconds) for readiness. When
@@ -38,15 +41,33 @@ image, memory stays off and nothing changes.
   or provider switch. Handoffs (`memory_handoff_begin` and
   `memory_handoff_accept`) are only for session boundaries and never after
   compaction. Small talk, status checks, routine or loop ticks and facts already
-  in context skip memory. Each call passes workspace `cloudbot` and the bot's
-  own project id, never `global=true` or cross-project scopes.
+  in context skip memory. Writes, handoffs and feedback always use workspace
+  `cloudbot` and the bot's own project id. Reads default to that project, and a
+  bot may read other projects of the owner's bots in workspace `cloudbot` when a
+  task depends on another bot's work. Pages can carry short `tags`, `entities`
+  and `relations` (`causes`, `fixes`, `contradicts`) to link decisions and
+  fixes.
+- On the first turn of a new conversation (or after `/clear`, `/new` or a fresh
+  session restart), CloudBot fetches a short read-only project brief from
+  `GET /brief` (budgeted to 3,500 characters) and appends it to the system
+  prompt inside an explicit untrusted-data boundary. On the first real turn
+  after compaction, CloudBot fetches a short post-compaction anchor from
+  `GET /recap?mode=anchor` (budgeted to 2,000 characters) when one exists for
+  that session and frames it the same way. Both skip helper, routine, check-in,
+  silent and reset-command turns, escape embedded boundary markers, and degrade
+  silently if the memory server is unavailable or has no data yet.
 - Claude, Codex, agy (Gemini), and ACP providers (when the provider supports HTTP
   MCP) get the memory server. `agy` registers `memory` with `agy mcp add` on
   non-helper turns, and both `agy` and ACP normalize memory tool calls to
-  `mcp__memory__<tool>` so only the five known tools run without a card.
-- Five tools run without a card: `memory_query`, `memory_read_page`,
-  `memory_write_page`, `memory_handoff_begin` and `memory_handoff_accept`. Any
-  other tool of the server is treated like a connector tool.
+  `mcp__memory__<tool>` so only the eleven everyday deterministic tools run
+  without a card.
+- Eleven everyday deterministic tools run without a card: `memory_query`,
+  `memory_read_page`, `memory_write_page`, `memory_patch_page`,
+  `memory_briefing`, `memory_recent`, `memory_feedback`,
+  `memory_handoff_begin`, `memory_handoff_list`, `memory_handoff_accept` and
+  `memory_read_session_observations`. Any other tool of the server (such as
+  `memory_delete_page`, `memory_restore_page` or `memory_message_send`) is
+  reviewed like a connector tool.
 - Each bot uses the workspace `cloudbot` and its own id as the project. A saved
   app cannot take the name `memory`.
 - When `ai-memory` is connected, CloudBot injects a short one-shot reminder into
