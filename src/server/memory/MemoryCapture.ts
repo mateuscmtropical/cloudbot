@@ -292,6 +292,7 @@ function buildTurnHookBatch(record: TurnCaptureRecord): HookBatchItem[] {
     }
 
     const boundedTools = record.toolCalls.slice(0, MAX_TOOL_EVENTS_PER_TURN);
+    let hasSensitiveToolResult = record.toolCalls.length >= MAX_TOOL_EVENTS_PER_TURN;
 
     boundedTools.forEach((toolCall, index) => {
         const sanitized = sanitizeToolResultForMemory(
@@ -302,9 +303,12 @@ function buildTurnHookBatch(record: TurnCaptureRecord): HookBatchItem[] {
         );
 
         if (sanitized === undefined) {
+            hasSensitiveToolResult = true;
+
             return;
         }
 
+        hasSensitiveToolResult ||= sanitized.wasRedacted;
         const toolKey = buildIngestKey(['post-tool', projectId, sessionId, record.turnId, toolCall.toolUseId, String(index)]);
         const relativeFilePath = extractRelativeFilePath(toolCall.toolName, toolCall.input, record.workspaceDir);
         const toolBody: Record<string, unknown> = {
@@ -343,7 +347,7 @@ function buildTurnHookBatch(record: TurnCaptureRecord): HookBatchItem[] {
         });
     });
 
-    const safeAssistant = record.assistantText === undefined
+    const safeAssistant = record.assistantText === undefined || hasSensitiveToolResult
         ? undefined
         : sanitizeTextForMemory(record.assistantText, MAX_ASSISTANT_EXCERPT_CHARS);
     const hasAssistantExcerpt = safeAssistant !== undefined

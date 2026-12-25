@@ -323,5 +323,9 @@ function classifyToolCall(call: ToolCall): ToolCallClass {
     return isSensitive ? 'always-ask' : 'review';
 }
 
-export { GITHUB_WRITE_TOOL_NAME, classifyToolCall, isOutboundCommand };
+function requiresMemoryApproval(call: ToolCall): boolean {
+    return readAiMemoryToolName(call.toolName, call.input) !== undefined && classifyToolCall(call) === 'always-ask';
+}
+
+export { GITHUB_WRITE_TOOL_NAME, classifyToolCall, isOutboundCommand, requiresMemoryApproval };
 export type { ToolCallClass };

@@ -13,6 +13,17 @@ import {
 } from './memorySecretFilter.ts';
 
 describe('memorySecretFilter', () => {
+    it('omits structured tool output and refuses memory text containing a quoted credential field', () => {
+        const sensitive = JSON.stringify({ password: 'demo value' });
+
+        expect(sanitizeToolResultForMemory('Bash', {}, sensitive)?.safeOutput)
+            .toBe(SENSITIVE_OUTPUT_OMITTED);
+        expect(findMemoryWriteSecretRefusal('mcp__memory__memory_write_page', { path: 'notes/a.md', body: sensitive }))
+            .toBeDefined();
+        expect(sanitizeToolResultForMemory('mcp__cloudbot__browser_read', {}, 'Page text'))
+            .toBeUndefined();
+    });
+
     it('strips CloudBot provenance labels before capture', () => {
         expect(stripProvenanceHeader('⟦from: Owner | 2026-12-25⟧\nDeploy the release'))
             .toBe('Deploy the release');

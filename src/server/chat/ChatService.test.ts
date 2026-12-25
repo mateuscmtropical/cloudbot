@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BOT_EXPORT_TOOL_FULL_NAME, BOT_IMPORT_TEXT_TOOL_FULL_NAME, BOT_IMPORT_TOOL_FULL_NAME } from '../bots/createBotTemplateTools.ts';
 import type { AgentEvent } from '../agent/AgentEvent.ts';
 import type { AgentRunner, TurnRequest } from '../agent/AgentRunner.ts';
+import type { ProxyCallReview } from '../apps/AppProxy.ts';
+import { buildEmailMessage } from '../email/emailMessage.ts';
 import { buildPng } from '../attachments/testImages.ts';
 import { buildSystemPrompt } from '../agent/buildSystemPrompt.ts';
 import { GUIDE_READ_TOOL_FULL_NAME } from '../agent/createGuideTool.ts';
@@ -3425,6 +3427,108 @@ describe('ChatService model choices', () => {
         await service.resumeQueue();
         expect(service.readTurnState(bot.id).contextUsage)
             .toEqual({ usedTokens: 200_000, windowTokens: 400_000 });
+    });
+
+    it('gives the CLI a per-turn memory gate that keeps protected writes behind approval in YOLO', async () => {
+        const address = 'http://127.0.0.1:7000/route/gate';
+        const close = vi.fn();
+        let reviewGate: ProxyCallReview | undefined;
+        const gateResults: Array<string | undefined> = [];
+        let usedAddress: string | undefined;
+        const runner: AgentRunner = {
+            async* runTurn(request): AsyncGenerator<AgentEvent> {
+                const config = request.mcpServers?.memory;
+
+                usedAddress = config?.type === 'http' ? config.url : undefined;
+                gateResults.push(await reviewGate?.('memory_query', {}));
+                gateResults.push(await reviewGate?.('memory_write_page', { path: '_rules/a.md', body: '# Rule' }));
+                yield { type: 'session', sessionId: 'claude:test' };
+                yield { type: 'turn_finished' };
+            },
+        };
+        const service = new ChatService({
+            botStore, messageStore, runner, dataDir,
+            aiMemory: { serverConfig: () => ({ type: 'http', url: 'http://127.0.0.1:9226/mcp' }) },
+            openMemoryGate: (review) => {
+                reviewGate = review;
+
+                return { address, close, allowCall: vi.fn() };
+            },
+        });
+        const bot = await botStore.create({ name: 'Test', title: 'Assistant', description: '' });
+
+        await botStore.setPermissionMode(bot.id, 'yolo');
+        const finished = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Check the notes.');
+        await finished;
+        expect(usedAddress)
+            .toBe(address);
+        expect(gateResults)
+            .toEqual([undefined, 'The owner has no approval channel, so this action was not run.']);
+        expect(close)
+            .toHaveBeenCalledOnce();
+    });
+
+    it('refuses a memory call if the turn stops before its review returns', async () => {
+        const started = Promise.withResolvers<undefined>();
+        const verdict = Promise.withResolvers<{ decision: 'allow' }>();
+        let reviewGate: ProxyCallReview | undefined;
+        let result: string | undefined;
+        const runner: AgentRunner = {
+            async* runTurn(): AsyncGenerator<AgentEvent> {
+                yield { type: 'session', sessionId: 'claude:test' };
+                result = await reviewGate?.('memory_query', {});
+                yield { type: 'turn_finished' };
+            },
+        };
+        const service = new ChatService({
+            botStore, messageStore, runner, dataDir,
+            aiMemory: { serverConfig: () => ({ type: 'http', url: 'http://127.0.0.1:9226/mcp' }) },
+            openMemoryGate: (review) => {
+                reviewGate = review;
+
+                return { address: 'http://127.0.0.1:7000/route/gate', close: vi.fn(), allowCall: vi.fn() };
+            },
+            toolCallReviewer: () => {
+                started.resolve(undefined);
+
+                return verdict.promise;
+            },
+        });
+        const bot = await botStore.create({ name: 'Test', title: 'Assistant', description: '' });
+        const finished = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Check the notes.');
+        await started.promise;
+        await service.stopTurn(bot.id, true);
+        verdict.resolve({ decision: 'allow' });
+        await finished;
+        expect(result)
+            .toBe('The turn ended before the memory call could run.');
+    });
+
+    it('keeps inbound email and its reply out of automatic memory capture', async () => {
+        const captureTurn = vi.fn(() => Promise.resolve(true));
+        const runner = new FakeAgentRunner([
+            { event: { type: 'session', sessionId: 'claude:test' } },
+            { event: { type: 'text', text: 'Handled.' } },
+            { event: { type: 'turn_finished' } },
+        ]);
+        const service = new ChatService({
+            botStore, messageStore, runner, dataDir,
+            aiMemory: { serverConfig: () => ({ type: 'http', url: 'http://127.0.0.1:9226/mcp' }), captureTurn },
+        });
+        const bot = await botStore.create({ name: 'Test', title: 'Assistant', description: '' });
+        const finished = waitForTurnFinish(service, bot.id);
+
+        // Use the same framed content as the inbox poller.
+        const email = buildEmailMessage({ address: '', sender: 'Fixture', subject: 'Fixture', receivedAt: undefined, text: 'Private test data', attachmentCount: 0 });
+
+        await service.sendEmailTask(bot.id, email, 'fixture-delivery');
+        await finished;
+        expect(captureTurn)
+            .not.toHaveBeenCalled();
     });
 
     it('captures turns with ownership/lineage env, respects per-bot capture toggle, and blocks secret memory writes even in yolo mode', async () => {

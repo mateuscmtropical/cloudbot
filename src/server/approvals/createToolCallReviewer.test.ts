@@ -329,7 +329,7 @@ describe('createToolCallReviewer integration changes', () => {
         const ruleWrite = await reviewer('bot-1', {
             toolName: 'mcp__memory__memory_write_page',
             input: { workspace: 'cloudbot', project: 'bot-1', path: '_rules/safety.md', body: '# Rule' },
-        }, signal);
+        }, signal, undefined, 'yolo');
         const profileDelete = await reviewer('bot-1', {
             toolName: 'mcp__memory__memory_delete_page',
             input: { scope: 'profile', path: 'profile/style.md' },
@@ -338,12 +338,18 @@ describe('createToolCallReviewer integration changes', () => {
             toolName: 'mcp__memory__memory_write_page',
             input: { path: '_rules/safe\u202ety.md', body: '# Rule' },
         }, signal);
+        const oversized = await reviewer('bot-1', {
+            toolName: 'mcp__memory__memory_write_page',
+            input: { path: '_rules/safety.md', body: 'x'.repeat(15_000) },
+        }, signal);
 
         expect(ruleWrite)
-            .toMatchObject({ decision: 'ask', summary: 'Change memory rule page "_rules/safety.md".' });
+            .toMatchObject({ decision: 'ask', isElevated: true, summary: 'Change memory rule page "_rules/safety.md".' });
         expect(profileDelete)
-            .toMatchObject({ decision: 'ask', summary: 'Delete owner profile page "profile/style.md".' });
+            .toMatchObject({ decision: 'ask', isElevated: true, summary: 'Delete owner profile page "profile/style.md".' });
         expect(hiddenPath)
+            .toMatchObject({ decision: 'deny' });
+        expect(oversized)
             .toMatchObject({ decision: 'deny' });
     });
 });

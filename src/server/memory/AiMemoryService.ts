@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -143,9 +144,9 @@ function renderAiMemoryConfig(options: AiMemoryConfigOptions = {}): string {
     ].join('\n');
 }
 
-// The server gets only HOME and PATH. HOME is its own folder, so nothing it writes outside the store lands in the server home.
-function spawnAiMemory(folder: string): DesktopSpawnFunction {
-    return (command, args) => spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'], shell: false, env: { HOME: folder, PATH: AI_MEMORY_PATH } });
+// The memory process has its own home and receives only the variables it needs.
+function spawnAiMemory(folder: string, readToken: () => string): DesktopSpawnFunction {
+    return (command, args) => spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'], shell: false, env: { HOME: folder, PATH: AI_MEMORY_PATH, AI_MEMORY_AUTH_TOKEN: readToken() } });
 }
 
 // The mode of mkdir and writeFile applies only when the item is made, so an existing one is set again.
@@ -159,9 +160,9 @@ function prepareFolder(folder: string, configPath: string, configOptions: AiMemo
 }
 
 // Any answer to the initialize request means the store is open and the server listens. No answer means it is not up yet.
-async function probeAiMemory(url: string): Promise<boolean> {
+async function probeAiMemory(url: string, fetchLocal: MemoryFetchFunction): Promise<boolean> {
     try {
-        const response = await fetch(url, {
+        const response = await fetchLocal(url, {
             method: 'POST',
             headers: { 'content-type': 'application/json', 'accept': 'application/json, text/event-stream' },
             body: INITIALIZE_BODY,
@@ -219,7 +220,8 @@ class AiMemoryService {
     private readonly url: string;
     private readonly probe: ProbeFunction;
     private readonly probeTimeoutMs: number;
-    private readonly fetchFunction: MemoryFetchFunction | undefined;
+    private authToken = '';
+    private readonly fetchFunction: MemoryFetchFunction;
     private readonly spawnFunction: DesktopSpawnFunction;
     private readonly supervisor: DesktopSupervisor;
     private readonly folder: string;
@@ -245,10 +247,10 @@ class AiMemoryService {
         this.observationRetentionDays = options.observationRetentionDays ?? DEFAULT_OBSERVATION_RETENTION_DAYS;
         this.baseUrl = memoryBaseUrl(port);
         this.url = memoryUrl(port);
-        this.probe = options.probe ?? probeAiMemory;
+        this.probe = options.probe ?? (url => probeAiMemory(url, this.fetchLocal));
         this.probeTimeoutMs = options.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
-        this.fetchFunction = options.fetchFunction;
-        this.spawnFunction = options.spawnFunction ?? spawnAiMemory(options.folder);
+        this.fetchFunction = options.fetchFunction ?? fetch;
+        this.spawnFunction = options.spawnFunction ?? spawnAiMemory(options.folder, () => this.authToken);
         this.log = options.log ?? console.error;
         this.supervisor = new DesktopSupervisor({
             label: 'ai-memory',
@@ -261,6 +263,29 @@ class AiMemoryService {
     getBinaryPath(): string {
         return this.binaryPath;
     }
+
+    // Only CloudBot's server and backup command authenticate to the memory process.
+    readToken(): string {
+        if (!this.isListening) {
+            throw new Error('The memory server is unavailable.');
+        }
+
+        return this.authToken;
+    }
+
+    readonly fetchLocal: MemoryFetchFunction = (input, init) => {
+        const target = new URL(input instanceof Request ? input.url : input);
+
+        if (target.origin !== this.baseUrl) {
+            return Promise.reject(new Error('Memory requests must stay on the local service.'));
+        }
+
+        const headers = new Headers(init?.headers);
+
+        headers.set('Authorization', `Bearer ${this.authToken}`);
+
+        return this.fetchFunction(input, { ...init, headers, redirect: 'error' });
+    };
 
     storeFolder(): string {
         return this.folder;
@@ -393,7 +418,7 @@ class AiMemoryService {
             cwd: options.cwd,
             source: options.source,
             signal: options.signal,
-            fetchFunction: this.fetchFunction,
+            fetchFunction: this.fetchLocal,
         });
     }
 
@@ -407,7 +432,7 @@ class AiMemoryService {
             baseUrl: this.baseUrl,
             sessionId,
             signal: options.signal,
-            fetchFunction: this.fetchFunction,
+            fetchFunction: this.fetchLocal,
         });
     }
 
@@ -423,7 +448,7 @@ class AiMemoryService {
             baseUrl: this.baseUrl,
             items,
             signal: options.signal,
-            fetchFunction: this.fetchFunction,
+            fetchFunction: this.fetchLocal,
         });
     }
 
@@ -439,7 +464,7 @@ class AiMemoryService {
             baseUrl: this.baseUrl,
             items,
             signal: options.signal,
-            fetchFunction: this.fetchFunction,
+            fetchFunction: this.fetchLocal,
         });
     }
 
@@ -455,7 +480,7 @@ class AiMemoryService {
             baseUrl: this.baseUrl,
             items,
             signal: options.signal,
-            fetchFunction: this.fetchFunction,
+            fetchFunction: this.fetchLocal,
         });
     }
 
@@ -567,6 +592,9 @@ class AiMemoryService {
     }
 
     private spawnServer(command: string, args: string[]): ChildProcess {
+        // A listener that took the port during an outage must never learn a bearer valid for the next child.
+        this.authToken = randomBytes(32)
+            .toString('hex');
         const child = this.spawnFunction(command, args);
 
         this.clearPollTimer();

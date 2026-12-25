@@ -13,7 +13,7 @@ const MAX_SCAN_STRING_COUNT = 10_000;
 // Tools whose inputs or outputs routinely hold credentials, login tokens, private messages, or secret URLs.
 const SENSITIVE_TOOL_PATTERNS: readonly RegExp[] = [
     /(?:^|[_:/-])(?:request_secret|browser_fill_login|bitwarden|passkey|vault|keychain|secret|secrets|password|passwd|credential|credentials|oauth|apikey|api_key|webhook_create|webhook_list)(?:$|[_:/-])/i,
-    /(?:^|__)(?:email|gmail|whatsapp|telegram|discord)_/i,
+    /(?:^|__)(?:browser|desktop|email|gmail|whatsapp|telegram|discord)_/i,
     /(?:^|[_:/-])(?:token|cookie|auth_status|sign_in|login)(?:$|[_:/-])/i,
 ];
 
@@ -63,7 +63,7 @@ const SECRET_PATTERNS: readonly RegExp[] = [
     /\bhttps?:\/\/[^/\s:@]+:[^/\s@]+@[^\s]+/gi,
     /\/api\/webhooks\/[A-Za-z0-9_-]{12,}\b/g,
     /(?:^|[?&])(?:code|token|access_token|refresh_token|api_key|apikey|secret|password|sig|signature)=[A-Za-z0-9._~+/=%-]{10,}/gi,
-    /\b(?:api[_-]?key|api[_-]?secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|secret[_-]?key|password|passwd|webhook[_-]?secret|session[_-]?token|bearer[_-]?token|signing[_-]?secret|database[_-]?url|connection[_-]?string)\s*[:=]\s*["']?[A-Za-z0-9._~+/=@:-]{8,}["']?/gi,
+    /\b(?:api[_-]?key|api[_-]?secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|secret[_-]?key|password|passwd|webhook[_-]?secret|session[_-]?token|bearer[_-]?token|signing[_-]?secret|database[_-]?url|connection[_-]?string)["']?\s*[:=]\s*(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|[^\s,;}{\]"']+)/gi,
 ];
 
 // Memory write tools that must refuse payloads carrying secrets or sensitive numbers.

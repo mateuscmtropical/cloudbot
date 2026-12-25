@@ -7,7 +7,7 @@ import { BOT_IMPORT_TEXT_TOOL_FULL_NAME, BOT_IMPORT_TOOL_FULL_NAME } from '../bo
 import { describeBotImportDraft } from '../bots/externalBotImport.ts';
 import { GALLERY_INSTALL_TOOL_FULL_NAME, GALLERY_SHARE_TOOL_FULL_NAME } from '../bots/createGalleryTools.ts';
 import { hasHiddenCode } from '../text/isHiddenCode.ts';
-import { GITHUB_WRITE_TOOL_NAME, classifyToolCall } from './classifyToolCall.ts';
+import { GITHUB_WRITE_TOOL_NAME, classifyToolCall, requiresMemoryApproval } from './classifyToolCall.ts';
 import type { ToolCallReviewer, ToolCallVerdict } from './ApprovalGate.ts';
 import { normalizeHost } from '../desktop/browserHost.ts';
 import type { ChangeCard, ChangeMode } from '../integrations/IntegrationService.ts';
@@ -213,12 +213,17 @@ function describeProtectedMemoryMutation(call: ToolCall): ToolCallVerdict | unde
         : mutation.tool === 'memory_restore_page'
             ? 'Restore'
             : 'Change';
-    const detail = describeCallDetail(call.input);
+    const detail = JSON.stringify(call.input, null, 2);
+
+    if (detail.length > MAX_CARD_CHARS || hasHiddenCode(detail)) {
+        return { decision: 'deny', reason: 'The protected memory change cannot be shown in full, so it was not approved.' };
+    }
 
     return {
         decision: 'ask',
         summary: `${actionLabel} ${targetKind} ${JSON.stringify(pageLabel)}.`,
-        ...(detail === undefined ? {} : { detail }),
+        isElevated: true,
+        detail,
     };
 }
 
@@ -309,11 +314,11 @@ async function readFixedVerdict(options: ToolCallReviewerOptions, botId: string,
 }
 
 // Decides by code only whether a tool call runs or waits for an owner approval card.
-// YOLO runs everything. Auto and Ask run class skip and bot-own review tools, and ask the owner for everything else.
+// YOLO skips review except for memory operations that always ask.
 // A call the CLI did not ask about, from the hook of agy, runs in Auto unless its class always asks.
 function createToolCallReviewer(options: ToolCallReviewerOptions = {}): ToolCallReviewer {
     return async (botId, call, _signal, _channelId, permissionMode = 'auto') => {
-        if (permissionMode === 'yolo') {
+        if (permissionMode === 'yolo' && !requiresMemoryApproval(call)) {
             return { decision: 'allow' };
         }
 

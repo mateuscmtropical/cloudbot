@@ -125,12 +125,12 @@ describe('MemoryCapture', () => {
         const stopItem = items[4]!;
         const stopParams = new URL(`http://127.0.0.1${stopItem.url}`).searchParams;
 
-        expect(stopParams.get('capture_assistant'))
-            .toBe('1');
+        expect(stopParams.has('capture_assistant'))
+            .toBe(false);
         expect(stopParams.get('lineage'))
             .toBe('chat:main');
         expect(stopItem.body._ai_memory_assistant)
-            .toEqual({ version: 1, excerpt: 'Updated src/auth.ts and verified tests.' });
+            .toBeUndefined();
     });
 
     it('tags automation turns with session_origin=automation and auto_handoff=0', () => {

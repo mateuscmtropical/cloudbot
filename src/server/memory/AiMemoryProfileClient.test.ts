@@ -47,6 +47,11 @@ describe('AiMemoryProfileClient helpers', () => {
         expect(() => validateDeletableProfileEntryPath('_rules/safety.md'))
             .toThrow(MemoryProfileValidationError);
     });
+
+    it('rejects credential values in the profile blocklist', () => {
+        expect(() => formatDoNotRecordMarkdown(['password: demo-only']))
+            .toThrow(MemoryProfileValidationError);
+    });
 });
 
 describe('AiMemoryProfileClient', () => {

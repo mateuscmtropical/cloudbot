@@ -36,7 +36,7 @@ image, memory stays off and nothing changes.
 - On personal instances, `[profile]` is enabled (`inject_on_session_start =
   true`, `digest_max_bytes = 3000`, `harvest_prompts = "interactive"`,
   `min_sessions = 2`) so general owner preferences carry across all of that
-  owner's bots. Automated turns (routines, webhooks and check-ins) are stamped
+  owner's bots. Automated turns (routines, webhooks, check-ins, bot handoffs and channel turns) are stamped
   with `AI_MEMORY_SESSION_ORIGIN=automation` so they never pollute the owner
   profile. On shared group instances (`CLOUDBOT_PERSON_ROLE=group`), `[profile]`
   stays disabled.
@@ -48,9 +48,10 @@ image, memory stays off and nothing changes.
   hooks do not double-capture. Before sending any event, the server strips
   provenance labels, redacts or drops prompts and replies containing secrets,
   skips `ai-memory` self-calls and sensitive tools or paths (vault, login,
-  Bitwarden, messaging apps, `.env`, private keys, `printenv`), and omits tool
-  outputs that contain tokens, keys, auth headers or sensitive numbers. Helper
-  turns are never captured.
+  Bitwarden, browser and desktop access, messaging apps, `.env`, private keys,
+  `printenv`), and omits tool outputs with detected credentials or sensitive
+  numbers. Replies after sensitive tool activity are omitted too. Incoming mail
+  turns and helper turns are excluded from automatic capture.
 - Automatic capture can be turned off per bot and raw observation retention can
   be changed (0 for off, or 7 to 3650 days, applying only to raw observations of
   already consolidated sessions) in Account, Memory settings. That screen also
@@ -73,10 +74,10 @@ image, memory stays off and nothing changes.
   boundary markers, and degrade silently if the memory server is unavailable or
   has no data yet.
 - Claude, Codex, agy (Gemini), and ACP providers (when the provider supports HTTP
-  MCP) get the memory server. `agy` registers `memory` with `agy mcp add` on
-  non-helper turns, and both `agy` and ACP normalize memory tool calls to
-  `mcp__memory__<tool>` so only the eleven everyday deterministic tools run
-  without a card.
+  MCP) get a per-turn proxy address for the memory server. The proxy reviews each
+  call in every permission mode. CloudBot keeps the memory service bearer on the
+  server side. `agy` registers the gated address with `agy mcp add` on non-helper
+  turns, and both `agy` and ACP normalize memory tool names.
 - Eleven everyday deterministic tools run without a card: `memory_query`,
   `memory_read_page`, `memory_write_page`, `memory_patch_page`,
   `memory_briefing`, `memory_recent`, `memory_feedback`,
@@ -84,7 +85,8 @@ image, memory stays off and nothing changes.
   `memory_read_session_observations`. Any mutation targeting `_rules/` or owner
   `profile/` pages (including `memory_write_pages_batch`), live
   `memory_forget_sweep` calls without `dry_run: true`, `memory_auto_improve`,
-  and `memory_message_send` always ask the owner for approval. Any other tool of
+  and `memory_message_send` always ask for approval, including in YOLO mode.
+  In shared groups, only an owner or admin can approve a protected page change. Any other tool of
   the server (such as `memory_delete_page` or `memory_restore_page`) is reviewed
   like a connector tool. MCP writes carrying secrets, tokens, keys or sensitive
   numbers are refused before saving.

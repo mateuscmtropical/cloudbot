@@ -350,6 +350,15 @@ const appProxy = new AppProxy({
         return checked.addresses;
     },
 });
+
+await appProxy.start();
+const memoryGateAddress = aiMemory === undefined
+    ? undefined
+    : appProxy.register('__cloudbot_ai_memory__', {
+            upstream: new URL(`${aiMemory.serverBaseUrl()}/mcp`),
+            readToken: () => aiMemory.readToken(),
+            allowLoopback: true,
+        });
 // The sign-in of a server with its own page: the owner approves there, and the token goes to the vault, never to the page or the bot.
 const appOAuthFetch = createGuardedFetch(allowedPrivateHosts);
 const appOAuthTokens = new AppOAuthTokens({ secrets: botSecrets, fetchFunction: appOAuthFetch });
@@ -509,16 +518,9 @@ const openaiKeyProxy = codexPath === undefined ? undefined : await startKeyProxy
 if (codexPath !== undefined && chatgptSignIn !== undefined && openaiKeyProxy !== undefined) {
     const signIn = chatgptSignIn;
     const agentOptions = agentUser ? { agentUser, imageRoot: AGENT_TURN_ROOT } : {};
-    const memoryGateAddress = aiMemory === undefined
-        ? undefined
-        : appProxy.register('__cloudbot_ai_memory__', {
-                upstream: new URL(`${aiMemory.serverBaseUrl()}/mcp`),
-                readToken: () => undefined,
-                allowLoopback: true,
-            });
-    const subscriptionEngine = new CodexEngine({ codexPath, codexHomeFor: () => codexHome, loopback, callGates: appProxy, memoryGateAddress, modelCatalogs: providerModelCatalogs, ...agentOptions });
+    const subscriptionEngine = new CodexEngine({ codexPath, codexHomeFor: () => codexHome, loopback, callGates: appProxy, modelCatalogs: providerModelCatalogs, ...agentOptions });
     const keyEngine = new CodexEngine({
-        codexPath, codexHomeFor: () => join(dataDir, 'codex', 'key-home'), loopback, callGates: appProxy, memoryGateAddress, modelCatalogs: providerModelCatalogs, ...agentOptions,
+        codexPath, codexHomeFor: () => join(dataDir, 'codex', 'key-home'), loopback, callGates: appProxy, modelCatalogs: providerModelCatalogs, ...agentOptions,
         apiKeyLogin: PLACEHOLDER_KEY,
         extraConfig: [`openai_base_url="${openaiKeyProxy.url}/v1"`],
         // docker/cloudbot-codex keeps the key sign-in in its own folder, beside the ChatGPT one.
@@ -679,6 +681,7 @@ const chatService: ChatService = new ChatService({
     triggerDeps: createSourceDeps(botSecrets, connectedApps),
     connectedApps,
     aiMemory,
+    ...(memoryGateAddress === undefined ? {} : { openMemoryGate: review => appProxy.openCallGate(memoryGateAddress, review) }),
     memorySettings,
     integrationService,
     browserAllowStore,
@@ -755,7 +758,6 @@ const setup = new SetupConversation({
 chatService.setSetup(setup);
 await telegramBridge.resume(botIds);
 await discordBridge.resume(botIds);
-await appProxy.start();
 await connectedApps.start();
 
 // The browser starts after the gate listens, so it gets the gate's real port. Only a new local browser is started here.
@@ -785,6 +787,7 @@ const memoryProfileClient = aiMemory === undefined
     : new AiMemoryProfileClient({
             aiMemory,
             isGroup: isGroupInstance,
+            fetchFunction: aiMemory.fetchLocal,
         });
 
 const listMainBotsForMemory = async (): Promise<Array<{ id: string; name: string }>> => {
@@ -799,6 +802,7 @@ const memoryMaintenance = aiMemory === undefined
             aiMemory,
             listBots: listMainBotsForMemory,
             settings,
+            fetchFunction: aiMemory.fetchLocal,
             onActionableReport: async (_report, summaryText) => {
                 await pushNotifier.notify({
                     kind: 'done',

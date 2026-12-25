@@ -2,6 +2,7 @@ import type { MemoryProfileEntry, MemoryProfileOverview } from '../../shared/mem
 import type { AiMemoryService } from './AiMemoryService.ts';
 import { resolveMemoryBaseUrl } from './MemoryBriefing.ts';
 import type { MemoryFetchFunction } from './MemoryBriefing.ts';
+import { containsSecretOrSensitiveData } from './memorySecretFilter.ts';
 
 // Server-side loopback HTTP client for inspecting and managing the owner's cross-project profile
 // and profile/_do_not_record.md blocklist. Personal profile learning is disabled in shared groups.
@@ -163,6 +164,10 @@ function normalizeDoNotRecordRules(rawRules: readonly string[]): string[] {
 
         if (byteLength > MAX_DO_NOT_RECORD_RULE_BYTES) {
             throw new MemoryProfileValidationError(`Each blocklist rule must be at most ${String(MAX_DO_NOT_RECORD_RULE_BYTES)} bytes.`);
+        }
+
+        if (containsSecretOrSensitiveData(cleaned)) {
+            throw new MemoryProfileValidationError('Use a description of what to exclude without including a secret or sensitive number.');
         }
 
         if (!seen.has(cleaned)) {

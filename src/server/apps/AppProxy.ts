@@ -406,7 +406,7 @@ class AppProxy {
         const gate = gateKey === undefined ? undefined : this.gates.get(gateKey);
 
         // A path past the key must name an open gate of this server. Anything else is refused, never sent ungated.
-        if (route === undefined || (gateKey !== undefined && gate?.routeKey !== routeKey)) {
+        if (route === undefined || (gateKey !== undefined && gate?.routeKey !== routeKey) || (route.allowLoopback === true && gate === undefined)) {
             sendJsonError(outgoingResponse, NOT_FOUND_STATUS, 'No connected server has this address.');
 
             return;
@@ -487,6 +487,13 @@ class AppProxy {
         } catch {
             // The token is not sent when it cannot be used for this address, such as a changed site or a plain http address.
             sendJsonError(outgoingResponse, BAD_GATEWAY_STATUS, 'The token for this server cannot be used now, so the request was not sent.');
+
+            return;
+        }
+
+        // The turn can close its gate while a request waits for approval or a token.
+        if (gateKey !== undefined && this.gates.get(gateKey) !== gate) {
+            sendJsonError(outgoingResponse, NOT_FOUND_STATUS, 'No connected server has this address.');
 
             return;
         }

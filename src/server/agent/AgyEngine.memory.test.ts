@@ -212,14 +212,15 @@ describe('ai-memory tool normalization and daily auto-allowed review boundary', 
     });
 
     it('wires mcpServers.memory to CLOUDBOT_AI_MEMORY_URL, prompt note, and review', async () => {
+        const address = `http://127.0.0.1:9226/${'a'.repeat(48)}/${'b'.repeat(48)}`;
         const run = await runAgyTurn({
             mcpServers: {
-                [AI_MEMORY_SERVER_NAME]: { type: 'http', url: 'http://127.0.0.1:9226/mcp' },
+                [AI_MEMORY_SERVER_NAME]: { type: 'http', url: address },
             },
         });
 
         expect(run.capturedEnv?.[AI_MEMORY_URL_ENV])
-            .toBe('http://127.0.0.1:9226/mcp');
+            .toBe(address);
         expect(run.capturedStdin)
             .toMatch(/ServerName memory/);
         expect(run.capturedHookReview)

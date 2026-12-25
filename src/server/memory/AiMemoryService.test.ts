@@ -173,6 +173,7 @@ describe('AiMemoryService', () => {
         answer.isUp = true;
         service.start();
         await vi.advanceTimersByTimeAsync(SETTLE_MS);
+        const first = service.readToken();
 
         children[0]?.emit('exit', 1);
         children[0]?.emit('close', 1);
@@ -184,6 +185,8 @@ describe('AiMemoryService', () => {
 
         expect(spawnCalls)
             .toHaveLength(2);
+        expect(first.length === 64 && service.readToken() !== first)
+            .toBe(true);
         expect(service.serverConfig())
             .toEqual({ type: 'http', url: 'http://127.0.0.1:9226/mcp' });
 
