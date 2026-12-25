@@ -5,6 +5,7 @@ import type { PermissionMode } from '../../shared/permissionModes.ts';
 import type { BotProviderSummary, LiveRuntimeSummary, ProviderChoiceSummary, ProviderConnectResponse, SlashCommandSummary } from '../../shared/providerTypes.ts';
 import { shortModelName } from '../../shared/shortModelName.ts';
 import { EFFORT_LEVELS, isClaudeModel, isEffortLevel } from '../models/modelChoices.ts';
+import { ProviderDisconnectError } from '../setup/SetupConversation.ts';
 import type { ModelStore } from '../store/ModelStore.ts';
 import { ConnectedProviders } from './ConnectedProviders.ts';
 import type { ProviderModelCatalogs } from './ProviderModelCatalogs.ts';
@@ -89,6 +90,14 @@ const NO_MODEL_OPTIONS: ProviderErrorResponse = { error: 'This provider does not
 const INVALID_MODEL_CHOICE: ProviderErrorResponse = { error: 'Choose a model from the current provider list.' };
 const INVALID_EFFORT_CHOICE: ProviderErrorResponse = { error: 'Choose an effort offered for the selected model.' };
 const INVALID_PERMISSION_MODE: ProviderErrorResponse = { error: 'Send a JSON body with a mode: ask, auto or yolo.' };
+const DISCONNECT_FAILURES = {
+    setupUnavailable: { status: 409, message: 'Setup is unavailable. Try again in a moment.' },
+    signInInProgress: { status: 409, message: 'Finish this provider\'s sign-in before disconnecting it.' },
+    connectionUnknown: { status: 502, message: 'Could not confirm a connection to remove. Refresh the provider list and try again.' },
+    logoutUnavailable: { status: 502, message: 'This provider cannot sign out safely in the current installation.' },
+    logoutFailed: { status: 502, message: 'The provider CLI could not confirm logout. Check the server log and try again.' },
+    unexpected: { status: 502, message: 'Could not disconnect the provider. Check the server log and try again.' },
+} as const;
 
 // Only the models a provider takes are shown. The claude models belong to Claude, and gemini- models to Gemini.
 function modelFor(provider: ProviderId, chatModel: string | null): string | null {
@@ -221,12 +230,20 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
             const disconnected = await options.providers.disconnect(requested);
 
             if (!disconnected) {
+                console.warn(`Provider disconnect failed for ${requested}: provider busy.`);
+
                 return context.json({ error: 'This provider is busy. Stop its work or wait for it to finish and try again.' }, 409);
             }
 
             return context.json({ ok: true });
-        } catch {
-            return context.json({ error: 'Could not confirm disconnect. Finish any sign-in and retry. Check that the CLI supports logout.' }, 502);
+        } catch (error) {
+            const reason = error instanceof ProviderDisconnectError ? error.reason : 'unexpected';
+            const failure = DISCONNECT_FAILURES[reason];
+
+            // Provider IDs and fixed reasons keep CLI output out of the logs.
+            console.warn(`Provider disconnect failed for ${requested}: ${reason}.`);
+
+            return context.json({ error: failure.message }, failure.status);
         }
     });
 

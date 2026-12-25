@@ -1,11 +1,52 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
+import { describe, expect, it, vi } from 'vitest';
+
+import { AcpEngine } from '../agent/AcpEngine.ts';
 import type { AgentEvent } from '../agent/AgentEvent.ts';
 import type { AgentRunner, TurnRequest } from '../agent/AgentRunner.ts';
 import type { ProviderMethod } from '../setup/SetupConversation.ts';
-import { ACP_PROVIDERS, LOCAL_ACP_ARGS, PLACEHOLDER_KEY, methodRunner, offerAgyModels } from './acpProviders.ts';
+import { Vault } from '../vault/Vault.ts';
+import { ACP_PROVIDERS, LOCAL_ACP_ARGS, PLACEHOLDER_KEY, createAcpProviders, methodRunner, offerAgyModels } from './acpProviders.ts';
 import { CliModelList } from './CliModelList.ts';
 import { ProviderModelCatalogs } from './ProviderModelCatalogs.ts';
+
+describe('Copilot logout', () => {
+    it('uses ACP, refreshes a cached sign-in and accepts an unknown result after successful logout', async () => {
+        using logout = vi.spyOn(AcpEngine.prototype, 'signOut')
+            .mockResolvedValue(undefined);
+        using status = vi.spyOn(AcpEngine.prototype, 'isSignedIn')
+            .mockResolvedValueOnce(true)
+            .mockResolvedValueOnce(undefined);
+        const dataDir = await mkdtemp(join(tmpdir(), 'cloudbot-acp-logout-'));
+
+        try {
+            const providers = await createAcpProviders({
+                agentUser: undefined,
+                vault: new Vault(dataDir),
+                loopback: { grantTurn: vi.fn(), close: () => Promise.resolve() },
+                methodFor: () => Promise.resolve('signIn'),
+                dataDir,
+                localPaths: { copilot: '/fake/copilot' },
+            });
+            const [copilot] = providers.signIns;
+
+            expect(copilot?.id)
+                .toBe('copilot');
+            expect(await copilot?.isSignedIn())
+                .toBe(true);
+            await copilot?.signOut?.();
+            expect(logout)
+                .toHaveBeenCalledOnce();
+            expect(status)
+                .toHaveBeenCalledTimes(2);
+        } finally {
+            await rm(dataDir, { recursive: true, force: true });
+        }
+    });
+});
 
 describe('Grok ACP provider', () => {
     it('starts ACP with updates disabled and Ask permission mode forced', () => {

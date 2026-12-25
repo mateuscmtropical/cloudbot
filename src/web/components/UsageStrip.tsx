@@ -64,12 +64,12 @@ function contextPercentOf(contextUsage: ChatContextUsage | undefined): number | 
     return Math.max(0, roundedPercent);
 }
 
-function ContextStripItem({ percent }: { percent: number }): ReactElement {
+function UsageStripItem({ label, percent }: { label: string; percent: number }): ReactElement {
     return (
         <span className="usage-strip-limit" data-level={usageLevel(percent)}>
-            <span>
-                {'Context '}
-                <span className="usage-strip-percent">{`${String(percent)}%`}</span>
+            <span className="usage-strip-reading">
+                <span className="usage-strip-label">{`${label} `}</span>
+                <span className="usage-strip-percent">{`${percent.toFixed(0)}%`}</span>
             </span>
             <progress className="usage-bar" max={100} value={Math.min(100, percent)} aria-hidden="true" />
         </span>
@@ -88,7 +88,7 @@ function UsageStrip({ botId, isRunning, changeCount, refreshCount = 0, contextUs
                 ? (
                         <>
                             <span className="usage-strip-note">{missing}</span>
-                            {usage !== 'loading' && contextPercent !== undefined ? <ContextStripItem percent={contextPercent} /> : null}
+                            {usage !== 'loading' && contextPercent !== undefined ? <UsageStripItem label="Context" percent={contextPercent} /> : null}
                         </>
                     )
                 : (
@@ -108,16 +108,8 @@ function UsageStrip({ botId, isRunning, changeCount, refreshCount = 0, contextUs
                                     : providerHeading(usage.label, usage.activeModel, usage.activeEffort)}
                             </span>
                             {pickStripLimits(usage.windows)
-                                .map(limit => (
-                                    <span key={limit.label} className="usage-strip-limit" data-level={usageLevel(limit.usedPercent)}>
-                                        <span>
-                                            {`${limit.label} `}
-                                            <span className="usage-strip-percent">{`${limit.usedPercent.toFixed(0)}%`}</span>
-                                        </span>
-                                        <progress className="usage-bar" max={100} value={Math.min(100, limit.usedPercent)} aria-hidden="true" />
-                                    </span>
-                                ))}
-                            {contextPercent === undefined ? null : <ContextStripItem percent={contextPercent} />}
+                                .map(limit => <UsageStripItem key={limit.label} label={limit.label} percent={limit.usedPercent} />)}
+                            {contextPercent === undefined ? null : <UsageStripItem label="Context" percent={contextPercent} />}
                         </>
                     )}
         </button>

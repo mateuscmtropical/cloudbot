@@ -1941,13 +1941,15 @@ setup list again with `provider_connect`.
 
 The owner confirms **Disconnect** in the provider menu. The session and origin
 checks protect `POST /api/providers/disconnect`. In a group only its owner can
-disconnect. The server refuses while the provider has active turns or while a
-login is running. Setup serializes the change with sign-in answers. It deletes
-the provider key from the vault and uses the CLI for subscription logout.
-Claude and Codex use their sign-out helpers. Gemini, Cursor and Grok use the
-logout subcommand. Copilot runs its interactive `/logout` in a terminal.
-Kimi and Mistral use the ACP logout capability. No logout output goes to chat.
-An unconfirmed logout returns an error.
+disconnect. The server refuses while that provider has active turns or a
+sign-in in progress. A pending sign-in for another provider can continue.
+Setup serializes the change with sign-in answers. It deletes the provider key
+from the vault and uses the CLI for subscription logout. Claude and Codex use
+their sign-out helpers. Gemini, Cursor and Grok use the logout subcommand.
+Copilot, Kimi and Mistral use the ACP logout capability. A failed logout or
+a fresh status that still reports a sign-in returns an error. A successful
+logout counts when the fresh status is unavailable. The server logs only
+the provider ID and a fixed reason when disconnect fails.
 
 Setup remembers explicit disconnects across restarts. This also covers free
 OpenCode, which can open a session without signing in. Connecting again removes

@@ -138,6 +138,17 @@ const LOGIN_FAILURES = {
 
 class SetupAnswerError extends Error {}
 
+type ProviderDisconnectFailure = 'setupUnavailable' | 'signInInProgress' | 'connectionUnknown' | 'logoutUnavailable' | 'logoutFailed';
+
+class ProviderDisconnectError extends Error {
+    readonly reason: ProviderDisconnectFailure;
+
+    constructor(reason: ProviderDisconnectFailure) {
+        super(reason);
+        this.reason = reason;
+    }
+}
+
 class SetupConversation {
     private readonly options: SetupConversationOptions;
     private state: SetupState = { step: 'choice' };
@@ -214,8 +225,20 @@ class SetupConversation {
 
     disconnect(provider: ProviderId): Promise<void> {
         return this.serial(async () => {
-            if (this.closed || this.starting || this.disconnected.has(provider) || this.session !== undefined || this.deviceSession !== undefined) {
-                throw new Error('Cannot disconnect during sign-in.');
+            if (this.closed || this.starting) {
+                throw new ProviderDisconnectError('setupUnavailable');
+            }
+
+            const deviceSignIn = this.deviceSession === undefined ? undefined : this.state.signIn;
+            const signingIn = this.session === undefined ? deviceSignIn : 'claude';
+
+            // A login for this provider could write credentials after logout.
+            if (signingIn === provider) {
+                throw new ProviderDisconnectError('signInInProgress');
+            }
+
+            if (this.disconnected.has(provider)) {
+                throw new ProviderDisconnectError('connectionUnknown');
             }
 
             const login = this.signInById(provider);
@@ -227,19 +250,23 @@ class SetupConversation {
                 : await login?.isSignedIn();
 
             if (!hasKey && signedIn !== true) {
-                throw new Error('No confirmed connection to remove.');
+                throw new ProviderDisconnectError('connectionUnknown');
             }
 
             if (provider !== 'opencode' && (signedIn === true || method === 'signIn')) {
                 const logout = provider === 'claude' ? this.options.signOut : login?.signOut;
 
                 if (logout === undefined) {
-                    throw new Error('No isolated logout is available.');
+                    throw new ProviderDisconnectError('logoutUnavailable');
                 }
 
-                await logout();
+                try {
+                    await logout();
+                } catch {
+                    throw new ProviderDisconnectError('logoutFailed');
+                }
             } else if (signedIn === undefined && login !== undefined && method === undefined && provider !== 'opencode') {
-                throw new Error('Could not determine the sign-in method.');
+                throw new ProviderDisconnectError('connectionUnknown');
             }
 
             if (hasKey) {
@@ -259,6 +286,13 @@ class SetupConversation {
             const otherProvider = otherClaude ? 'claude' : await this.firstSignedInId();
 
             if (otherProvider === undefined) {
+                if (signingIn !== undefined) {
+                    delete this.state.ready;
+                    await this.persist();
+
+                    return;
+                }
+
                 await this.retireActive();
                 this.state = { step: 'choice' };
                 await this.askMode();
@@ -338,14 +372,15 @@ class SetupConversation {
                 return;
             }
 
+            this.cancelSessions();
+            await this.retireActive();
+
             if (this.state.ready !== true) {
                 await this.askMode();
 
                 return;
             }
 
-            this.cancelSessions();
-            await this.retireActive();
             this.state = { ...this.kept(), step: 'done' };
 
             if (providerId !== undefined && this.isKnownProvider(providerId)) {
@@ -1158,5 +1193,5 @@ class SetupConversation {
     }
 }
 
-export { SetupConversation, SetupAnswerError, API_KEY_NAME };
+export { SetupConversation, SetupAnswerError, ProviderDisconnectError, API_KEY_NAME };
 export type { DeviceSignInLink, DeviceSignInResult, DeviceSignInSession, ProviderApiKey, ProviderApiKeyVariant, ProviderMethod, ProviderSignIn, SetupMode, SetupAction, SetupConversationOptions };

@@ -34,11 +34,6 @@ case "$mode" in
 esac
 
 case "$provider:$action" in
-    # Copilot has an interactive /logout. The server checks a new session after the terminal closes.
-    copilot:logout)
-        cd "$HOME"
-        exec /usr/bin/timeout -k 3 12 /usr/bin/script -qefc 'exec /usr/local/bin/copilot -i /logout' /dev/null
-        ;;
     gemini:logout) exec /usr/local/bin/agy logout ;;
     cursor:logout) exec /usr/local/bin/cursor-agent logout ;;
     grok:logout) exec /usr/local/bin/grok logout ;;

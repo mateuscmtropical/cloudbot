@@ -22,7 +22,8 @@ All notable changes to this project are listed here. The format follows
 ### Added
 
 - The provider menu now asks for confirmation before disconnecting a provider for every bot. It shows which chats need a connection and which work settings follow the chat.
-- On phones the usage line now spans the plus and voice buttons. It has larger text and bars.
+- Copilot disconnects through ACP. An unfinished sign-in for another provider can continue during disconnect. After the CLI confirms logout, CloudBot removes the saved key and records the disconnect even when a fresh status check is unavailable.
+- The usage line spans the plus and voice buttons at every screen width. It has larger text and bars.
 
 - You can now send attached files (such as a video or image) without typing any text. The composer enables Send as soon as an upload is ready, the server accepts empty text when pending uploads exist and passes the attachment list to every provider engine, and the message list renders the file cards without an empty text bubble.
 - Unsent text typed in the message box is now saved per chat and thread in browser storage, so leaving the screen, switching chats or reloading the app keeps the draft until it is sent.

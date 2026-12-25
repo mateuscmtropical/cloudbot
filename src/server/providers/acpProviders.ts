@@ -535,7 +535,7 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                     });
 
             const signOut = async (): Promise<void> => {
-                if (spec.id === 'kimi' || spec.id === 'mistral') {
+                if (spec.id === 'copilot' || spec.id === 'kimi' || spec.id === 'mistral') {
                     if (signInEngine === undefined) {
                         throw new Error('Missing ACP engine.');
                     }
@@ -546,8 +546,9 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                 }
 
                 forget.get(spec.id)?.();
-                if (await isSignedIn() !== false) {
-                    throw new Error('The CLI did not confirm sign-out.');
+                // A successful logout stands when the follow-up check cannot open a session.
+                if (await isSignedIn() === true) {
+                    throw new Error('The CLI still reports a sign-in.');
                 }
             };
 

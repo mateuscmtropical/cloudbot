@@ -9,12 +9,12 @@ import type { SpawnFunction } from '../agent/ClaudeCliEngine.ts';
 import { PROVIDER_AGENT_WRAPPER, wrapperAgentLaunch } from '../agent/codexAgentLaunch.ts';
 import { runCliLogout } from './runCliLogout.ts';
 
-function fakeSpawn(code: number): Mock<SpawnFunction> {
+function fakeSpawn(code: number | null, signal?: NodeJS.Signals): Mock<SpawnFunction> {
     return vi.fn<SpawnFunction>(() => {
         const child = new EventEmitter();
 
         queueMicrotask(() => {
-            child.emit('close', code);
+            child.emit('close', code, signal);
         });
 
         return child as ChildProcess;
@@ -22,15 +22,22 @@ function fakeSpawn(code: number): Mock<SpawnFunction> {
 }
 
 describe('runCliLogout', () => {
-    it.each(['gemini', 'grok', 'cursor', 'copilot'] as const)('runs only the fixed %s logout as the bot', async (provider) => {
+    it.each(['gemini', 'grok', 'cursor'] as const)('runs only the fixed %s logout as the bot', async (provider) => {
         const run = fakeSpawn(0);
         const launch = wrapperAgentLaunch('bot', PROVIDER_AGENT_WRAPPER, run);
 
         await runCliLogout(provider, PROVIDER_AGENT_WRAPPER, '/unused', launch);
         expect(run)
             .toHaveBeenCalledWith('/usr/bin/sudo', ['-n', '-u', 'bot', '--', PROVIDER_AGENT_WRAPPER, provider, 'logout'], expect.objectContaining({
-                stdio: [provider === 'copilot' ? 'pipe' : 'ignore', 'ignore', 'ignore'],
+                stdio: ['ignore', 'ignore', 'ignore'],
             }));
+    });
+
+    it('rejects a timeout exit or kill signal', async () => {
+        await expect(runCliLogout('cursor', '/fake', '/isolated', undefined, fakeSpawn(124)))
+            .rejects.toThrow('Logout failed.');
+        await expect(runCliLogout('cursor', '/fake', '/isolated', undefined, fakeSpawn(null, 'SIGKILL')))
+            .rejects.toThrow('Logout failed.');
     });
 
     it('uses only the local provider home and rejects a failed logout', async () => {

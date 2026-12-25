@@ -1741,6 +1741,7 @@ button.list-row {
 }
 
 .conversation {
+    --composer-inset: calc(2 * var(--space-3));
     position: relative;
     display: flex;
     flex: 1;
@@ -2723,66 +2724,38 @@ button.list-row {
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    margin: 12px 24px 20px;
+    margin: 12px var(--composer-inset) 20px;
     padding: 0;
 }
 
 /* The plan usage takes the place of the space under the message box. */
+.conversation:has(> .usage-strip) {
+    container-type: inline-size;
+}
+
 .conversation:has(> .usage-strip) > .composer {
     margin-bottom: var(--space-1);
 }
 
-/* One line on narrow phones too, down to 360px, with compact spacing and font size. */
 .usage-strip {
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
-    align-self: center;
-    justify-content: center;
-    column-gap: var(--space-4);
-    max-width: calc(100% - 2 * var(--space-3));
+    align-self: stretch;
+    justify-content: space-between;
+    gap: var(--space-1);
+    min-width: 0;
     min-height: 32px;
-    margin: 0 var(--space-3) var(--space-2);
-    padding: var(--space-1) var(--space-3);
+    margin: 0 var(--composer-inset) var(--space-2);
+    padding: var(--space-1) 0;
     border: 0;
     border-radius: var(--space-3);
     background: transparent;
     color: var(--color-text-muted);
     font: inherit;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     line-height: 1.3;
     cursor: pointer;
-}
-
-@media (max-width: 720px) {
-    .usage-strip {
-        align-self: stretch;
-        justify-content: space-between;
-        column-gap: var(--space-1);
-        margin-inline: var(--space-3);
-        padding-inline: 0;
-        font-size: clamp(0.65625rem, 2.92vw, 0.8125rem);
-        letter-spacing: -0.015em;
-    }
-
-    .usage-strip-effort,
-    .usage-strip-brand {
-        display: none;
-    }
-
-    .usage-strip .usage-strip-limit {
-        max-width: 23%;
-        min-width: 0;
-    }
-
-    .usage-strip-limit > span {
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    .usage-strip .usage-strip-limit .usage-bar {
-        height: var(--space-1);
-    }
 }
 
 @media (hover: hover) {
@@ -2796,8 +2769,8 @@ button.list-row {
 }
 
 .usage-strip-provider,
-.usage-strip-note {
-    flex: 0 1 auto;
+.usage-strip-note,
+.usage-strip-label {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2805,26 +2778,56 @@ button.list-row {
 }
 
 .usage-strip-provider {
+    flex-shrink: 3;
     color: var(--color-text);
     font-weight: 600;
 }
 
 .usage-strip-limit {
     display: flex;
-    flex: 0 0 auto;
     flex-direction: column;
     gap: 3px;
+    min-width: 0;
+}
+
+.usage-strip-reading {
+    display: flex;
+    gap: calc(var(--space-1) / 2);
     white-space: nowrap;
 }
 
 .usage-strip-percent {
+    flex: none;
     color: var(--color-text);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
 }
 
 .usage-strip .usage-bar {
-    height: 3px;
+    contain: inline-size;
+    height: var(--space-1);
+}
+
+@container (max-width: 440px) {
+    .usage-strip {
+        gap: calc(var(--space-1) / 2);
+        letter-spacing: -0.035em;
+    }
+
+    .usage-strip-effort,
+    .usage-strip-brand {
+        display: none;
+    }
+}
+
+@container (max-width: 405px) {
+    .usage-strip {
+        font-size: 0.75rem;
+    }
+
+    .usage-strip-reading {
+        gap: calc(var(--space-1) / 4);
+    }
 }
 
 .composer-field {
@@ -2989,8 +2992,12 @@ button.list-row {
         padding: 72px 12px 16px;
     }
 
+    .conversation {
+        --composer-inset: var(--space-3);
+    }
+
     .composer {
-        margin: 8px 12px 12px;
+        margin-block: var(--space-2) var(--space-3);
     }
 
     .message-user .text-message {

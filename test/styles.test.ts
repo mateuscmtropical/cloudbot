@@ -14,17 +14,13 @@ describe('web stylesheet layout rules', () => {
             .toBe(openCount);
     });
 
-    it('keeps the usage strip on one line across the composer on narrow screens', () => {
+    it('uses the composer insets for a single usage row at every width', () => {
         expect(stylesheet)
-            .toMatch(/\.usage-strip\s*\{[^}]*flex-wrap:\s*nowrap;/);
+            .toMatch(/\.composer\s*\{[^}]*margin:[^;]*var\(--composer-inset\);?/);
         expect(stylesheet)
-            .toMatch(/@media\s*\(max-width:\s*720px\)\s*\{\s*\.usage-strip\s*\{[^}]*align-self:\s*stretch;[^}]*margin-inline:\s*var\(--space-3\);[^}]*padding-inline:\s*0;/);
+            .toMatch(/\.usage-strip\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*align-self:\s*stretch;[^}]*margin:\s*0\s+var\(--composer-inset\)/);
         expect(stylesheet)
-            .toMatch(/\.usage-strip\s*\{[^}]*font-size:\s*clamp\(0\.65625rem, 2\.92vw, 0\.8125rem\);/);
-        expect(stylesheet)
-            .toMatch(/\.usage-strip-limit \.usage-bar\s*\{[^}]*height:\s*var\(--space-1\);/);
-        expect(stylesheet)
-            .toMatch(/\.usage-strip-limit\s*\{[^}]*flex:\s*0\s+0\s+auto;/);
+            .toMatch(/\.usage-strip-reading\s*\{[^}]*white-space:\s*nowrap;/);
     });
 
     it('animates the bot list floating bubbles with staggered open and close delays and respects reduced motion', () => {

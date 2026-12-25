@@ -156,13 +156,14 @@ becomes a card for you.
   switch it by asking the bot. The next message starts a new conversation on
   the new provider.
 - In the provider list, choose **Disconnect** and confirm to sign out for all
-  bots and remove any saved key. Finish or stop active work first. Reconnect
-  or pick a different provider for chats that used it. Work settings follow
-  the chat and individual routines use the routines default until you reconnect.
+  bots and remove any saved key. Finish or stop work on that provider first.
+  A sign-in for another provider can continue. Reconnect or pick a different
+  provider for chats that used it. Work settings follow the chat and individual
+  routines use the routines default until you reconnect.
   Free OpenCode has no account to sign out of. Disconnect turns it off until
   you choose it again. Local Claude subscription logout is unavailable on macOS.
-- On phones, the usage line spans the message box controls. Tap it for the
-  provider name, effort and full plan details.
+- The usage line spans the message box controls at every screen width. Open
+  it for the provider name, effort and full plan details.
 - A subscription sign-in happens on the provider's own page. The CLI keeps the
   credentials in the agent user's home. CloudBot does not read, copy or store
   them.

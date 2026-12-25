@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PermissionMode } from '../../shared/permissionModes.ts';
 import type { BotProviderSummary, ProviderChoiceSummary } from '../../shared/providerTypes.ts';
 import type { EffortChoices, ModelChoices } from '../models/modelChoices.ts';
+import { ProviderDisconnectError } from '../setup/SetupConversation.ts';
 import { createProviderRoutes, modelFor } from './createProviderRoutes.ts';
 import { ProviderModelCatalogs } from './ProviderModelCatalogs.ts';
 import type { ProviderModelChoice } from '../store/ModelStore.ts';
@@ -74,9 +75,12 @@ function putJson(body: unknown): RequestInit {
 
 describe('provider routes', () => {
     it('checks disconnect targets and keeps CLI errors private', async () => {
+        using warn = vi.spyOn(console, 'warn')
+            .mockImplementation(() => undefined);
         const { request, dependencies } = createTestApp(['claude']);
         const disconnect = vi.fn<() => Promise<boolean>>()
             .mockResolvedValueOnce(false)
+            .mockRejectedValueOnce(new ProviderDisconnectError('signInInProgress'))
             .mockRejectedValueOnce(new Error('private'))
             .mockResolvedValue(true);
         const send = (provider: string): Response | Promise<Response> => request('/api/providers/disconnect', { ...putJson({ provider }), method: 'POST' });
@@ -86,6 +90,12 @@ describe('provider routes', () => {
             .toBe(400);
         expect((await send('claude')).status)
             .toBe(409);
+        const signingIn = await send('claude');
+
+        expect(signingIn.status)
+            .toBe(409);
+        expect(await signingIn.json())
+            .toEqual({ error: 'Finish this provider\'s sign-in before disconnecting it.' });
         const failed = await send('claude');
 
         expect(failed.status)
@@ -95,7 +105,13 @@ describe('provider routes', () => {
         expect((await send('claude')).status)
             .toBe(200);
         expect(disconnect)
-            .toHaveBeenCalledTimes(3);
+            .toHaveBeenCalledTimes(4);
+        expect(warn.mock.calls)
+            .toEqual([
+                ['Provider disconnect failed for claude: provider busy.'],
+                ['Provider disconnect failed for claude: signInInProgress.'],
+                ['Provider disconnect failed for claude: unexpected.'],
+            ]);
     });
 
     it('does not run a usage CLI for a disconnected chat', async () => {
