@@ -1579,12 +1579,28 @@ function App(): ReactElement {
         setIsBotProfileOpen(isOpen);
     }, []);
 
+    const openAccountPanel = useCallback(() => {
+        setIsBotListOpen(false);
+        setIsConnectAppsOpen(false);
+        setIsPeopleOpen(false);
+        setIsBotProfileOpen(false);
+        setIsAccountOpen(true);
+    }, []);
+    const closeAccountToBotList = useCallback(() => {
+        setIsAccountOpen(false);
+        setIsBotListOpen(true);
+    }, []);
+    const isTopLevelAccountOpen = isAccountOpen && !isActionLogOpen && !isAppUpdateOpen && !isUsageOpen && !isPeopleOpen && !isConnectAppsOpen;
+
     useSwipeMenu({
         isListOpen: isBotListOpen,
         setIsListOpen: setIsBotListOpen,
         isDetailsOpen: isBotProfileOpen,
         setIsDetailsOpen: setIsBotDetailsOpen,
         canOpenDetails: selectedBot !== undefined && selectedChannelId === undefined && !isPeopleOpen && !isAccountOpen && !isConnectAppsOpen,
+        onOpenAccount: openAccountPanel,
+        isAccountOpen: isTopLevelAccountOpen,
+        onCloseAccountToList: closeAccountToBotList,
     });
 
     const visibleMessages = useMemo(() => {

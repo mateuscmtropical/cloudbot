@@ -237,4 +237,89 @@ describe('useSwipeMenu', () => {
         expect(spies.setIsListOpen)
             .toHaveBeenCalledWith(true);
     });
+
+    it('opens Account on a right swipe across the bot list body, and returns to the list on a left swipe from Account', () => {
+        const onOpenAccount = vi.fn();
+        const onCloseAccountToList = vi.fn();
+        const list = document.createElement('aside');
+        const row = document.createElement('div');
+
+        list.className = 'bot-list';
+        list.append(row);
+        document.body.append(list);
+
+        renderPanels({ isListOpen: true, onOpenAccount });
+
+        // Starting inside the bot list away from the left system-back edge opens Account and leans the list during drag.
+        const start = touchEvent('touchstart', 60);
+        const move = touchMoveEvent(150);
+        const end = touchEvent('touchend', 180);
+
+        row.dispatchEvent(start);
+        row.dispatchEvent(move);
+        expect(list.style.transform)
+            .toBe('translateX(36px)');
+        row.dispatchEvent(end);
+
+        expect(list.style.transform)
+            .toBe('');
+        expect(onOpenAccount)
+            .toHaveBeenCalledTimes(1);
+
+        cleanup();
+        renderPanels({ isListOpen: false, isAccountOpen: true, onCloseAccountToList });
+
+        swipeLeftOn(addParagraph());
+        expect(onCloseAccountToList)
+            .toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores right swipes that start in the Android system-back edge zone or outside the bot list', () => {
+        const onOpenAccount = vi.fn();
+        const list = document.createElement('aside');
+        const row = document.createElement('div');
+        const scrim = document.createElement('div');
+
+        list.className = 'bot-list';
+        list.append(row);
+        document.body.append(list, scrim);
+
+        renderPanels({ isListOpen: true, onOpenAccount });
+
+        // Near the left edge (< 32 px): reserved for Android system back gesture.
+        swipeOn(row, 12, 160);
+        // Outside the bot list drawer (on the scrim): should not open Account.
+        swipeOn(scrim, 80, 200);
+
+        expect(onOpenAccount)
+            .not.toHaveBeenCalled();
+    });
+
+    it('does not open Account when a vertical scroll drifts sideways', () => {
+        const onOpenAccount = vi.fn();
+        const list = document.createElement('aside');
+        const row = document.createElement('div');
+
+        list.className = 'bot-list';
+        list.append(row);
+        document.body.append(list);
+
+        renderPanels({ isListOpen: true, onOpenAccount });
+
+        const start = new Event('touchstart', { bubbles: true });
+        const verticalMove = new Event('touchmove', { bubbles: true });
+        const horizontalEnd = new Event('touchend', { bubbles: true });
+
+        Object.defineProperty(start, 'touches', { value: [{ clientX: 60, clientY: 100 }] });
+        Object.defineProperty(verticalMove, 'touches', { value: [{ clientX: 64, clientY: 140 }] });
+        Object.defineProperty(horizontalEnd, 'touches', { value: [] });
+        Object.defineProperty(horizontalEnd, 'changedTouches', { value: [{ clientX: 200, clientY: 145 }] });
+
+        row.dispatchEvent(start);
+        row.dispatchEvent(verticalMove);
+        row.dispatchEvent(horizontalEnd);
+
+        expect(onOpenAccount)
+            .not.toHaveBeenCalled();
+    });
 });
