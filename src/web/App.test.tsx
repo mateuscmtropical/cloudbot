@@ -82,6 +82,7 @@ function renderedBotName(): string | null | undefined {
 
 afterEach(() => {
     cleanup();
+    window.localStorage.clear();
     vi.restoreAllMocks();
     document.querySelectorAll('[data-tab-icon]')
         .forEach((tabIcon) => {

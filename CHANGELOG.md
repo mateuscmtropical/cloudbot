@@ -21,6 +21,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- Unsent text typed in the message box is now saved per chat and thread in browser storage, so leaving the screen, switching chats or reloading the app keeps the draft until it is sent.
 - On narrow phones, swiping right across the body of the bot list opens Account settings (staying clear of the screen edge back gesture and vertical scroll), and swiping left on Account returns to the bot list.
 - The running subagents card now shows short model names (such as Opus and Sonnet, matching the usage strip) and real effort when known for all running subagents, including subagents resumed across a server restart with `SendMessage`, subagents started without an explicit model, forks, and cross-provider `helper_run` helpers.
 - The usage strip under the message box now also shows the current chat or thread context usage (`Context` label, percentage, and bar) beside plan usage when known, while keeping the full context card in the conversation options sheet. Both the strip and the options sheet measure context against the configured compaction limit for each provider (the smaller of the model's real context window and the configured compaction limit, such as 400k on Claude and ChatGPT). Last known context usage per chat and thread is saved in SQLite settings so it survives a server restart.

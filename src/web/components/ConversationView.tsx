@@ -621,6 +621,7 @@ function ConversationView({
                     )}
             <Composer
                 botName={botName}
+                draftKey={botId}
                 isRunning={isRunning}
                 attachments={attachments}
                 isUploading={isUploading}

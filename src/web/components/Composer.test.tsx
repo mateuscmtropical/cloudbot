@@ -990,3 +990,66 @@ describe('Composer voice input while listening', () => {
             .toBe('Listening. Speak now.');
     });
 });
+
+describe('Composer persisted drafts', () => {
+    afterEach(() => {
+        cleanup();
+        window.localStorage.clear();
+    });
+
+    it('keeps separate drafts per chat and thread, restores after reload, and clears once sent', () => {
+        const onSend = vi.fn();
+        const renderDraftComposer = (botName: string, draftKey: string): ReactElement => (
+            <Composer
+                botName={botName}
+                draftKey={draftKey}
+                isRunning={false}
+                isUploading={false}
+                attachments={[]}
+                onSend={onSend}
+                onStop={vi.fn()}
+                onAttach={vi.fn()}
+                onRemoveAttachment={vi.fn()}
+            />
+        );
+        const view = render(renderDraftComposer('Ana', 'bot-1'));
+
+        fireEvent.change(screen.getByPlaceholderText('Ask Ana...'), { target: { value: 'Main chat note' } });
+
+        // Switching to a thread gives it its own clean draft.
+        view.rerender(renderDraftComposer('Ana', 'thread-1'));
+        expect(screen.getByPlaceholderText<HTMLTextAreaElement>('Ask Ana...').value)
+            .toBe('');
+
+        fireEvent.change(screen.getByPlaceholderText('Ask Ana...'), { target: { value: 'Thread follow-up' } });
+
+        // Returning to the main chat restores its draft.
+        view.rerender(renderDraftComposer('Ana', 'bot-1'));
+        expect(screen.getByPlaceholderText<HTMLTextAreaElement>('Ask Ana...').value)
+            .toBe('Main chat note');
+
+        // Leaving the chat or reloading the app restores the saved draft.
+        view.unmount();
+        render(renderDraftComposer('Ana', 'bot-1'));
+        expect(screen.getByPlaceholderText<HTMLTextAreaElement>('Ask Ana...').value)
+            .toBe('Main chat note');
+
+        // Sending clears the saved draft permanently.
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+        expect(onSend)
+            .toHaveBeenCalledWith('Main chat note');
+        expect(screen.getByPlaceholderText<HTMLTextAreaElement>('Ask Ana...').value)
+            .toBe('');
+
+        cleanup();
+        render(renderDraftComposer('Ana', 'bot-1'));
+        expect(screen.getByPlaceholderText<HTMLTextAreaElement>('Ask Ana...').value)
+            .toBe('');
+
+        // The thread's unsent draft is still intact.
+        cleanup();
+        render(renderDraftComposer('Ana', 'thread-1'));
+        expect(screen.getByPlaceholderText<HTMLTextAreaElement>('Ask Ana...').value)
+            .toBe('Thread follow-up');
+    });
+});

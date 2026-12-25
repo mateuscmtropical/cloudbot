@@ -109,6 +109,7 @@ function ChannelView({ channel, onPost, onStop, onOpenBotList, onEdit }: Channel
             </div>
             <Composer
                 botName={channel?.name ?? ''}
+                draftKey={channel === undefined ? undefined : `channel:${channel.id}`}
                 isRunning={channel?.hasActiveRound === true}
                 attachments={NO_ATTACHMENTS}
                 isUploading={false}
