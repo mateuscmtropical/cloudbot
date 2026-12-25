@@ -279,10 +279,13 @@ describe('useSwipeMenu', () => {
         const list = document.createElement('aside');
         const row = document.createElement('div');
         const scrim = document.createElement('div');
+        const dialog = document.createElement('dialog');
+        const textNode = document.createTextNode('Confirm action');
 
         list.className = 'bot-list';
         list.append(row);
-        document.body.append(list, scrim);
+        dialog.append(textNode);
+        document.body.append(list, scrim, dialog);
 
         renderPanels({ isListOpen: true, onOpenAccount });
 
@@ -290,6 +293,9 @@ describe('useSwipeMenu', () => {
         swipeOn(row, 12, 160);
         // Outside the bot list drawer (on the scrim): should not open Account.
         swipeOn(scrim, 80, 200);
+        // A text node inside a dialog outside the bot list (as on WebKit/iOS Safari) must not open Account.
+        textNode.dispatchEvent(touchEvent('touchstart', 80));
+        textNode.dispatchEvent(touchEvent('touchend', 200));
 
         expect(onOpenAccount)
             .not.toHaveBeenCalled();

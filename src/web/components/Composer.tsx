@@ -233,8 +233,8 @@ function Composer({ botName, draftKey, isRunning, attachments, isUploading, onSe
 
     const trimmedDraft = draft.trim();
     const hasReadyAttachment = attachments.some(attachment => attachment.status === 'ready');
-    const hasAttachment = attachments.length > 0;
-    const hasMessageContent = trimmedDraft.length > 0 || hasAttachment;
+    const hasPendingAttachment = hasReadyAttachment || isUploading;
+    const hasMessageContent = trimmedDraft.length > 0 || hasPendingAttachment;
     // Send waits for uploads in flight, so their files reach this message and not the next one.
     const canSend = (trimmedDraft.length > 0 || hasReadyAttachment) && !isUploading;
     // A message can be sent during a turn. Stop shows only while the draft and attachment tray are empty.

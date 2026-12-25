@@ -517,6 +517,13 @@ describe('ClaudeCliEngine background work', () => {
         expect(events.findLast(event => event.type === 'turn_finished'))
             .toMatchObject({ type: 'turn_finished', contextTokens: 276_000 });
 
+        // A subagent stream_event must not flip isReplying back to true while the main agent is idle.
+        await sayAll([
+            { type: 'stream_event', parent_tool_use_id: 'toolu_sub_1', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'subagent chunk' } } },
+        ]);
+        expect(events.findLast(event => event.type === 'background_work'))
+            .toMatchObject({ type: 'background_work', isReplying: false });
+
         // A main-agent reply started by a CLI-internal cron or task notification without a new init flips isReplying back to true.
         await sayAll([
             { type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-sonnet-5-6', content: [{ type: 'text', text: 'Check.' }] } },

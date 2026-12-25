@@ -24,7 +24,7 @@ const DIRECTION_LOCK_PX = 10;
 const SYSTEM_BOTTOM_EDGE_GUARD_PX = 12;
 const SCROLL_TOLERANCE_PX = 1;
 const START_ZONE_SELECTOR = '.usage-strip, .composer';
-const EXCLUDED_SELECTOR = '[role="dialog"], [role="menu"], [role="listbox"], .popover-menu-popover, .composer-commands, .composer-mentions';
+const EXCLUDED_SELECTOR = '[role="dialog"], [role="menu"], [role="listbox"], .scrim, .popover-menu-scrim, .popover-menu-popover, .composer-commands, .composer-mentions';
 
 function readTouchPoint(touch: Touch | undefined): TouchPoint | undefined {
     if (touch === undefined) {

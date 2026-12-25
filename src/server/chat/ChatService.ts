@@ -1098,8 +1098,8 @@ class ChatService {
     private readonly idleCompactions = new Map<string, IdleCompaction>();
     // Monotonic counter per bot so a cancel during an async provider lookup drops the stale arm attempt.
     private readonly idleCompactionGenerations = new Map<string, number>();
-    // Bots currently running an in-process idle /compact command inside a live persistent CLI session.
-    private readonly liveCompactions = new Set<string>();
+    // Bots with an in-process idle /compact queued or running inside a live persistent CLI session.
+    private readonly liveCompactions = new Map<string, 'queued' | 'active'>();
     // Real context usage of each chat's last main-session turn, keyed by chat or thread id.
     private readonly chatContextUsage = new Map<string, ChatContextUsage>();
     // Serializes chat context persistence writes so older writes never overwrite newer values.
@@ -3236,7 +3236,7 @@ class ChatService {
         const messageText = takesUploads && text.trim().length === 0 && turnUploads.length > 0 ? '' : text;
         // A message of the owner goes into the running turn when its engine can take it, so it does not show as queued. A command
         // may have to wait for the end of the reply, so it shows as queued until it runs.
-        const isForRunningTurn = isQueued && source === 'chat' && !messageText.startsWith('/') && this.turnInboxes.get(botId)?.deliver !== undefined;
+        const isForRunningTurn = isQueued && source === 'chat' && !messageText.startsWith('/') && !this.liveCompactions.has(botId) && this.turnInboxes.get(botId)?.deliver !== undefined;
 
         if (takesUploads) {
             this.pendingUploads.delete(botId);
@@ -4031,6 +4031,10 @@ class ChatService {
             const keepsWork = !endsBackgroundWork && (isReplyOver || this.turnInboxes.get(botId)
                 ?.pauseReply?.() === true);
 
+            if (keepsWork && this.liveCompactions.get(botId) === 'queued') {
+                this.liveCompactions.delete(botId);
+            }
+
             if (!keepsWork) {
                 abortController.abort();
             }
@@ -4501,6 +4505,7 @@ class ChatService {
         }
 
         if (work.isReplying) {
+            turnState.suppressNextReplyNotice = false;
             this.cancelIdleCompaction(botId);
         }
 
@@ -4701,7 +4706,7 @@ class ChatService {
         const inbox = this.turnInboxes.get(botId);
         const nextTurn = (this.queuedTurns.get(botId) ?? []).find(isWaitingMessage);
 
-        if (inbox?.deliver === undefined || nextTurn === undefined) {
+        if (inbox?.deliver === undefined || nextTurn === undefined || this.liveCompactions.has(botId)) {
             return;
         }
 
@@ -5780,10 +5785,18 @@ class ChatService {
             return;
         }
 
-        this.liveCompactions.add(botId);
+        this.liveCompactions.set(botId, 'queued');
 
         try {
-            const isTaken = await deliver({ text: LIVE_COMPACT_COMMAND, startsReply: true });
+            const isTaken = await deliver({
+                text: LIVE_COMPACT_COMMAND,
+                startsReply: true,
+                onRead: () => {
+                    if (this.liveCompactions.has(botId)) {
+                        this.liveCompactions.set(botId, 'active');
+                    }
+                },
+            });
 
             if (!isTaken) {
                 this.liveCompactions.delete(botId);
@@ -6235,15 +6248,18 @@ class ChatService {
 
                 // Only the main session's context counts for the idle compaction and context meter. A side session has its own.
                 if (agentEvent.type === 'turn_finished' && !turnContext.isSideSession) {
-                    if (this.liveCompactions.delete(botId)) {
+                    if (this.liveCompactions.get(botId) === 'active') {
+                        this.liveCompactions.delete(botId);
                         turnState.contextTokens = undefined;
-                        turnState.suppressNextReplyNotice = true;
+                        turnState.suppressNextReplyNotice = this.backgroundWork.get(botId)?.isReplying === true;
                         this.clearChatContextUsage(botId);
                         this.memoryReminders.recordCompactionOrRestart(botId);
 
                         if (this.backgroundWork.has(botId)) {
                             this.publishWorkState(botId);
                         }
+
+                        void this.deliverWaitingMessages(botId);
 
                         continue;
                     }
@@ -6268,22 +6284,24 @@ class ChatService {
                 }
 
                 // Only a rejected limit means wait. A warning or an allowed status does not stop the turn.
-                if (agentEvent.type === 'rate_limit' && agentEvent.status === 'rejected') {
+                if (agentEvent.type === 'rate_limit' && agentEvent.status === 'rejected' && this.liveCompactions.get(botId) !== 'active') {
                     turnState.isRejectedByLimit = true;
                     turnState.rejectedResetsAt = agentEvent.resetsAt ?? turnState.rejectedResetsAt;
+                }
+
+                if (agentEvent.type === 'turn_error' && this.liveCompactions.get(botId) === 'active') {
+                    this.liveCompactions.delete(botId);
+                    turnState.suppressNextReplyNotice = this.backgroundWork.get(botId)?.isReplying === true;
+                    console.error('Could not compact the session of a bot.', new Error(agentEvent.message));
+                    void this.deliverWaitingMessages(botId);
+
+                    continue;
                 }
 
                 // A limit error is waited on, with or without a rejected event before it. It is never held back for a fresh session.
                 // The reset time of the rejected event wins over the one the runner copies onto the error.
                 if (agentEvent.type === 'turn_error' && (turnState.isRejectedByLimit || agentEvent.isUsageLimit)) {
                     turnState.limit = { resetsAt: turnState.rejectedResetsAt ?? agentEvent.resetsAt };
-                }
-
-                if (agentEvent.type === 'turn_error' && this.liveCompactions.delete(botId)) {
-                    turnState.suppressNextReplyNotice = true;
-                    console.error('Could not compact the session of a bot.', new Error(agentEvent.message));
-
-                    continue;
                 }
 
                 if (isResumeAttempt && !hasSession && agentEvent.type === 'turn_error' && turnState.limit === undefined) {
@@ -6309,7 +6327,7 @@ class ChatService {
                     this.takeBackgroundWork(botId, { ...agentEvent, isReplying }, turnState, turnContext.source, turnContext.isSideSession);
                 }
 
-                if (this.liveCompactions.has(botId) && (agentEvent.type === 'text' || agentEvent.type === 'text_delta')) {
+                if (this.liveCompactions.get(botId) === 'active' && (agentEvent.type === 'text' || agentEvent.type === 'text_delta')) {
                     continue;
                 }
 

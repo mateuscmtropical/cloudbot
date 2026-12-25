@@ -107,6 +107,9 @@ interface CliCommandLifecycleMessage {
 
 interface CliStreamEventMessage {
     type: 'stream_event';
+    // Present on subagent stream events. Null or omitted for the main agent.
+    parent_tool_use_id?: string | null | undefined;
+    agent_id?: string | undefined;
     event: { type: 'content_block_delta'; delta: { type: 'text_delta'; text: string } | { type: 'other' } } | { type: 'other' };
 }
 

@@ -42,6 +42,7 @@ function Harness({ isEnabled = true, onOpen }: { isEnabled?: boolean; onOpen: ()
                 <p>Message one</p>
             </div>
             <div className="composer">
+                <button type="button" className="scrim popover-menu-scrim" aria-label="Close" />
                 <textarea className="composer-input" defaultValue="hello world" />
                 <button type="button" className="send-button">Send</button>
             </div>
@@ -168,6 +169,23 @@ describe('useUsageSwipeUp', () => {
 
         expect(onOpen)
             .not.toHaveBeenCalled();
+    });
+
+    it('ignores swipes on a popover scrim rendered inside the composer', () => {
+        const onOpen = vi.fn();
+        const { container } = render(<Harness onOpen={onOpen} />);
+        const scrim = container.querySelector('.popover-menu-scrim');
+
+        if (scrim === null) {
+            throw new Error('Scrim missing');
+        }
+
+        const endEvent = swipe(scrim, 180, 300, 180, 180);
+
+        expect(onOpen)
+            .not.toHaveBeenCalled();
+        expect(endEvent.defaultPrevented)
+            .toBe(false);
     });
 
     it('does nothing when disabled', () => {

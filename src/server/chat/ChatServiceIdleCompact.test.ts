@@ -79,7 +79,7 @@ class IdleRunner implements AgentRunner {
     }
 }
 
-function createLiveRunner(): { runner: AgentRunner; delivered: TurnMessage[]; pushEvent: (event: AgentEvent) => void; close: () => void } {
+function createLiveRunner(options: { deferOnRead?: boolean } = {}): { runner: AgentRunner; delivered: TurnMessage[]; pushEvent: (event: AgentEvent) => void; close: () => void } {
     const delivered: TurnMessage[] = [];
     const queuedEvents: AgentEvent[] = [];
     let wake: (() => void) | undefined;
@@ -123,7 +123,10 @@ function createLiveRunner(): { runner: AgentRunner; delivered: TurnMessage[]; pu
                 inbox.takesCommands = true;
                 inbox.deliver = (message: TurnMessage): boolean => {
                     delivered.push(message);
-                    message.onRead?.();
+
+                    if (options.deferOnRead !== true) {
+                        message.onRead?.();
+                    }
 
                     return true;
                 };
@@ -431,6 +434,173 @@ describe('ChatService idle compaction', () => {
 
         expect(storedTexts)
             .not.toContain('Compaction refused');
+
+        const ended = waitForTurnEnd(service, bot.id);
+
+        live.close();
+        await ended;
+    });
+
+    it('keeps notifications and later idle compaction working after a live compact that never flips isReplying', async () => {
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const subagent = { id: 'sub-1', description: 'Long research', startedAt: 1, isInBackground: true };
+        const live = createLiveRunner();
+        const notices: string[] = [];
+        const service = new ChatService({
+            botStore,
+            messageStore,
+            runner: live.runner,
+            dataDir,
+            notifyOwner: (notice) => {
+                notices.push(notice.body);
+            },
+        });
+
+        services.push(service);
+        await service.sendMessage(bot.id, 'Start working');
+
+        live.pushEvent({ type: 'session', sessionId: 'session-live' });
+        live.pushEvent({ type: 'text', text: 'First reply.' });
+        live.pushEvent({ type: 'turn_finished', contextTokens: 276_000, contextWindow: 400_000 });
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: false });
+
+        await vi.waitFor(() => {
+            expect(notices)
+                .toHaveLength(1);
+        });
+
+        await vi.advanceTimersByTimeAsync(COMPACT_DELAY_MS);
+        expect(live.delivered)
+            .toHaveLength(1);
+
+        // Claude CLI /compact can emit compact_boundary + result without flipping isReplying to true.
+        live.pushEvent({ type: 'turn_finished' });
+
+        await vi.waitFor(() => {
+            expect(service.readTurnState(bot.id).contextUsage)
+                .toBeUndefined();
+        });
+
+        // A later real reply must still notify the owner and arm idle compaction again.
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: true });
+        live.pushEvent({ type: 'text', text: 'Real update.' });
+        live.pushEvent({ type: 'turn_finished', contextTokens: 120_000, contextWindow: 400_000 });
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: false });
+
+        await vi.waitFor(() => {
+            expect(notices)
+                .toHaveLength(2);
+        });
+
+        await vi.advanceTimersByTimeAsync(COMPACT_DELAY_MS);
+        expect(live.delivered)
+            .toHaveLength(2);
+
+        const ended = waitForTurnEnd(service, bot.id);
+
+        live.close();
+        await ended;
+    });
+
+    it('does not trigger a usage-limit wait on the chat turn when silent live compaction hits a limit', async () => {
+        const consoleError = vi.spyOn(console, 'error')
+            .mockImplementation(() => undefined);
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const subagent = { id: 'sub-1', description: 'Long research', startedAt: 1, isInBackground: true };
+        const live = createLiveRunner();
+        const service = new ChatService({ botStore, messageStore, runner: live.runner, dataDir });
+
+        services.push(service);
+        await service.sendMessage(bot.id, 'Start working');
+
+        live.pushEvent({ type: 'session', sessionId: 'session-live' });
+        live.pushEvent({ type: 'text', text: 'Working.' });
+        live.pushEvent({ type: 'turn_finished', contextTokens: 276_000, contextWindow: 400_000 });
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: false });
+
+        await vi.waitFor(() => {
+            expect(service.readTurnState(bot.id).isRunning)
+                .toBe(false);
+        });
+
+        await vi.advanceTimersByTimeAsync(COMPACT_DELAY_MS);
+        expect(live.delivered)
+            .toHaveLength(1);
+
+        live.pushEvent({ type: 'rate_limit', status: 'rejected', resetsAt: Date.now() + 60_000 });
+        live.pushEvent({ type: 'turn_error', message: 'You hit the limit', isUsageLimit: true, resetsAt: Date.now() + 60_000 });
+
+        await vi.waitFor(() => {
+            expect(consoleError)
+                .toHaveBeenCalledWith('Could not compact the session of a bot.', expect.any(Error));
+        });
+
+        const ended = waitForTurnEnd(service, bot.id);
+
+        live.close();
+        await ended;
+
+        const stored = await messageStore.listByBot(bot.id, { limit: 10 });
+        const storedTexts = stored.map(message => (message.content as { text?: string }).text ?? '');
+
+        expect(storedTexts.some(text => text.includes('usage limit')))
+            .toBe(false);
+    });
+
+    it('preserves an already-starting internal reply ahead of queued /compact and delivers owner messages after /compact finishes', async () => {
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const subagent = { id: 'sub-1', description: 'Long research', startedAt: 1, isInBackground: true };
+        const live = createLiveRunner({ deferOnRead: true });
+        const service = new ChatService({ botStore, messageStore, runner: live.runner, dataDir });
+
+        services.push(service);
+        await service.sendMessage(bot.id, 'Start working');
+
+        live.pushEvent({ type: 'session', sessionId: 'session-live' });
+        live.pushEvent({ type: 'text', text: 'Working.' });
+        live.pushEvent({ type: 'turn_finished', contextTokens: 276_000, contextWindow: 400_000 });
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: false });
+
+        await vi.waitFor(() => {
+            expect(service.readTurnState(bot.id).isRunning)
+                .toBe(false);
+        });
+
+        await vi.advanceTimersByTimeAsync(COMPACT_DELAY_MS);
+        expect(live.delivered)
+            .toHaveLength(1);
+
+        // An internal reply finishes BEFORE /compact's onRead fires: its text must still be saved in chat.
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: true });
+        live.pushEvent({ type: 'text', text: 'Subagent finished.' });
+        live.pushEvent({ type: 'turn_finished', contextTokens: 280_000, contextWindow: 400_000 });
+        live.pushEvent({ type: 'background_work', tasks: [], subagents: [subagent], isReplying: false });
+
+        await vi.waitFor(async () => {
+            const messages = await messageStore.listByBot(bot.id, { limit: 10 });
+            const texts = messages.map(message => (message.content as { text?: string }).text);
+
+            expect(texts)
+                .toContain('Subagent finished.');
+        });
+
+        // Now CLI reads /compact and the owner sends a message while /compact runs.
+        live.delivered[0]?.onRead?.();
+        await service.sendMessage(bot.id, 'Follow up');
+
+        // The owner message waits until /compact ends.
+        expect(live.delivered)
+            .toHaveLength(1);
+
+        live.pushEvent({ type: 'text', text: 'Compacted summary.' });
+        live.pushEvent({ type: 'turn_finished' });
+
+        await vi.waitFor(() => {
+            expect(live.delivered)
+                .toHaveLength(2);
+        });
+        expect(live.delivered[1]?.text)
+            .toContain('Follow up');
 
         const ended = waitForTurnEnd(service, bot.id);
 

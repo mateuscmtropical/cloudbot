@@ -197,14 +197,19 @@ function useSwipeMenu(panels: SwipePanels): void {
         const swipe: SwipeState = { start: undefined, canOpenAccountFromStart: false, isVertical: false, target: undefined, element: null };
 
         const handleTouchStart = (event: TouchEvent): void => {
-            const target = event.target instanceof Element ? event.target : undefined;
+            const target = event.target instanceof Element
+                ? event.target
+                : event.target instanceof Node
+                    ? event.target.parentElement ?? undefined
+                    : undefined;
             const isOwned = target !== undefined && ownsDrag(target);
             const point = event.touches.length === 1 ? readTouchPoint(event.touches[0]) : undefined;
 
             releaseDrag(swipe);
             swipe.start = isOwned ? undefined : point;
             swipe.canOpenAccountFromStart = point !== undefined
-                && target?.closest('.bot-list') !== null
+                && target !== undefined
+                && target.closest('.bot-list') !== null
                 && !isInsideSystemEdge(point.x);
         };
 
