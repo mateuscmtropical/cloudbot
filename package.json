@@ -39,7 +39,7 @@
     "drizzle-orm": "0.45.4",
     "ghost-cursor": "1.4.2",
     "hono": "^4.13.14",
-    "imapflow": "^2.9.1",
+    "imapflow": "^2.12.2",
     "mailparser": "^3.13.0",
     "marked": "^18.1.2",
     "nodemailer": "^10.2.0",
