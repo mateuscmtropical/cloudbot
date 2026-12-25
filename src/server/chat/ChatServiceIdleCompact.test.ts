@@ -452,7 +452,9 @@ describe('ChatService idle compaction', () => {
             runner: live.runner,
             dataDir,
             notifyOwner: (notice) => {
-                notices.push(notice.body);
+                notices.push(notice.body ?? '');
+
+                return Promise.resolve();
             },
         });
 
