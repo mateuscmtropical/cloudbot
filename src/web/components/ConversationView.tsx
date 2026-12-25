@@ -32,7 +32,6 @@ import { PersonCredentialsNotice } from './PersonCredentialsNotice.tsx';
 import { BackIcon, MoreIcon } from './icons.tsx';
 import type { MessageActions } from './MessageItem.tsx';
 import { useBackButton } from '../useBackButton.ts';
-import { useUsageSwipeUp } from '../useUsageSwipeUp.ts';
 
 // Within this many pixels of the top, the view asks for the page of older messages.
 const LOAD_OLDER_THRESHOLD_PX = 40;
@@ -182,7 +181,6 @@ function ConversationView({
     mentionNames,
     loadCommands,
 }: ConversationViewProps): ReactElement {
-    const conversationRef = useRef<HTMLElement>(null);
     const messageListRef = useRef<HTMLDivElement>(null);
     const previousBotIdRef = useRef<string | undefined>(undefined);
     const previousOldestSequenceRef = useRef<number | undefined>(undefined);
@@ -212,18 +210,8 @@ function ConversationView({
     useBackButton(isDesktopOpen, closeDesktop);
 
     const [isMenuOpen, setIsMenuOpen] = useState(false);
-    // Goes up when the owner taps or swipes up from the bottom area to open the usage and models sheet.
+    // Goes up when the owner taps the usage under the message box.
     const [usageRequestId, setUsageRequestId] = useState(0);
-    const openUsageSheet = useCallback(() => {
-        setIsMenuOpen(true);
-        setUsageRequestId(requestId => requestId + 1);
-    }, []);
-
-    useUsageSwipeUp({
-        containerRef: conversationRef,
-        isEnabled: bot !== undefined && onOpenSetupChat !== undefined && !isMenuOpen,
-        onOpen: openUsageSheet,
-    });
     // Goes up when the owner picks another provider in the menu.
     const [pickedProviderCount, setPickedProviderCount] = useState(0);
     // Goes up when the owner changes model or effort in the menu so the strip refreshes without flashing.
@@ -478,7 +466,7 @@ function ConversationView({
     }
 
     return (
-        <section ref={conversationRef} className="conversation">
+        <section className="conversation">
             <header className="conversation-header">
                 <RoundButton label="Show bots" onClick={onOpenBotList}><BackIcon /></RoundButton>
                 {isRenaming && bot !== undefined && onRenameBot !== undefined
@@ -656,7 +644,10 @@ function ConversationView({
                             changeCount={providerChangeCount + pickedProviderCount}
                             refreshCount={pickedModelCount}
                             contextUsage={contextUsage}
-                            onOpen={openUsageSheet}
+                            onOpen={() => {
+                                setIsMenuOpen(true);
+                                setUsageRequestId(requestId => requestId + 1);
+                            }}
                         />
                     )}
         </section>
