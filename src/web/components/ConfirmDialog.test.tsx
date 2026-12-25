@@ -78,4 +78,27 @@ describe('ConfirmDialog', () => {
         expect(onCancel)
             .toHaveBeenCalledTimes(1);
     });
+
+    it('uses custom busyLabel and ignores Escape cancellation while busy', () => {
+        const onCancel = vi.fn();
+
+        render(
+            <ConfirmDialog
+                title="Restore backup?"
+                message="Memory restarts."
+                confirmLabel="Restore"
+                busyLabel="Restoring..."
+                isBusy={true}
+                onConfirm={vi.fn()}
+                onCancel={onCancel}
+            />,
+        );
+
+        expect(screen.getByRole('button', { name: 'Restoring...' }))
+            .toBeTruthy();
+
+        fireEvent(screen.getByRole('alertdialog'), new Event('cancel', { cancelable: true }));
+        expect(onCancel)
+            .not.toHaveBeenCalled();
+    });
 });

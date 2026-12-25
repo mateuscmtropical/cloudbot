@@ -18,6 +18,8 @@ import { readPublicBaseUrl } from './access/setupLinkUrl.ts';
 import type { PeopleAdmin } from './people/PeopleAdmin.ts';
 import type { ActionLog } from './logs/ActionLog.ts';
 import { createActionLogRoutes } from './logs/createActionLogRoutes.ts';
+import type { AiMemoryBackupService } from './memory/AiMemoryBackupService.ts';
+import { createMemoryBackupRoutes } from './memory/createMemoryBackupRoutes.ts';
 import { createAppUpdateRoutes } from './people/createAppUpdateRoutes.ts';
 import type { AppUpdater } from './people/createAppUpdateRoutes.ts';
 import { createPeopleRoutes } from './people/createPeopleRoutes.ts';
@@ -107,6 +109,8 @@ interface AppOptions {
     webRoot?: string;
     // What the bots did, for the owner's action log screen. Without it the route is not served.
     actionLog?: ActionLog;
+    // Backup and restore for long-term memory (ai-memory). Served only when ai-memory is active.
+    memoryBackups?: Pick<AiMemoryBackupService, 'overview' | 'createBackup' | 'restoreBackup'> | undefined;
     chatService?: ChatService;
     // The channels the owner can see and post in. Without both stores the channel routes are not served.
     channelStore?: ChannelStore;
@@ -333,6 +337,16 @@ function createApp(options: AppOptions): Hono {
         const actionLogRoutes = createActionLogRoutes({ actionLog: options.actionLog });
 
         app.route('/', actionLogRoutes);
+    }
+
+    if (options.memoryBackups !== undefined) {
+        const memoryBackupRoutes = createMemoryBackupRoutes({
+            backups: options.memoryBackups,
+            readActing,
+            isGroup: options.hubRole === 'group',
+        });
+
+        app.route('/', memoryBackupRoutes);
     }
 
     if (options.appUpdater !== undefined) {

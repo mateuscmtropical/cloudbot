@@ -24,6 +24,11 @@ const lazyActionLogPanel = lazyPanel(async () => {
 
     return panelModule.ActionLogPanel;
 });
+const lazyMemoryBackupPanel = lazyPanel(async () => {
+    const panelModule = await import('./MemoryBackupPanel.tsx');
+
+    return panelModule.MemoryBackupPanel;
+});
 const lazyAppUpdatePanel = lazyPanel(async () => {
     const panelModule = await import('./AppUpdatePanel.tsx');
 
@@ -58,6 +63,10 @@ function ActionLogPanel(props: ComponentProps<typeof lazyActionLogPanel>): React
     return <Suspense fallback={LOADING}>{createElement(lazyActionLogPanel, props)}</Suspense>;
 }
 
+function MemoryBackupPanel(props: ComponentProps<typeof lazyMemoryBackupPanel>): ReactElement {
+    return <Suspense fallback={LOADING}>{createElement(lazyMemoryBackupPanel, props)}</Suspense>;
+}
+
 function AppUpdatePanel(props: ComponentProps<typeof lazyAppUpdatePanel>): ReactElement {
     return <Suspense fallback={LOADING}>{createElement(lazyAppUpdatePanel, props)}</Suspense>;
 }
@@ -70,4 +79,4 @@ function PeoplePanel(props: ComponentProps<typeof lazyPeoplePanel>): ReactElemen
     return <Suspense fallback={LOADING}>{createElement(lazyPeoplePanel, props)}</Suspense>;
 }
 
-export { AccountPanel, ActionLogPanel, AppUpdatePanel, BotProfilePanel, ConnectAppsPanel, PeoplePanel, UsagePanel };
+export { AccountPanel, ActionLogPanel, AppUpdatePanel, BotProfilePanel, ConnectAppsPanel, MemoryBackupPanel, PeoplePanel, UsagePanel };
