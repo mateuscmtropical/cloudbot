@@ -611,6 +611,7 @@ function ConversationView({
                 ? null
                 : (
                         <BackgroundWorkBar
+                            key={botId}
                             tasks={backgroundTasks}
                             taskItems={backgroundTaskItems}
                             subagents={subagents}

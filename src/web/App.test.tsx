@@ -1946,6 +1946,9 @@ describe('App thinking bubble', () => {
         const subagent = { id: 'a1', description: 'Inspect logs', startedAt: Date.now(), isInBackground: true, model: 'claude-sonnet-5-6', effort: 'high', contextTokens: 5000 };
 
         emit({ type: 'turn', botId: 'bot-1', isRunning: true, subagents: [subagent] });
+        expect(screen.queryByRole('button', { name: 'Stop Inspect logs' }))
+            .toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Show what runs' }));
 
         // Cancel leaves everything running.
         fireEvent.click(screen.getByRole('button', { name: 'Stop Inspect logs' }));
@@ -1990,6 +1993,10 @@ describe('App thinking bubble', () => {
         emit({ type: 'turn', botId: 'bot-1', isRunning: true, subagents: [subagent, { ...subagent, id: 'a2', description: 'Find the files' }], isSameReply: true });
         expect(screen.getByText('2 subagents running'))
             .toBeTruthy();
+        // Starts closed with a compact preview, and opens on tap.
+        expect(screen.queryAllByRole('listitem'))
+            .toEqual([]);
+        fireEvent.click(screen.getByRole('button', { name: 'Show what runs' }));
         expect(screen.getByText('Find the files'))
             .toBeTruthy();
         emit({ type: 'turn', botId: 'bot-1', isRunning: false, subagents: [subagent] });

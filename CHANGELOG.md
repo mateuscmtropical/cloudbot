@@ -103,6 +103,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- The running subagents and background tasks card above the message box now starts closed on page load, on reconnect, on chat switch and whenever new background work starts after earlier work finished.
 - Reopening a chat after heavy tool activity no longer leaves the message list blank until a new message is sent. The chat message endpoint now excludes hidden tool rows and disables HTTP caching, the global event stream flushes headers at once, back-forward cache restores reopen the event stream on `pageshow`, and client auto-paging advances past empty filtered pages.
 - The usage strip under the message box now stays on one line on narrow phones down to 360 px wide, keeping the model, Session, Week, Fable and Context indicators readable without wrapping.
 - In Docker, `agy` started from the bot's shell runs again and Gemini reaches `ai-memory`. `sudo` dropped the two variables they need, so every `agy` call from the shell was still refused.

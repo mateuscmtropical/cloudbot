@@ -14,36 +14,41 @@ describe('BackgroundWorkBar', () => {
             .toBe('');
     });
 
-    it('counts the tasks, lists them, toggles from the whole card, and keeps stop independent', () => {
+    it('starts closed, counts the tasks, toggles from the whole card, and keeps stop independent', () => {
         const onStop = vi.fn();
 
         render(<BackgroundWorkBar tasks={['Build the app', 'Read the logs']} onStop={onStop} />);
         expect(screen.getByRole('status').textContent)
             .toContain('2 tasks in the background');
+        expect(screen.queryAllByRole('listitem'))
+            .toEqual([]);
+        expect(screen.getByText('Build the app, Read the logs'))
+            .toBeDefined();
+        expect(screen.getByRole('button', { name: 'Show what runs' })
+            .getAttribute('aria-expanded'))
+            .toBe('false');
+
+        // Clicking Stop must stop without opening the card.
+        fireEvent.click(screen.getByRole('button', { name: 'Stop the background work' }));
+        expect(onStop)
+            .toHaveBeenCalledTimes(1);
+        expect(screen.queryAllByRole('listitem'))
+            .toEqual([]);
+
+        // Clicking the status text or card body toggles the card open and closed.
+        fireEvent.click(screen.getByRole('status'));
         expect(screen.getAllByRole('listitem')
             .map(line => line.textContent))
             .toEqual(['Build the app', 'Read the logs']);
 
-        // Clicking Stop must stop without toggling the card closed.
-        fireEvent.click(screen.getByRole('button', { name: 'Stop the background work' }));
-        expect(onStop)
-            .toHaveBeenCalledTimes(1);
-        expect(screen.getAllByRole('listitem'))
-            .toHaveLength(2);
-
-        // Clicking the status text or card body toggles the card closed and open.
         fireEvent.click(screen.getByRole('status'));
         expect(screen.queryAllByRole('listitem'))
             .toEqual([]);
         expect(screen.getByText('Build the app, Read the logs'))
             .toBeDefined();
-
-        fireEvent.click(screen.getByText('Build the app, Read the logs'));
-        expect(screen.getAllByRole('listitem'))
-            .toHaveLength(2);
     });
 
-    it('counts the subagents, lists what each one does with its time, and folds the list', () => {
+    it('counts the subagents, lists what each one does with its time after opening, and folds the list', () => {
         vi.useFakeTimers({ now: 100_000 });
 
         const subagents = [
@@ -58,6 +63,10 @@ describe('BackgroundWorkBar', () => {
 
         expect(screen.getByRole('status').textContent)
             .toBe('2 subagents, 1 task');
+        expect(lines())
+            .toEqual([]);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Show what runs' }));
         expect(lines())
             .toEqual(['Read the logs1m 05s', 'Find the files2s', 'Build the app']);
         act(() => {
@@ -75,6 +84,33 @@ describe('BackgroundWorkBar', () => {
         expect(lines())
             .toHaveLength(3);
         vi.useRealTimers();
+    });
+
+    it('stays closed when new subagents arrive, on reconnect updates, and resets to closed after all work finishes', () => {
+        const first = { id: 'a1', description: 'Read the logs', startedAt: 10_000, isInBackground: true };
+        const second = { id: 'a2', description: 'Run tests', startedAt: 20_000, isInBackground: true };
+        const { rerender } = render(<BackgroundWorkBar tasks={[]} subagents={[first]} onStop={vi.fn()} />);
+
+        expect(screen.queryAllByRole('listitem'))
+            .toEqual([]);
+
+        // A new subagent arriving keeps the bar closed.
+        rerender(<BackgroundWorkBar tasks={[]} subagents={[first, second]} onStop={vi.fn()} />);
+        expect(screen.queryAllByRole('listitem'))
+            .toEqual([]);
+
+        // Opening the card, clearing all work, and receiving new work later starts closed again.
+        fireEvent.click(screen.getByRole('button', { name: 'Show what runs' }));
+        expect(screen.getAllByRole('listitem'))
+            .toHaveLength(2);
+
+        rerender(<BackgroundWorkBar tasks={[]} subagents={[]} onStop={vi.fn()} />);
+        rerender(<BackgroundWorkBar tasks={[]} subagents={[second]} onStop={vi.fn()} />);
+        expect(screen.queryAllByRole('listitem'))
+            .toEqual([]);
+        expect(screen.getByRole('button', { name: 'Show what runs' })
+            .getAttribute('aria-expanded'))
+            .toBe('false');
     });
 
     it('offers no Stop of its own for a subagent the reply waits for', () => {
@@ -99,6 +135,7 @@ describe('BackgroundWorkBar', () => {
         ];
 
         render(<BackgroundWorkBar tasks={['Build app']} taskItems={taskItems} subagents={subagents} onStop={onStop} onStopTask={onStopTask} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Show what runs' }));
 
         expect(screen.getByText('Sonnet · high · 12.5k tokens'))
             .toBeTruthy();
@@ -130,6 +167,7 @@ describe('BackgroundWorkBar', () => {
         ];
 
         render(<BackgroundWorkBar tasks={[]} subagents={subagents} onStop={vi.fn()} onStopTask={onStopTask} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Show what runs' }));
 
         expect(screen.getByText('Opus · 274k tokens'))
             .toBeTruthy();
