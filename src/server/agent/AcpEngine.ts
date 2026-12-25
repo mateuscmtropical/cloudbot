@@ -942,7 +942,9 @@ class AcpEngine implements AgentRunner {
                 midTurn = new AcpInbox({ method: midTurnMethod, sessionId, inbox: request.inbox, canImage, call: (method, params) => call(method, params), exited, onNewReply: endReply });
             }
 
-            const prompting = call('session/prompt', { sessionId, prompt: [{ type: 'text', text: `${instructions}${request.prompt}` }, ...images] }, 0);
+            const promptText = `${instructions}${request.prompt}`;
+            const promptBlocks = promptText === '' && images.length > 0 ? images : [{ type: 'text', text: promptText }, ...images];
+            const prompting = call('session/prompt', { sessionId, prompt: promptBlocks }, 0);
 
             midTurn?.open();
             const firstAnswer = await prompting;

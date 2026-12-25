@@ -1272,15 +1272,15 @@ function App(): ReactElement {
         });
         const resultPromise = sendPromise.then((message) => {
             if (message.role === 'assistant') {
-                const localMessage: ChatMessage = {
-                    id: crypto.randomUUID(), botId: chatId, role: 'user',
-                    createdAt: Date.now(), sequence: message.sequence - 0.5,
-                    body: { kind: 'text', text },
-                };
-
                 // Setup input stays in this browser view and is never saved on the server.
                 setChatState((previousState) => {
-                    const withInput = upsertMessage(previousState.messages, localMessage);
+                    const withInput = text.trim() === ''
+                        ? previousState.messages
+                        : upsertMessage(previousState.messages, {
+                                id: crypto.randomUUID(), botId: chatId, role: 'user',
+                                createdAt: Date.now(), sequence: message.sequence - 0.5,
+                                body: { kind: 'text', text },
+                            });
                     const withReminder = upsertMessage(withInput, message);
 
                     return {

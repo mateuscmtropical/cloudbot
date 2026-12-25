@@ -232,10 +232,13 @@ function Composer({ botName, draftKey, isRunning, attachments, isUploading, onSe
     }, [canDrop, onAttach]);
 
     const trimmedDraft = draft.trim();
+    const hasReadyAttachment = attachments.some(attachment => attachment.status === 'ready');
+    const hasAttachment = attachments.length > 0;
+    const hasMessageContent = trimmedDraft.length > 0 || hasAttachment;
     // Send waits for uploads in flight, so their files reach this message and not the next one.
-    const canSend = trimmedDraft.length > 0 && !isUploading;
-    // A message can be sent during a turn. Stop shows only while the draft is empty.
-    const showStop = isRunning && trimmedDraft.length === 0;
+    const canSend = (trimmedDraft.length > 0 || hasReadyAttachment) && !isUploading;
+    // A message can be sent during a turn. Stop shows only while the draft and attachment tray are empty.
+    const showStop = isRunning && !hasMessageContent;
     const mentionMatches = findMentionMatches(draft, mentionNames);
     // A sent command that the arrow keys brought back opens no list, so the keys keep walking the history.
     const openQuery = activeHistoryIndex === undefined && slashQuery?.text === draft && slashQuery.start !== closedListStart ? slashQuery : undefined;
@@ -597,7 +600,7 @@ function Composer({ botName, draftKey, isRunning, attachments, isUploading, onSe
                             onKeyDown={handleKeyDown}
                         />
                     </div>
-                    {trimmedDraft.length === 0
+                    {!hasMessageContent
                         ? null
                         : (
                                 <button
@@ -620,24 +623,24 @@ function Composer({ botName, draftKey, isRunning, attachments, isUploading, onSe
                                 </svg>
                             </button>
                         )
-                    : trimmedDraft.length === 0
-                        ? (
-                                <button
-                                    type="button"
-                                    className={voice.isListening ? 'send-button is-listening' : 'send-button'}
-                                    aria-label="Voice input"
-                                    aria-pressed={voice.isListening}
-                                    disabled={voice.isTranscribing}
-                                    onClick={voice.toggle}
-                                >
-                                    <WaveformIcon />
-                                </button>
-                            )
-                        : (
-                                <button type="button" className="send-button" aria-label="Send" disabled={!canSend} onClick={sendDraft}>
-                                    <SendArrowIcon />
-                                </button>
-                            )}
+                    : !hasMessageContent
+                            ? (
+                                    <button
+                                        type="button"
+                                        className={voice.isListening ? 'send-button is-listening' : 'send-button'}
+                                        aria-label="Voice input"
+                                        aria-pressed={voice.isListening}
+                                        disabled={voice.isTranscribing}
+                                        onClick={voice.toggle}
+                                    >
+                                        <WaveformIcon />
+                                    </button>
+                                )
+                            : (
+                                    <button type="button" className="send-button" aria-label="Send" disabled={!canSend} onClick={sendDraft}>
+                                        <SendArrowIcon />
+                                    </button>
+                                )}
             </div>
             <p className="voice-status" role="status">{voice.statusText ?? ''}</p>
         </>

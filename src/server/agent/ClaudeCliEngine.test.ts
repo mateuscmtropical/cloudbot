@@ -963,6 +963,53 @@ describe('ClaudeCliEngine compactSession', () => {
             .toMatchObject({ type: 'user', message: { content: '/compact' } });
     });
 
+    it('sends attachment-only turns cleanly with non-image file prompts and with image-only blocks', async () => {
+        const { loopback } = makeLoopback();
+        const fileLines: string[] = [];
+        const fileRun = scriptedSpawn({ stdout: fixture('text'), exitCode: 0 });
+        const fileEngine = new ClaudeCliEngine({ loopback, spawnFunction: fileRun.spawn, environment: {}, signalProcess: () => undefined, endLeftovers: () => undefined });
+        const attachmentPrompt = '⟦from: the owner | instruction⟧\nThe user attached these files. Read them at these paths:\n- /data/uploads/b/clip.mp4 (clip.mp4, application/octet-stream, 13631488 bytes)';
+        const fileTurn = collect(fileEngine.runTurn(makeRequest({ prompt: attachmentPrompt })));
+
+        await vi.waitFor(() => {
+            expect(fileRun.children)
+                .toHaveLength(1);
+        });
+        (fileRun.children[0] as FakeChild).stdin.on('data', (chunk: Buffer) => {
+            fileLines.push(...chunk.toString('utf8')
+                .split('\n')
+                .filter(line => line !== ''));
+        });
+        await fileTurn;
+
+        expect(JSON.parse(fileLines[0] ?? '{}'))
+            .toMatchObject({ type: 'user', message: { content: attachmentPrompt } });
+
+        const imageLines: string[] = [];
+        const imageRun = scriptedSpawn({ stdout: fixture('text'), exitCode: 0 });
+        const imageEngine = new ClaudeCliEngine({ loopback, spawnFunction: imageRun.spawn, environment: {}, signalProcess: () => undefined, endLeftovers: () => undefined });
+        const imageTurn = collect(imageEngine.runTurn(makeRequest({ prompt: '', images: [{ mediaType: 'image/png', data: 'iVBORw0K' }] })));
+
+        await vi.waitFor(() => {
+            expect(imageRun.children)
+                .toHaveLength(1);
+        });
+        (imageRun.children[0] as FakeChild).stdin.on('data', (chunk: Buffer) => {
+            imageLines.push(...chunk.toString('utf8')
+                .split('\n')
+                .filter(line => line !== ''));
+        });
+        await imageTurn;
+
+        expect(JSON.parse(imageLines[0] ?? '{}'))
+            .toMatchObject({
+                type: 'user',
+                message: {
+                    content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0K' } }],
+                },
+            });
+    });
+
     it('rejects when the CLI ends the compaction with an error', async () => {
         const { loopback } = makeLoopback();
         const { spawn } = scriptedSpawn({ stdout: '', exitCode: 1 });

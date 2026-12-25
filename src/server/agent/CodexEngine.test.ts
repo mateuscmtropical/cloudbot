@@ -945,6 +945,34 @@ describe('CodexEngine', () => {
         expect(smallerEvents.at(-1))
             .toEqual({ type: 'turn_finished', durationMs: 50, contextTokens: 120_000, contextWindow: 258_400 });
     });
+
+    it('sends attachment-only turns cleanly for non-image file prompts and image-only inputs', async () => {
+        const attachmentPrompt = '⟦from: the owner | instruction⟧\nThe user attached these files. Read them at these paths:\n- /data/uploads/b/clip.mp4 (clip.mp4, application/octet-stream, 13631488 bytes)';
+        const fileRun = makeEngine((server) => {
+            completeTurn(server);
+        });
+
+        await collect(fileRun.engine.runTurn(makeRequest({ prompt: attachmentPrompt })));
+        const fileTurnStart = fileRun.servers[0]?.sent.find(message => message.method === 'turn/start');
+
+        expect(fileTurnStart?.params?.input)
+            .toEqual([{ type: 'text', text: attachmentPrompt, text_elements: [] }]);
+
+        const imageRun = makeEngine((server) => {
+            completeTurn(server);
+        });
+
+        await collect(imageRun.engine.runTurn(makeRequest({ prompt: '', images: [{ mediaType: 'image/png', data: 'iVBORw0K' }] })));
+        const imageTurnStart = imageRun.servers[0]?.sent.find(message => message.method === 'turn/start');
+        const imageInputs = imageTurnStart?.params?.input as { type: string; path?: string }[] | undefined;
+
+        expect(imageInputs)
+            .toHaveLength(1);
+        expect(imageInputs?.[0]?.type)
+            .toBe('localImage');
+        expect(imageInputs?.[0]?.path)
+            .toMatch(/\.png$/);
+    });
 });
 
 describe('CodexEngine compactSession', () => {

@@ -21,6 +21,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- You can now send attached files (such as a video or image) without typing any text. The composer enables Send as soon as an upload is ready, the server accepts empty text when pending uploads exist and passes the attachment list to every provider engine, and the message list renders the file cards without an empty text bubble.
 - Unsent text typed in the message box is now saved per chat and thread in browser storage, so leaving the screen, switching chats or reloading the app keeps the draft until it is sent.
 - On narrow phones, swiping right across the body of the bot list opens Account settings (staying clear of the screen edge back gesture and vertical scroll), and swiping left on Account returns to the bot list.
 - The running subagents card now shows short model names (such as Opus and Sonnet, matching the usage strip) and real effort when known for all running subagents, including subagents resumed across a server restart with `SendMessage`, subagents started without an explicit model, forks, and cross-provider `helper_run` helpers.

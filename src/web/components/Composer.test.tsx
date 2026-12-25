@@ -415,6 +415,53 @@ describe('Composer', () => {
             .toBe(true);
     });
 
+    it('lets the person send a ready attachment with no text and keeps Send disabled while uploading', () => {
+        const onSend = vi.fn();
+        const { rerender } = render(
+            <Composer
+                botName="CloudBot"
+                isRunning={false}
+                isUploading
+                attachments={[{ id: '1', name: 'clip.mp4', status: 'uploading' }]}
+                onSend={onSend}
+                onStop={vi.fn()}
+                onAttach={vi.fn()}
+                onRemoveAttachment={vi.fn()}
+            />,
+        );
+
+        const disabledSend = screen.getByRole('button', { name: 'Send' });
+
+        expect(disabledSend.hasAttribute('disabled'))
+            .toBe(true);
+        fireEvent.click(disabledSend);
+        expect(onSend)
+            .not.toHaveBeenCalled();
+
+        rerender(
+            <Composer
+                botName="CloudBot"
+                isRunning
+                isUploading={false}
+                attachments={[{ id: '1', name: 'clip.mp4', status: 'ready' }]}
+                onSend={onSend}
+                onStop={vi.fn()}
+                onAttach={vi.fn()}
+                onRemoveAttachment={vi.fn()}
+            />,
+        );
+
+        expect(screen.queryByRole('button', { name: 'Stop' }))
+            .toBeNull();
+        const sendButton = screen.getByRole('button', { name: 'Send' });
+
+        expect(sendButton.hasAttribute('disabled'))
+            .toBe(false);
+        fireEvent.click(sendButton);
+        expect(onSend)
+            .toHaveBeenCalledWith('');
+    });
+
     it('keeps the attach button on while a turn runs', () => {
         renderComposer({ isRunning: true });
 

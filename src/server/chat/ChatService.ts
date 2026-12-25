@@ -614,6 +614,13 @@ class PendingUploadLimitError extends Error {
     }
 }
 
+class EmptyMessageError extends Error {
+    constructor() {
+        super('Send text or attach a file.');
+        this.name = 'EmptyMessageError';
+    }
+}
+
 function toChatMessage(storedMessage: Message): ChatMessage {
     // The store keeps the whole MessageBody as JSON, so the content is the body.
     const body = storedMessage.content as MessageBody;
@@ -690,8 +697,16 @@ function previewOf(body: MessageBody): string {
     switch (body.kind) {
         case 'tasks':
             return 'Task board';
-        case 'text':
+        case 'text': {
+            if (body.text.trim() === '' && body.attachments !== undefined && body.attachments.length > 0) {
+                const fileNames = body.attachments.map(file => file.name)
+                    .join(', ');
+
+                return fileNames.slice(0, PREVIEW_LENGTH);
+            }
+
             return previewOfText(body.text);
+        }
         case 'link':
         case 'screenLink':
             return body.text.slice(0, PREVIEW_LENGTH);
@@ -855,7 +870,17 @@ function joinTurns(turns: [QueuedTurn, ...QueuedTurn[]]): TurnInput {
 }
 
 function addAttachmentList(text: string, uploads: SavedUpload[]): string {
-    return uploads.length === 0 ? text : `${text}\n\n${describeAttachments(uploads)}`;
+    if (uploads.length === 0) {
+        return text;
+    }
+
+    const attachmentList = describeAttachments(uploads);
+
+    if (text === '') {
+        return attachmentList;
+    }
+
+    return text.endsWith('\n') ? `${text}${attachmentList}` : `${text}\n\n${attachmentList}`;
 }
 
 function toQueuedTurnRecord(queuedTurn: QueuedTurn): QueuedTurnRecord {
@@ -3160,14 +3185,21 @@ class ChatService {
             throw new BotDeletingError();
         }
 
-        // A new message, queued or not, means the session is not idle, so the idle compaction waits for its turn to end.
-        this.cancelIdleCompaction(botId);
-
         const bot = await this.botStore.getById(botId);
 
         if (bot === undefined) {
             return undefined;
         }
+
+        // The files of the owner wait for the owner's next message, so no routine, webhook or hand-off takes them.
+        const takesUploads = source === 'chat';
+
+        if (takesUploads && text.trim().length === 0 && (this.pendingUploads.get(botId) ?? []).length === 0) {
+            throw new EmptyMessageError();
+        }
+
+        // A new message, queued or not, means the session is not idle, so the idle compaction waits for its turn to end.
+        this.cancelIdleCompaction(botId);
 
         if (this.setup !== undefined && this.setup.isStarting()) {
             return this.sendWhenStarted(this.setup, botId, text, source, handoff, emailDeliveryId, routineId, author);
@@ -3200,18 +3232,17 @@ class ChatService {
             this.publishTurnState(botId);
         }
 
-        // The files of the owner wait for the owner's next message, so no routine, webhook or hand-off takes them.
-        const takesUploads = source === 'chat';
         const turnUploads = takesUploads ? (this.pendingUploads.get(botId) ?? []) : [];
+        const messageText = takesUploads && text.trim().length === 0 && turnUploads.length > 0 ? '' : text;
         // A message of the owner goes into the running turn when its engine can take it, so it does not show as queued. A command
         // may have to wait for the end of the reply, so it shows as queued until it runs.
-        const isForRunningTurn = isQueued && source === 'chat' && !text.startsWith('/') && this.turnInboxes.get(botId)?.deliver !== undefined;
+        const isForRunningTurn = isQueued && source === 'chat' && !messageText.startsWith('/') && this.turnInboxes.get(botId)?.deliver !== undefined;
 
         if (takesUploads) {
             this.pendingUploads.delete(botId);
         }
 
-        const turnText = labelTurnText(source, text, author);
+        const turnText = labelTurnText(source, messageText, author);
         let userMessage: ChatMessage;
 
         try {
@@ -3223,8 +3254,8 @@ class ChatService {
             const attachmentSummaries = turnUploads.length === 0 ? [] : await this.keepSentImages(botId, turnUploads);
             const authorField = author === undefined ? {} : { author };
             const userBody: TextBody = attachmentSummaries.length === 0
-                ? { kind: 'text', text, ...authorField }
-                : { kind: 'text', text, attachments: attachmentSummaries, ...authorField };
+                ? { kind: 'text', text: messageText, ...authorField }
+                : { kind: 'text', text: messageText, attachments: attachmentSummaries, ...authorField };
             const storedBody: TextBody = isQueued && !isForRunningTurn ? { ...userBody, isQueued: true } : userBody;
 
             userMessage = await this.saveAndPublish(botId, 'user', storedBody, emailDeliveryId);
@@ -3239,9 +3270,14 @@ class ChatService {
         }
 
         if (bot.parentBotId !== null && bot.name === NEW_THREAD_NAME && source === 'chat') {
-            const threadName = text.replace(/\s+/g, ' ')
+            const textName = messageText.replace(/\s+/g, ' ')
                 .trim()
                 .slice(0, THREAD_NAME_LENGTH);
+            const firstAttachmentName = turnUploads[0]?.name ?? '';
+            const attachmentName = firstAttachmentName.replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, THREAD_NAME_LENGTH);
+            const threadName = textName === '' ? attachmentName : textName;
 
             if (threadName !== '') {
                 await this.botStore.updateProfile(botId, { name: threadName });
@@ -6396,5 +6432,5 @@ class ChatService {
     }
 }
 
-export { buildScreenshotName, ChatService, DEFAULT_MESSAGE_PAGE_LIMIT, MAX_MESSAGE_PAGE_LIMIT, PendingUploadLimitError };
+export { buildScreenshotName, ChatService, DEFAULT_MESSAGE_PAGE_LIMIT, EmptyMessageError, MAX_MESSAGE_PAGE_LIMIT, PendingUploadLimitError };
 export type { ChatEventListener, ChatServiceOptions, DeleteBotOutcome, MessagePageOptions, RenameBotOutcome, SaveMemoryOutcome, SharedFileDownload, TurnSource };

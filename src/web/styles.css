@@ -3231,6 +3231,10 @@ button.list-row {
     margin-bottom: 6px;
 }
 
+.message-attachments:last-child {
+    margin-bottom: 0;
+}
+
 .message-user .message-attachments {
     align-items: flex-end;
 }
