@@ -103,6 +103,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- Reopening a chat after heavy tool activity no longer leaves the message list blank until a new message is sent. The chat message endpoint now excludes hidden tool rows and disables HTTP caching, the global event stream flushes headers at once, back-forward cache restores reopen the event stream on `pageshow`, and client auto-paging advances past empty filtered pages.
 - The usage strip under the message box now stays on one line on narrow phones down to 360 px wide, keeping the model, Session, Week, Fable and Context indicators readable without wrapping.
 - In Docker, `agy` started from the bot's shell runs again and Gemini reaches `ai-memory`. `sudo` dropped the two variables they need, so every `agy` call from the shell was still refused.
 - An answer the bot on Claude writes before it uses a tool shows in the chat and is saved. Newer Claude models send such words as a progress update and not as text, and CloudBot dropped them. A question sent while the bot worked could so stay without an answer until the end of the turn. The private reasoning of the model stays hidden.

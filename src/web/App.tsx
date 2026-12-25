@@ -198,6 +198,7 @@ interface MascotHopRequest {
 }
 
 const emptyChatState: ChatState = { messages: [], olderPaging: {} };
+const CONVERSATION_LOAD_ERROR_TEXT = 'Could not load the conversation.';
 const OLDER_ERROR_TEXT = 'Could not load older messages.';
 const GROUP_ROLE_LABELS: Record<GroupRole, string> = { owner: 'Group owner', admin: 'Group admin', member: 'Group member' };
 const UPLOADS_LOAD_ERROR_TEXT = 'Could not load the attached files.';
@@ -763,9 +764,10 @@ function App(): ReactElement {
                             },
                         };
                     });
+                    setErrorText(currentError => (currentError === CONVERSATION_LOAD_ERROR_TEXT ? undefined : currentError));
                 })
                 .catch(() => {
-                    setErrorText('Could not load the conversation.');
+                    setErrorText(CONVERSATION_LOAD_ERROR_TEXT);
                 });
         };
 
@@ -1612,6 +1614,8 @@ function App(): ReactElement {
     const selectedPaging = chatId === undefined ? undefined : olderPaging[chatId];
     const hasOlderMessages = selectedPaging?.hasMore === true;
     const isLoadingOlder = selectedPaging?.isLoading === true;
+    const lowestLoadedSequence = chatId === undefined ? Infinity : lowestSequenceOf(messages, chatId);
+    const oldestLoadedSequence = Number.isFinite(lowestLoadedSequence) ? lowestLoadedSequence : undefined;
 
     const botAttachments = chatId === undefined ? [] : (attachmentsByBot[chatId] ?? []);
     const isUploading = botAttachments.some(attachment => attachment.status === 'uploading');
@@ -1908,6 +1912,7 @@ function App(): ReactElement {
                                     actions={messageActions}
                                     hasOlderMessages={hasOlderMessages}
                                     isLoadingOlder={isLoadingOlder}
+                                    oldestLoadedSequence={oldestLoadedSequence}
                                     onLoadOlder={handleLoadOlder}
                                     onOpenBotList={() => {
                                         setIsBotListOpen(true);

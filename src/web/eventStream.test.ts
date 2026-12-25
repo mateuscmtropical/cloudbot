@@ -82,4 +82,26 @@ describe('subscribeToEvents', () => {
             .toHaveLength(2);
         unsubscribe();
     });
+
+    it('opens the stream again when the browser restores the page from cache on pageshow', () => {
+        const onOpen = vi.fn();
+        const unsubscribe = subscribeToEvents('bot-1', vi.fn(), onOpen);
+        const restoredEvent = new Event('pageshow');
+
+        Object.defineProperty(restoredEvent, 'persisted', { value: true });
+        window.dispatchEvent(restoredEvent);
+
+        const [first, second] = FakeEventSource.opened;
+
+        expect(FakeEventSource.opened)
+            .toHaveLength(2);
+        expect(first?.isClosed)
+            .toBe(true);
+
+        second?.dispatchEvent(new Event('open'));
+
+        expect(onOpen)
+            .toHaveBeenCalledTimes(1);
+        unsubscribe();
+    });
 });

@@ -538,6 +538,7 @@ type ChatEventListener = (event: ChatEvent) => void;
 interface MessagePageOptions {
     limit: number;
     beforeSequence?: number | undefined;
+    excludeToolActivity?: boolean | undefined;
 }
 
 const DEFAULT_MESSAGE_PAGE_LIMIT = 50;

@@ -660,6 +660,32 @@ describe('GET /api/bots/:id/messages paging', () => {
         expect(statuses)
             .toEqual(badQueries.map(() => 400));
     });
+
+    it('leaves hidden tool activity rows out of the chat page and disables caching', async () => {
+        const app = buildApp();
+        const bot = await botStore.create({ name: 'Ana', title: '', description: '' });
+
+        await seedMessages(bot.id, 3);
+        await Array.from({ length: 60 })
+            .reduce<Promise<void>>(async (previousWrite, _unused, index) => {
+                await previousWrite;
+                await messageStore.add({
+                    botId: bot.id,
+                    role: 'assistant',
+                    kind: 'toolActivity',
+                    content: { kind: 'toolActivity', toolName: 'Bash', status: 'done', summary: `cmd ${String(index)}` },
+                });
+            }, Promise.resolve());
+
+        const response = await app.request(`/api/bots/${bot.id}/messages?limit=50`);
+        const loaded = await response.json() as ChatMessage[];
+        const texts = loaded.map(message => (message.body.kind === 'text' ? message.body.text : ''));
+
+        expect(response.headers.get('cache-control'))
+            .toBe('no-store');
+        expect(texts)
+            .toEqual(['message 1', 'message 2', 'message 3']);
+    });
 });
 
 describe('shared files', () => {

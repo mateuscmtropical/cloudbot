@@ -371,11 +371,13 @@ function createChatRoutes(chatService: ChatService, options: ChatRoutesOptions =
             return context.json(parsedPage, 400);
         }
 
-        const messages = await chatService.listMessages(botId, parsedPage);
+        const messages = await chatService.listMessages(botId, { ...parsedPage, excludeToolActivity: true });
 
         if (messages === undefined) {
             return context.json(BOT_NOT_FOUND, 404);
         }
+
+        context.header('Cache-Control', 'no-store');
 
         return context.json(messages);
     });
@@ -583,6 +585,10 @@ function createChatRoutes(chatService: ChatService, options: ChatRoutesOptions =
                     writeEvent(event);
                 }
             });
+
+            // Flush headers at once so EventSource fires open immediately instead of waiting for the first heartbeat.
+            void stream.write(HEARTBEAT_FRAME);
+
             const heartbeatTimer = setInterval(() => {
                 void stream.write(HEARTBEAT_FRAME);
             }, heartbeatIntervalMs);

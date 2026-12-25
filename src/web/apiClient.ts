@@ -199,7 +199,7 @@ function listMessages(botId: string, page: MessagePageRequest = {}): Promise<Cha
     const path = botPath(botId, '/messages');
     const query = buildPageQuery(page);
 
-    return requestJson<ChatMessage[]>(`${path}${query}`, {});
+    return requestJson<ChatMessage[]>(`${path}${query}`, { cache: 'no-store' });
 }
 
 function sendMessage(botId: string, text: string): Promise<ChatMessage> {
@@ -656,13 +656,20 @@ function openEventStream(path: string, onEvent: (event: ChatEvent) => void, onOp
             connect();
         }
     };
+    const connectWhenRestored = (event: PageTransitionEvent): void => {
+        if (event.persisted) {
+            connect();
+        }
+    };
 
     connect();
     document.addEventListener('visibilitychange', connectWhenShown);
+    window.addEventListener('pageshow', connectWhenRestored);
     window.addEventListener('online', connect);
 
     return () => {
         document.removeEventListener('visibilitychange', connectWhenShown);
+        window.removeEventListener('pageshow', connectWhenRestored);
         window.removeEventListener('online', connect);
         window.clearTimeout(stream.retry);
         stream.source?.close();

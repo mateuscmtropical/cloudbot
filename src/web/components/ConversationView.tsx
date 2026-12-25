@@ -68,6 +68,8 @@ interface ConversationViewProps {
     actions: MessageActions;
     hasOlderMessages?: boolean;
     isLoadingOlder?: boolean;
+    // Lowest sequence across all loaded rows for this chat, including hidden tool rows, so auto-paging never stalls on an empty filtered page.
+    oldestLoadedSequence?: number | undefined;
     onLoadOlder?: () => void;
     onOpenBotList: () => void;
     // Opens this bot's profile.
@@ -152,6 +154,7 @@ function ConversationView({
     actions,
     hasOlderMessages = false,
     isLoadingOlder = false,
+    oldestLoadedSequence,
     onLoadOlder,
     onOpenBotList,
     onOpenProfile,
@@ -186,8 +189,8 @@ function ConversationView({
     const previousScrollHeightRef = useRef(0);
     const olderAnchorRef = useRef<OlderAnchor | undefined>(undefined);
     const previousIsLoadingRef = useRef(false);
-    // The oldest message when a list too short to scroll last asked for older messages by itself.
-    const autoLoadedOldestRef = useRef<number | undefined>(undefined);
+    // Cursor of the last auto-load attempt, keyed by chat and lowest loaded sequence.
+    const autoLoadedCursorRef = useRef<string | undefined>(undefined);
     const focusLoadedOldestRef = useRef<number | undefined>(undefined);
     const isFocusInOlderPage = focusSequence !== undefined && hasOlderMessages && (messages[0]?.sequence ?? 0) > focusSequence;
     const botName = bot?.name ?? 'CloudBot';
@@ -414,20 +417,28 @@ function ConversationView({
     }, [isLoadingOlder]);
 
     // A list too short to scroll never sends a scroll, so it asks for the older page itself until it fills the screen.
-    // It asks once per oldest message, so a failed load is not retried in a loop.
+    // It asks once per loaded cursor, so a failed load is not retried in a loop, while an empty filtered page still advances.
     useEffect(() => {
         const messageListElement = messageListRef.current;
-        const oldestSequence = messages[0]?.sequence;
 
-        if (messageListElement === null || !hasOlderMessages || isLoadingOlder || oldestSequence === autoLoadedOldestRef.current) {
+        if (!hasOlderMessages) {
+            autoLoadedCursorRef.current = undefined;
+
+            return;
+        }
+
+        const pagingSequence = oldestLoadedSequence ?? messages[0]?.sequence;
+        const autoLoadCursor = `${botId ?? ''}:${pagingSequence === undefined ? 'empty' : String(pagingSequence)}`;
+
+        if (messageListElement === null || isLoadingOlder || autoLoadCursor === autoLoadedCursorRef.current) {
             return;
         }
 
         if (messageListElement.clientHeight > 0 && messageListElement.scrollHeight <= messageListElement.clientHeight) {
-            autoLoadedOldestRef.current = oldestSequence;
+            autoLoadedCursorRef.current = autoLoadCursor;
             onLoadOlder?.();
         }
-    }, [messages, hasOlderMessages, isLoadingOlder, onLoadOlder]);
+    }, [botId, messages, oldestLoadedSequence, hasOlderMessages, isLoadingOlder, onLoadOlder]);
 
     useMascotTricks(mascotState === 'idle' && !isRenaming, bot?.id);
 

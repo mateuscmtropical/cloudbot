@@ -1492,6 +1492,106 @@ describe('App older messages', () => {
         expect(listMessages)
             .toHaveBeenLastCalledWith('bot-1', { beforeSequence: 51, limit: 50 });
     });
+
+    it('loads older visible messages automatically when the newest page holds only hidden tool rows', async () => {
+        const stream: { onOpen?: () => void } = {};
+        const hiddenToolPage = Array.from({ length: MESSAGE_PAGE_SIZE }, (_unused, index): ChatMessage => ({
+            id: `tool-${String(index + 51)}`,
+            botId: 'bot-1',
+            role: 'assistant',
+            createdAt: index + 51,
+            sequence: index + 51,
+            body: { kind: 'toolActivity', toolName: 'Bash', status: 'done', summary: `step ${String(index + 51)}` },
+        }));
+        const earlierVisiblePage = [
+            createHistoryMessage(49, 'bot-1'),
+            createHistoryMessage(50, 'bot-1'),
+        ];
+
+        vi.mocked(listMessages)
+            .mockReset();
+        vi.mocked(listBots)
+            .mockResolvedValue([createBot('CloudBot')]);
+        vi.mocked(listMessages)
+            .mockResolvedValueOnce(hiddenToolPage)
+            .mockResolvedValueOnce(earlierVisiblePage);
+        vi.mocked(subscribeToEvents)
+            .mockImplementation((_botId, _onEvent, onOpen) => {
+                stream.onOpen = onOpen;
+
+                return () => {};
+            });
+
+        const { container } = render(<App />);
+
+        await waitFor(() => {
+            expect(stream.onOpen)
+                .toBeDefined();
+        });
+
+        const messageList = container.querySelector<HTMLElement>('.message-list');
+
+        if (messageList === null) {
+            throw new Error('The message list is missing');
+        }
+
+        Object.defineProperty(messageList, 'clientHeight', { configurable: true, value: 800 });
+        Object.defineProperty(messageList, 'scrollHeight', { configurable: true, value: 0 });
+
+        act(() => {
+            stream.onOpen?.();
+        });
+
+        await waitFor(() => {
+            expect(container.textContent)
+                .toContain('bot-1 50');
+        });
+        expect(listMessages)
+            .toHaveBeenLastCalledWith('bot-1', { beforeSequence: 51, limit: 50 });
+    });
+
+    it('clears the conversation load error after a later reconnect succeeds', async () => {
+        const stream: { onOpen?: () => void } = {};
+
+        vi.mocked(listMessages)
+            .mockReset();
+        vi.mocked(listBots)
+            .mockResolvedValue([createBot('CloudBot')]);
+        vi.mocked(listMessages)
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValueOnce([createHistoryMessage(1, 'bot-1')]);
+        vi.mocked(subscribeToEvents)
+            .mockImplementation((_botId, _onEvent, onOpen) => {
+                stream.onOpen = onOpen;
+
+                return () => {};
+            });
+
+        const { container } = render(<App />);
+
+        await waitFor(() => {
+            expect(stream.onOpen)
+                .toBeDefined();
+        });
+
+        act(() => {
+            stream.onOpen?.();
+        });
+        await waitFor(() => {
+            expect(container.textContent)
+                .toContain('Could not load the conversation.');
+        });
+
+        act(() => {
+            stream.onOpen?.();
+        });
+        await waitFor(() => {
+            expect(container.textContent)
+                .toContain('bot-1 1');
+        });
+        expect(container.textContent)
+            .not.toContain('Could not load the conversation.');
+    });
 });
 
 describe('App setup reminder', () => {
