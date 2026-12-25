@@ -17,15 +17,59 @@ describe('BotList', () => {
         vi.useRealTimers();
     });
 
-    it('keeps the People, search, and New bot buttons in the header', () => {
+    it('replaces the three top action buttons with a floating menu that fans them out sideways and retracts them', () => {
+        const onPeople = vi.fn();
+        const onNewBot = vi.fn();
         const { container } = render(
-            <BotList bots={BOTS} selectedBotId={undefined} selectedMascotState="idle" channels={[]} selectedChannelId={undefined} isOpen={false} onSelectBot={vi.fn()} onSelectChannel={vi.fn()} onNewBot={vi.fn()} onConnectApps={vi.fn()} onPeople={vi.fn()} />,
+            <BotList bots={BOTS} selectedBotId={undefined} selectedMascotState="idle" channels={[]} selectedChannelId={undefined} isOpen={false} onSelectBot={vi.fn()} onSelectChannel={vi.fn()} onNewBot={onNewBot} onConnectApps={vi.fn()} onPeople={onPeople} />,
         );
-        const labels = Array.from(container.querySelectorAll('.bot-list-header button'))
+        const headerButtons = Array.from(container.querySelectorAll('.bot-list-header button'));
+        const trigger = screen.getByRole('button', { name: 'More actions' });
+        const fab = container.querySelector('.bot-list-fab');
+        const bubblesContainer = container.querySelector('.bot-list-fab-bubbles');
+
+        expect(headerButtons)
+            .toHaveLength(0);
+        expect(trigger.getAttribute('aria-expanded'))
+            .toBe('false');
+        expect(fab?.getAttribute('data-open'))
+            .toBe('false');
+        expect(bubblesContainer?.getAttribute('aria-hidden'))
+            .toBe('true');
+
+        fireEvent.click(trigger);
+
+        expect(trigger.getAttribute('aria-expanded'))
+            .toBe('true');
+        expect(fab?.getAttribute('data-open'))
+            .toBe('true');
+        expect(bubblesContainer?.getAttribute('aria-hidden'))
+            .toBe('false');
+
+        const bubbleLabels = Array.from(container.querySelectorAll('.bot-list-fab-bubble button'))
             .map(button => button.getAttribute('aria-label'));
 
-        expect(labels)
+        expect(bubbleLabels)
             .toEqual(['People', 'Focus search', 'New bot']);
+
+        // Stagger indices fan out closest-to-trigger first and retract furthest-first.
+        const bubbles = Array.from(container.querySelectorAll<HTMLElement>('.bot-list-fab-bubble'));
+
+        expect(bubbles.map(bubble => [bubble.style.getPropertyValue('--fab-open-index'), bubble.style.getPropertyValue('--fab-close-index')]))
+            .toEqual([['2', '0'], ['1', '1'], ['0', '2']]);
+
+        // Tapping the trigger again retracts the bubbles.
+        fireEvent.click(trigger);
+        expect(trigger.getAttribute('aria-expanded'))
+            .toBe('false');
+        expect(bubblesContainer?.getAttribute('aria-hidden'))
+            .toBe('true');
+
+        // Reopening and pressing Escape also retracts them.
+        fireEvent.click(trigger);
+        fireEvent.keyDown(document, { key: 'Escape' });
+        expect(trigger.getAttribute('aria-expanded'))
+            .toBe('false');
     });
 
     it('lists the shared groups and opens one through the hub', () => {
@@ -51,6 +95,7 @@ describe('BotList', () => {
 
         expect(screen.getByText('CB'))
             .toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
         fireEvent.click(screen.getByRole('button', { name: 'People' }));
         expect(props.onPeople)
             .toHaveBeenCalledTimes(1);
@@ -61,6 +106,7 @@ describe('BotList', () => {
         rerender(<BotList {...props} personName="Maria Regina" onAccount={onAccount} />);
         expect(container.querySelector('.bot-list-header .round-button-avatar')?.textContent)
             .toBe('MR');
+        fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
         expect(screen.getByRole('button', { name: 'People' }))
             .toBeTruthy();
         fireEvent.click(screen.getByRole('button', { name: 'Account' }));
@@ -69,17 +115,21 @@ describe('BotList', () => {
             .toHaveBeenCalledTimes(2);
     });
 
-    it('focuses the bottom search pill from the header search button', () => {
+    it('focuses the bottom search pill from the floating search button and retracts the menu', () => {
         render(
             <BotList bots={BOTS} selectedBotId={undefined} selectedMascotState="idle" channels={[]} selectedChannelId={undefined} isOpen={false} onSelectBot={vi.fn()} onSelectChannel={vi.fn()} onNewBot={vi.fn()} onConnectApps={vi.fn()} onPeople={vi.fn()} onAccount={vi.fn()} />,
         );
 
         const searchInput = screen.getByRole('searchbox', { name: 'Search bots and messages' });
+        const trigger = screen.getByRole('button', { name: 'More actions' });
 
+        fireEvent.click(trigger);
         fireEvent.click(screen.getByRole('button', { name: 'Focus search' }));
 
         expect(document.activeElement)
             .toBe(searchInput);
+        expect(trigger.getAttribute('aria-expanded'))
+            .toBe('false');
     });
 
     it('filters bots by name from the controlled search field', () => {

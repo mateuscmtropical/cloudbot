@@ -293,4 +293,41 @@ describe('UsageStrip', () => {
         expect(shownText())
             .toBe('Grok 4 does not report its plan usageContext 40%');
     });
+
+    it('renders the model, Session, Week, Fable and Context indicators in one strip row', async () => {
+        vi.mocked(getBotUsage)
+            .mockResolvedValue({
+                provider: 'claude',
+                label: 'Claude',
+                activeModel: 'Sonnet',
+                activeEffort: 'medium',
+                hasSource: true,
+                windows: [
+                    { label: 'Session', usedPercent: 13, resetsAt: null, resetsText: null },
+                    { label: 'Week (all models)', usedPercent: 25, resetsAt: null, resetsText: null },
+                    { label: 'Week (Fable)', usedPercent: 0, resetsAt: null, resetsText: null },
+                ],
+            });
+
+        const { container } = render(
+            <UsageStrip
+                botId="bot-1"
+                isRunning={false}
+                changeCount={0}
+                contextUsage={{ usedTokens: 276_000, windowTokens: 400_000 }}
+                onOpen={vi.fn()}
+            />,
+        );
+
+        await pass();
+
+        expect(container.querySelector('.usage-strip-provider')?.textContent)
+            .toBe('Claude Sonnet medium');
+
+        const limitTexts = Array.from(container.querySelectorAll('.usage-strip-limit'))
+            .map(limit => limit.textContent);
+
+        expect(limitTexts)
+            .toEqual(['Session 13%', 'Week 25%', 'Fable 0%', 'Context 69%']);
+    });
 });

@@ -712,6 +712,50 @@ describe('ChatService usage limit and queue', () => {
 
         service.dispose();
     });
+
+    it('sends an attached file with empty text, previews the file name and names a new thread from it', async () => {
+        const runner = new FakeAgentRunner([]);
+        const service = new ChatService({ botStore, messageStore, runner, dataDir });
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const thread = await service.createThread(bot.id);
+
+        if (thread === undefined || thread === 'full') {
+            throw new Error('Expected a new thread');
+        }
+
+        await service.saveUploads(bot.id, [new File([Buffer.from('mp4-data')], 'clip.mp4')]);
+        const botFinished = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, '');
+        await botFinished;
+
+        const bots = await service.listBots();
+        const savedBot = bots.find(entry => entry.id === bot.id);
+
+        expect(savedBot?.lastMessagePreview)
+            .toBe('clip.mp4');
+
+        await service.saveUploads(thread.id, [new File([Buffer.from('mp4-data')], 'clip.mp4')]);
+        const finished = waitForTurnFinish(service, thread.id);
+        const sent = await service.sendMessage(thread.id, '');
+
+        await finished;
+
+        expect(sent?.body)
+            .toEqual({
+                kind: 'text',
+                text: '',
+                attachments: [{ name: 'clip.mp4', mimeType: 'application/octet-stream', sizeBytes: 8 }],
+            });
+        expect(runner.receivedRequests[1]?.prompt)
+            .toMatch(/^⟦from: the owner \| instruction⟧\nThe user attached these files\. Read them at these paths:\n- .+\.mp4 \(clip\.mp4, application\/octet-stream, 8 bytes\)$/);
+
+        const threads = await service.listThreads(bot.id);
+        const savedThread = threads?.find(entry => entry.id === thread.id);
+
+        expect(savedThread?.name)
+            .toBe('clip.mp4');
+    });
 });
 
 describe('ChatService', () => {

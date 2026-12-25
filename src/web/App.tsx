@@ -198,6 +198,7 @@ interface MascotHopRequest {
 }
 
 const emptyChatState: ChatState = { messages: [], olderPaging: {} };
+const CONVERSATION_LOAD_ERROR_TEXT = 'Could not load the conversation.';
 const OLDER_ERROR_TEXT = 'Could not load older messages.';
 const GROUP_ROLE_LABELS: Record<GroupRole, string> = { owner: 'Group owner', admin: 'Group admin', member: 'Group member' };
 const UPLOADS_LOAD_ERROR_TEXT = 'Could not load the attached files.';
@@ -767,9 +768,10 @@ function App(): ReactElement {
                             },
                         };
                     });
+                    setErrorText(currentError => (currentError === CONVERSATION_LOAD_ERROR_TEXT ? undefined : currentError));
                 })
                 .catch(() => {
-                    setErrorText('Could not load the conversation.');
+                    setErrorText(CONVERSATION_LOAD_ERROR_TEXT);
                 });
         };
 
@@ -1274,15 +1276,15 @@ function App(): ReactElement {
         });
         const resultPromise = sendPromise.then((message) => {
             if (message.role === 'assistant') {
-                const localMessage: ChatMessage = {
-                    id: crypto.randomUUID(), botId: chatId, role: 'user',
-                    createdAt: Date.now(), sequence: message.sequence - 0.5,
-                    body: { kind: 'text', text },
-                };
-
                 // Setup input stays in this browser view and is never saved on the server.
                 setChatState((previousState) => {
-                    const withInput = upsertMessage(previousState.messages, localMessage);
+                    const withInput = text.trim() === ''
+                        ? previousState.messages
+                        : upsertMessage(previousState.messages, {
+                                id: crypto.randomUUID(), botId: chatId, role: 'user',
+                                createdAt: Date.now(), sequence: message.sequence - 0.5,
+                                body: { kind: 'text', text },
+                            });
                     const withReminder = upsertMessage(withInput, message);
 
                     return {
@@ -1581,12 +1583,28 @@ function App(): ReactElement {
         setIsBotProfileOpen(isOpen);
     }, []);
 
+    const openAccountPanel = useCallback(() => {
+        setIsBotListOpen(false);
+        setIsConnectAppsOpen(false);
+        setIsPeopleOpen(false);
+        setIsBotProfileOpen(false);
+        setIsAccountOpen(true);
+    }, []);
+    const closeAccountToBotList = useCallback(() => {
+        setIsAccountOpen(false);
+        setIsBotListOpen(true);
+    }, []);
+    const isTopLevelAccountOpen = isAccountOpen && !isActionLogOpen && !isAppUpdateOpen && !isUsageOpen && !isPeopleOpen && !isConnectAppsOpen;
+
     useSwipeMenu({
         isListOpen: isBotListOpen,
         setIsListOpen: setIsBotListOpen,
         isDetailsOpen: isBotProfileOpen,
         setIsDetailsOpen: setIsBotDetailsOpen,
         canOpenDetails: selectedBot !== undefined && selectedChannelId === undefined && !isPeopleOpen && !isAccountOpen && !isConnectAppsOpen,
+        onOpenAccount: openAccountPanel,
+        isAccountOpen: isTopLevelAccountOpen,
+        onCloseAccountToList: closeAccountToBotList,
     });
 
     const visibleMessages = useMemo(() => {
@@ -1616,6 +1634,8 @@ function App(): ReactElement {
     const selectedPaging = chatId === undefined ? undefined : olderPaging[chatId];
     const hasOlderMessages = selectedPaging?.hasMore === true;
     const isLoadingOlder = selectedPaging?.isLoading === true;
+    const lowestLoadedSequence = chatId === undefined ? Infinity : lowestSequenceOf(messages, chatId);
+    const oldestLoadedSequence = Number.isFinite(lowestLoadedSequence) ? lowestLoadedSequence : undefined;
 
     const botAttachments = chatId === undefined ? [] : (attachmentsByBot[chatId] ?? []);
     const isUploading = botAttachments.some(attachment => attachment.status === 'uploading');
@@ -1929,6 +1949,7 @@ function App(): ReactElement {
                                     actions={messageActions}
                                     hasOlderMessages={hasOlderMessages}
                                     isLoadingOlder={isLoadingOlder}
+                                    oldestLoadedSequence={oldestLoadedSequence}
                                     onLoadOlder={handleLoadOlder}
                                     onOpenBotList={() => {
                                         setIsBotListOpen(true);

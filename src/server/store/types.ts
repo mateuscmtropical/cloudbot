@@ -25,6 +25,7 @@ interface NewMessage {
 interface ListMessagesOptions {
     limit: number;
     beforeSequence?: number | undefined;
+    excludeToolActivity?: boolean | undefined;
 }
 
 interface StoreOptions {

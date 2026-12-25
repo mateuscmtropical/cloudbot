@@ -170,11 +170,17 @@ function SubagentList({ id, items, onStopTask }: SubagentListProps): ReactElemen
 // Above the message box while subagents work or other work goes on beside the chat: how many, and what each one does. The bot
 // can be talked to during background work, so the send button stays a send button, and this is where that work is stopped.
 function BackgroundWorkBar({ tasks, taskItems, subagents = [], onStop, onStopTask }: BackgroundWorkBarProps): ReactElement | null {
-    const [isListOpen, setIsListOpen] = useState(true);
+    const [isListOpen, setIsListOpen] = useState(false);
     const listId = useId();
     const taskCount = taskItems !== undefined && taskItems.length > 0 ? taskItems.length : tasks.length;
+    const hasWork = taskCount > 0 || subagents.length > 0;
 
-    if (taskCount === 0 && subagents.length === 0) {
+    // Reset to closed whenever all background work ends, so the next wave of tasks or subagents starts closed too.
+    if (!hasWork && isListOpen) {
+        setIsListOpen(false);
+    }
+
+    if (!hasWork) {
         return null;
     }
 

@@ -10,12 +10,13 @@ interface RoundButtonProps {
     id?: string;
     tone?: RoundButtonTone;
     disabled?: boolean;
+    tabIndex?: number;
     ariaExpanded?: boolean;
     ariaHaspopup?: 'dialog' | 'menu' | boolean;
     ariaControls?: string;
 }
 
-function RoundButton({ label, onClick, children, id, tone = 'default', disabled = false, ariaExpanded, ariaHaspopup, ariaControls }: RoundButtonProps): ReactElement {
+function RoundButton({ label, onClick, children, id, tone = 'default', disabled = false, tabIndex, ariaExpanded, ariaHaspopup, ariaControls }: RoundButtonProps): ReactElement {
     return (
         <button
             type="button"
@@ -26,6 +27,7 @@ function RoundButton({ label, onClick, children, id, tone = 'default', disabled 
             aria-haspopup={ariaHaspopup}
             aria-controls={ariaControls}
             disabled={disabled}
+            tabIndex={tabIndex}
             onClick={onClick}
         >
             {children}

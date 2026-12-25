@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import type { ReactElement } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { CSSProperties, ReactElement, ReactNode } from 'react';
 
 import type { BotSummary } from '../../shared/chatTypes.ts';
 import type { ChannelSummary } from '../../shared/channelTypes.ts';
@@ -9,7 +9,7 @@ import type { MascotState } from '../mascotState.ts';
 import { nextTap } from '../doubleTap.ts';
 import type { Tap } from '../doubleTap.ts';
 import type { MascotHopPoint } from '../mascotHop.ts';
-import { AppsGridIcon, PeopleIcon, PlusIcon, SearchIcon } from './icons.tsx';
+import { AppsGridIcon, MoreIcon, PeopleIcon, PlusIcon, SearchIcon } from './icons.tsx';
 import { BotActionsMenu } from './BotActionsMenu.tsx';
 import { BotListItem } from './BotListItem.tsx';
 import { CloudMascot } from './CloudMascot.tsx';
@@ -67,15 +67,86 @@ function initialsFromName(name: string): string {
     return initials.toLocaleUpperCase();
 }
 
+interface FloatingAction {
+    key: 'people' | 'search' | 'new-bot';
+    label: string;
+    icon: ReactNode;
+}
+
 function BotList({ bots, selectedBotId, selectedMascotState, channels, selectedChannelId, isOpen, onSelectBot, onSelectChannel, onNewBot, onNewGroup, onConnectApps, personName, onAccount, onPeople, onRenameBot, onDeleteBot, onOpenSearchHit, sharedGroups = [] }: BotListProps): ReactElement {
     const [renamingBotId, setRenamingBotId] = useState<string | undefined>(undefined);
     const [actionsBotId, setActionsBotId] = useState<string | undefined>(undefined);
     const [deletingBotId, setDeletingBotId] = useState<string | undefined>(undefined);
     const [deleteError, setDeleteError] = useState<string | undefined>(undefined);
     const [isDeleting, setIsDeleting] = useState(false);
+    const [isActionsOpen, setIsActionsOpen] = useState(false);
+    const [wasListOpen, setWasListOpen] = useState(isOpen);
     const [searchValue, setSearchValue] = useState('');
     const searchInputRef = useRef<HTMLInputElement>(null);
+    const fabRef = useRef<HTMLDivElement>(null);
+    const actionsMenuId = useId();
     const lastTapRef = useRef<Tap | undefined>(undefined);
+
+    if (wasListOpen !== isOpen) {
+        setWasListOpen(isOpen);
+
+        if (!isOpen && isActionsOpen) {
+            setIsActionsOpen(false);
+        }
+    }
+
+    useEffect(() => {
+        if (!isActionsOpen) {
+            return undefined;
+        }
+
+        const handleKeyDown = (event: KeyboardEvent): void => {
+            if (event.key === 'Escape') {
+                setIsActionsOpen(false);
+            }
+        };
+        const handlePointerDown = (event: PointerEvent): void => {
+            const target = event.target instanceof Node ? event.target : null;
+
+            if (target !== null && fabRef.current?.contains(target) !== true) {
+                setIsActionsOpen(false);
+            }
+        };
+
+        document.addEventListener('keydown', handleKeyDown);
+        document.addEventListener('pointerdown', handlePointerDown);
+
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown);
+            document.removeEventListener('pointerdown', handlePointerDown);
+        };
+    }, [isActionsOpen]);
+
+    const floatingActions: FloatingAction[] = [
+        ...(onPeople === undefined
+            ? []
+            : [{ key: 'people' as const, label: 'People', icon: <PeopleIcon /> }]),
+        { key: 'search', label: 'Focus search', icon: <SearchIcon /> },
+        { key: 'new-bot', label: 'New bot', icon: <PlusIcon /> },
+    ];
+
+    function handleFloatingAction(key: FloatingAction['key']): void {
+        setIsActionsOpen(false);
+
+        if (key === 'people') {
+            onPeople?.();
+
+            return;
+        }
+
+        if (key === 'search') {
+            searchInputRef.current?.focus();
+
+            return;
+        }
+
+        onNewBot();
+    }
     const className = isOpen ? 'bot-list is-open' : 'bot-list';
     const initials = personName === undefined ? '' : initialsFromName(personName);
     const accountInitials = initials.length === 0 ? 'CB' : initials;
@@ -117,20 +188,6 @@ function BotList({ bots, selectedBotId, selectedMascotState, channels, selectedC
                     {onAccount === undefined
                         ? <span className="bot-list-header-spacer" aria-hidden="true" />
                         : <RoundButton label="Account" tone="avatar" onClick={onAccount}>{accountInitials}</RoundButton>}
-                    <div className="bot-list-header-actions">
-                        {onPeople === undefined
-                            ? null
-                            : <RoundButton label="People" onClick={onPeople}><PeopleIcon /></RoundButton>}
-                        <RoundButton
-                            label="Focus search"
-                            onClick={() => {
-                                searchInputRef.current?.focus();
-                            }}
-                        >
-                            <SearchIcon />
-                        </RoundButton>
-                        <RoundButton label="New bot" onClick={onNewBot}><PlusIcon /></RoundButton>
-                    </div>
                 </div>
                 <div className="bot-items">
                     {visibleBots.map((bot) => {
@@ -267,21 +324,64 @@ function BotList({ bots, selectedBotId, selectedMascotState, channels, selectedC
                         ? null
                         : <MessageSearchResults query={searchValue} bots={bots} onOpenHit={onOpenSearchHit} />}
                 </div>
-                <div className="bot-list-footer">
-                    <RoundButton label="Connect apps" onClick={onConnectApps}><AppsGridIcon /></RoundButton>
-                    <PillField leftIcon={<SearchIcon />} className="bot-list-search">
-                        <input
-                            ref={searchInputRef}
-                            type="search"
-                            className="bot-list-search-input"
-                            aria-label="Search bots and messages"
-                            placeholder="Search"
-                            value={searchValue}
-                            onChange={(event) => {
-                                setSearchValue(event.currentTarget.value);
-                            }}
-                        />
-                    </PillField>
+                <div className="bot-list-footer-wrap">
+                    <div ref={fabRef} className="bot-list-fab" data-open={isActionsOpen ? 'true' : 'false'}>
+                        <div id={actionsMenuId} className="bot-list-fab-bubbles" aria-hidden={!isActionsOpen}>
+                            {floatingActions.map((action, index) => {
+                                // Rightmost bubble sits closest to the three-dots trigger, so it emerges first and retracts last.
+                                const distanceFromTrigger = floatingActions.length - index;
+                                const openIndex = distanceFromTrigger - 1;
+                                const closeIndex = index;
+                                const bubbleStyle = {
+                                    '--fab-distance': String(distanceFromTrigger),
+                                    '--fab-open-index': String(openIndex),
+                                    '--fab-close-index': String(closeIndex),
+                                } as CSSProperties;
+
+                                return (
+                                    <span key={action.key} className="bot-list-fab-bubble" style={bubbleStyle}>
+                                        <RoundButton
+                                            label={action.label}
+                                            tabIndex={isActionsOpen ? 0 : -1}
+                                            onClick={() => {
+                                                handleFloatingAction(action.key);
+                                            }}
+                                        >
+                                            {action.icon}
+                                        </RoundButton>
+                                    </span>
+                                );
+                            })}
+                        </div>
+                        <span className="bot-list-fab-trigger">
+                            <RoundButton
+                                label="More actions"
+                                ariaExpanded={isActionsOpen}
+                                ariaControls={actionsMenuId}
+                                onClick={() => {
+                                    setIsActionsOpen(open => !open);
+                                }}
+                            >
+                                <MoreIcon />
+                            </RoundButton>
+                        </span>
+                    </div>
+                    <div className="bot-list-footer">
+                        <RoundButton label="Connect apps" onClick={onConnectApps}><AppsGridIcon /></RoundButton>
+                        <PillField leftIcon={<SearchIcon />} className="bot-list-search">
+                            <input
+                                ref={searchInputRef}
+                                type="search"
+                                className="bot-list-search-input"
+                                aria-label="Search bots and messages"
+                                placeholder="Search"
+                                value={searchValue}
+                                onChange={(event) => {
+                                    setSearchValue(event.currentTarget.value);
+                                }}
+                            />
+                        </PillField>
+                    </div>
                 </div>
             </aside>
             {botToDelete === undefined

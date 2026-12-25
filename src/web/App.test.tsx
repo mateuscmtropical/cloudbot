@@ -17,9 +17,15 @@ vi.setConfig({ testTimeout: 15000 });
 function getBotListHeaderButton(label: string): HTMLElement {
     const botList = screen.getByRole('complementary', { name: 'Bots' });
     const botListQueries = within(botList);
-    const button = botListQueries.getByRole('button', { name: label });
+    const directButton = botListQueries.queryByRole('button', { name: label });
 
-    return button;
+    if (directButton !== null) {
+        return directButton;
+    }
+
+    fireEvent.click(botListQueries.getByRole('button', { name: 'More actions' }));
+
+    return botListQueries.getByRole('button', { name: label });
 }
 
 vi.mock('./apiClient.ts', () => ({
@@ -82,6 +88,7 @@ function renderedBotName(): string | null | undefined {
 
 afterEach(() => {
     cleanup();
+    window.localStorage.clear();
     vi.restoreAllMocks();
     document.querySelectorAll('[data-tab-icon]')
         .forEach((tabIcon) => {
@@ -1492,6 +1499,106 @@ describe('App older messages', () => {
         expect(listMessages)
             .toHaveBeenLastCalledWith('bot-1', { beforeSequence: 51, limit: 50 });
     });
+
+    it('loads older visible messages automatically when the newest page holds only hidden tool rows', async () => {
+        const stream: { onOpen?: () => void } = {};
+        const hiddenToolPage = Array.from({ length: MESSAGE_PAGE_SIZE }, (_unused, index): ChatMessage => ({
+            id: `tool-${String(index + 51)}`,
+            botId: 'bot-1',
+            role: 'assistant',
+            createdAt: index + 51,
+            sequence: index + 51,
+            body: { kind: 'toolActivity', toolName: 'Bash', status: 'done', summary: `step ${String(index + 51)}` },
+        }));
+        const earlierVisiblePage = [
+            createHistoryMessage(49, 'bot-1'),
+            createHistoryMessage(50, 'bot-1'),
+        ];
+
+        vi.mocked(listMessages)
+            .mockReset();
+        vi.mocked(listBots)
+            .mockResolvedValue([createBot('CloudBot')]);
+        vi.mocked(listMessages)
+            .mockResolvedValueOnce(hiddenToolPage)
+            .mockResolvedValueOnce(earlierVisiblePage);
+        vi.mocked(subscribeToEvents)
+            .mockImplementation((_botId, _onEvent, onOpen) => {
+                stream.onOpen = onOpen;
+
+                return () => {};
+            });
+
+        const { container } = render(<App />);
+
+        await waitFor(() => {
+            expect(stream.onOpen)
+                .toBeDefined();
+        });
+
+        const messageList = container.querySelector<HTMLElement>('.message-list');
+
+        if (messageList === null) {
+            throw new Error('The message list is missing');
+        }
+
+        Object.defineProperty(messageList, 'clientHeight', { configurable: true, value: 800 });
+        Object.defineProperty(messageList, 'scrollHeight', { configurable: true, value: 0 });
+
+        act(() => {
+            stream.onOpen?.();
+        });
+
+        await waitFor(() => {
+            expect(container.textContent)
+                .toContain('bot-1 50');
+        });
+        expect(listMessages)
+            .toHaveBeenLastCalledWith('bot-1', { beforeSequence: 51, limit: 50 });
+    });
+
+    it('clears the conversation load error after a later reconnect succeeds', async () => {
+        const stream: { onOpen?: () => void } = {};
+
+        vi.mocked(listMessages)
+            .mockReset();
+        vi.mocked(listBots)
+            .mockResolvedValue([createBot('CloudBot')]);
+        vi.mocked(listMessages)
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValueOnce([createHistoryMessage(1, 'bot-1')]);
+        vi.mocked(subscribeToEvents)
+            .mockImplementation((_botId, _onEvent, onOpen) => {
+                stream.onOpen = onOpen;
+
+                return () => {};
+            });
+
+        const { container } = render(<App />);
+
+        await waitFor(() => {
+            expect(stream.onOpen)
+                .toBeDefined();
+        });
+
+        act(() => {
+            stream.onOpen?.();
+        });
+        await waitFor(() => {
+            expect(container.textContent)
+                .toContain('Could not load the conversation.');
+        });
+
+        act(() => {
+            stream.onOpen?.();
+        });
+        await waitFor(() => {
+            expect(container.textContent)
+                .toContain('bot-1 1');
+        });
+        expect(container.textContent)
+            .not.toContain('Could not load the conversation.');
+    });
 });
 
 describe('App setup reminder', () => {
@@ -1846,6 +1953,9 @@ describe('App thinking bubble', () => {
         const subagent = { id: 'a1', description: 'Inspect logs', startedAt: Date.now(), isInBackground: true, model: 'claude-sonnet-5-6', effort: 'high', contextTokens: 5000 };
 
         emit({ type: 'turn', botId: 'bot-1', isRunning: true, subagents: [subagent] });
+        expect(screen.queryByRole('button', { name: 'Stop Inspect logs' }))
+            .toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Show what runs' }));
 
         // Cancel leaves everything running.
         fireEvent.click(screen.getByRole('button', { name: 'Stop Inspect logs' }));
@@ -1890,6 +2000,10 @@ describe('App thinking bubble', () => {
         emit({ type: 'turn', botId: 'bot-1', isRunning: true, subagents: [subagent, { ...subagent, id: 'a2', description: 'Find the files' }], isSameReply: true });
         expect(screen.getByText('2 subagents running'))
             .toBeTruthy();
+        // Starts closed with a compact preview, and opens on tap.
+        expect(screen.queryAllByRole('listitem'))
+            .toEqual([]);
+        fireEvent.click(screen.getByRole('button', { name: 'Show what runs' }));
         expect(screen.getByText('Find the files'))
             .toBeTruthy();
         emit({ type: 'turn', botId: 'bot-1', isRunning: false, subagents: [subagent] });

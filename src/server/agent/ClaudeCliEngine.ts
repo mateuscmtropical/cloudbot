@@ -79,7 +79,11 @@ function buildContent(text: string, images: TurnImage[]): unknown {
         source: { type: 'base64', media_type: image.mediaType, data: image.data },
     }));
 
-    return images.length === 0 ? text : [{ type: 'text', text }, ...imageBlocks];
+    if (imageBlocks.length === 0) {
+        return text;
+    }
+
+    return text === '' ? imageBlocks : [{ type: 'text', text }, ...imageBlocks];
 }
 
 // The CLI reads one user message from stdin.
@@ -960,6 +964,10 @@ class ClaudeCliEngine implements AgentRunner {
                 ) {
                     latestModel = message.message.model;
                     yield { type: 'runtime', model: latestModel };
+                }
+
+                if (message.type === 'system' && message.subtype === 'compact_boundary') {
+                    latestContextTokens = undefined;
                 }
 
                 const usedTokens = contextTokensOf(message);

@@ -75,16 +75,21 @@ function renderBody(message: ChatMessage, actions: MessageActions, ownFileUrl: s
     const body = message.body;
 
     switch (body.kind) {
-        case 'text':
+        case 'text': {
+            const attachments = body.attachments;
+            const hasAttachments = attachments !== undefined && attachments.length > 0;
+            const hasText = body.text.trim() !== '';
+
             return (
                 <div className="text-message">
                     {body.author === undefined ? null : <span className="message-author">{body.author}</span>}
-                    {body.attachments === undefined || body.attachments.length === 0 ? null : renderAttachments(message, body.attachments)}
-                    <div className="bubble markdown" dangerouslySetInnerHTML={{ __html: renderMarkdown(body.text) }} />
+                    {hasAttachments ? renderAttachments(message, attachments) : null}
+                    {hasText || !hasAttachments ? <div className="bubble markdown" dangerouslySetInnerHTML={{ __html: renderMarkdown(body.text) }} /> : null}
                     {body.isQueued === true ? <span className="queued-label">Queued</span> : null}
-                    {message.role === 'assistant' ? <ReadAloudButton messageId={message.id} text={body.text} /> : null}
+                    {message.role === 'assistant' && hasText ? <ReadAloudButton messageId={message.id} text={body.text} /> : null}
                 </div>
             );
+        }
         case 'choice':
             return (
                 <ChatCard text={body.prompt}>

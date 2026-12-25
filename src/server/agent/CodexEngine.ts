@@ -757,7 +757,8 @@ class CodexEngine implements AgentRunner {
             const promptText = skill === undefined ? request.prompt : request.prompt.replace('/', () => '$');
             const skillInputs = skill === undefined ? [] : [{ type: 'skill', name: skill.name, path: skill.path }];
             const imageInputs = imagePaths.map(path => ({ type: 'localImage', path }));
-            const input = [{ type: 'text', text: promptText, text_elements: [] }, ...skillInputs, ...imageInputs];
+            const textInputs = promptText === '' && imageInputs.length > 0 ? [] : [{ type: 'text', text: promptText, text_elements: [] }];
+            const input = [...textInputs, ...skillInputs, ...imageInputs];
             const turnAnswer = await call('turn/start', {
                 threadId,
                 input,
@@ -787,7 +788,8 @@ class CodexEngine implements AgentRunner {
 
                     const steeredPaths = writeImages(steered.images ?? []);
                     const steeredImages = steeredPaths.map(path => ({ type: 'localImage', path }));
-                    const steeredInput = [{ type: 'text', text: steered.text, text_elements: [] }, ...steeredImages];
+                    const steeredTextInputs = steered.text === '' && steeredImages.length > 0 ? [] : [{ type: 'text', text: steered.text, text_elements: [] }];
+                    const steeredInput = [...steeredTextInputs, ...steeredImages];
                     const answer = await call('turn/steer', { threadId, expectedTurnId: turnId, input: steeredInput });
 
                     if (answer.error !== undefined) {

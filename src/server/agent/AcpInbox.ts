@@ -55,7 +55,9 @@ function sleep(milliseconds: number): Promise<void> {
 }
 
 function toContent(text: string, images: TurnImage[]): Record<string, unknown>[] {
-    return [{ type: 'text', text }, ...images.map(image => ({ type: 'image', mimeType: image.mediaType, data: image.data }))];
+    const imageBlocks = images.map(image => ({ type: 'image', mimeType: image.mediaType, data: image.data }));
+
+    return text === '' && imageBlocks.length > 0 ? imageBlocks : [{ type: 'text', text }, ...imageBlocks];
 }
 
 // Hands new messages of the owner to an ACP agent while its prompt runs. A message counts as read only when the agent wrote

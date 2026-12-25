@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 
 import { SNIPPET_MARK_END, SNIPPET_MARK_START } from '../../shared/searchTypes.ts';
 import type { MessageSearchHit } from '../../shared/searchTypes.ts';
@@ -127,7 +127,10 @@ class MessageStore {
         const pageCondition = options.beforeSequence === undefined
             ? undefined
             : lt(messages.sequence, options.beforeSequence);
-        const filter = and(botCondition, pageCondition);
+        const visibleCondition = options.excludeToolActivity === true
+            ? ne(messages.kind, 'toolActivity')
+            : undefined;
+        const filter = and(botCondition, pageCondition, visibleCondition);
         const newestFirst = desc(messages.sequence);
         const rows = await this.database.select()
             .from(messages)

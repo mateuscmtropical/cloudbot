@@ -83,7 +83,7 @@ function UsageStrip({ botId, isRunning, changeCount, refreshCount = 0, contextUs
             {missing !== undefined || typeof usage === 'string'
                 ? (
                         <>
-                            <span>{missing}</span>
+                            <span className="usage-strip-note">{missing}</span>
                             {usage !== 'loading' && contextPercent !== undefined ? <ContextStripItem percent={contextPercent} /> : null}
                         </>
                     )

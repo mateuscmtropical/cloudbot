@@ -277,4 +277,36 @@ describe.skipIf(process.platform === 'win32')('AgyEngine', () => {
                 { type: 'turn_error', message: 'Gemini: quota exhausted', isUsageLimit: true },
             ]);
     });
+
+    it('carries an attachment-only prompt when the owner sends a file with no text', async () => {
+        const { engine, agy } = makeEngine();
+        const attachmentPrompt = '⟦from: the owner | instruction⟧\nThe user attached these files. Read them at these paths:\n- /data/uploads/b/clip.mp4 (clip.mp4, application/octet-stream, 13631488 bytes)';
+        let sentLine = '';
+
+        agy.stdin.on('data', (chunk: Buffer) => {
+            sentLine = `${sentLine}${chunk.toString('utf8')}`;
+        });
+        const events: AgentEvent[] = [];
+        const reading = (async () => {
+            for await (const event of engine.runTurn({ botId: 'bot', workspaceDir, prompt: attachmentPrompt, abortSignal: new AbortController().signal })) {
+                events.push(event);
+            }
+        })();
+
+        await vi.waitFor(() => {
+            expect(sentLine)
+                .toContain('clip.mp4');
+        });
+        agy.stdout.end(`${JSON.stringify({ event: 'result', result: { status: 'OK', response: 'Watched it.' } })}\n`);
+        await reading;
+
+        const parsed = JSON.parse(sentLine.trim()) as { event: string; message: { content: { type: string; text: string }[] } };
+
+        expect(parsed.event)
+            .toBe('user');
+        expect(parsed.message.content[0]?.text)
+            .toContain(attachmentPrompt);
+        expect(events)
+            .toContainEqual({ type: 'turn_finished' });
+    });
 });
