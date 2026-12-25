@@ -254,6 +254,61 @@ describe('fetchMemoryBriefing and fetchMemoryRecapAnchor', () => {
         expect(missing)
             .toBeUndefined();
     });
+
+    it('uses GET /handoff with claim=0 and lineage when session-start metadata is provided and falls back to GET /brief when empty', async () => {
+        const requestedUrls: string[] = [];
+        const fetchMock = vi.fn<typeof fetch>()
+            .mockImplementation((input) => {
+                const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+
+                requestedUrls.push(url);
+
+                if (url.includes('/handoff?') && url.includes('lineage=chat-with-handoff')) {
+                    return Promise.resolve(new Response('Pending handoff offer: hf-123\n# Project brief', { status: 200 }));
+                }
+
+                if (url.includes('/handoff?')) {
+                    return Promise.resolve(new Response('', { status: 200 }));
+                }
+
+                return Promise.resolve(new Response('# Fallback brief', { status: 200 }));
+            });
+
+        const withHandoff = await fetchMemoryBriefing({
+            baseUrl: 'http://127.0.0.1:9226',
+            projectId: 'bot-1',
+            lineage: 'chat-with-handoff',
+            agent: 'codex',
+            cwd: '/work/repo',
+            source: 'startup',
+            fetchFunction: fetchMock,
+        });
+
+        expect(withHandoff)
+            .toContain('Pending handoff offer: hf-123');
+        expect(requestedUrls[0])
+            .toContain('/handoff?');
+        expect(requestedUrls[0])
+            .toContain('claim=0');
+        expect(requestedUrls[0])
+            .toContain('lineage=chat-with-handoff');
+        expect(requestedUrls[0])
+            .toContain('agent=codex');
+
+        const fallback = await fetchMemoryBriefing({
+            baseUrl: 'http://127.0.0.1:9226',
+            projectId: 'bot-1',
+            lineage: 'chat-empty',
+            agent: 'claude-code',
+            cwd: '/work/repo',
+            fetchFunction: fetchMock,
+        });
+
+        expect(fallback)
+            .toContain('# Fallback brief');
+        expect(requestedUrls.some(url => url.includes('/brief?')))
+            .toBe(true);
+    });
 });
 
 describe('loadTurnMemoryContext and composeTurnSystemPrompt', () => {
@@ -270,10 +325,20 @@ describe('loadTurnMemoryContext and composeTurnSystemPrompt', () => {
             kind: 'brief',
             projectId: 'bot-1',
             sessionId: null,
+            lineage: 'chat-1',
+            agent: 'claude-code',
+            cwd: '/work',
+            source: 'startup',
         }))
             .toBe('BRIEF_BLOCK');
         expect(fetchBriefing)
-            .toHaveBeenCalledWith('bot-1', { signal: undefined });
+            .toHaveBeenCalledWith('bot-1', {
+                lineage: 'chat-1',
+                agent: 'claude-code',
+                cwd: '/work',
+                source: 'startup',
+                signal: undefined,
+            });
 
         expect(await loadTurnMemoryContext({
             memoryClient: { fetchBriefing, fetchRecapAnchor },

@@ -7,7 +7,19 @@ import type { McpServerConfig } from '../agent/AgentRunner.ts';
 import { DesktopSupervisor } from '../desktop/DesktopSupervisor.ts';
 import type { DesktopSpawnFunction } from '../desktop/DesktopSupervisor.ts';
 import { fetchMemoryBriefing, fetchMemoryRecapAnchor } from './MemoryBriefing.ts';
-import type { MemoryFetchFunction } from './MemoryBriefing.ts';
+import type { FetchMemoryBriefingRequest, MemoryFetchFunction } from './MemoryBriefing.ts';
+import {
+    buildCompactionHookBatch,
+    buildSessionEndHookBatch,
+    buildTurnHookBatch,
+    sendHookBatch,
+} from './MemoryCapture.ts';
+import type {
+    CompactionCaptureRecord,
+    SessionEndCaptureRecord,
+    TurnCaptureRecord,
+} from './MemoryCapture.ts';
+import { DEFAULT_OBSERVATION_RETENTION_DAYS } from './MemorySettings.ts';
 
 // The image installs the binary here. It is root-owned, so the bot user cannot replace it.
 const AI_MEMORY_BINARY_PATH = '/usr/local/bin/ai-memory';
@@ -24,6 +36,10 @@ const STOP_GRACE_MS = 5_000;
 const STOP_KILL_WAIT_MS = 3_000;
 const AI_MEMORY_FEEDBACK_DEMOTION = 0.25;
 const AI_MEMORY_QUERY_SIGNAL_WEIGHT = 0.15;
+const AI_MEMORY_ASSISTANT_EXCERPT_MAX_BYTES = 2_000;
+const AI_MEMORY_PROFILE_DIGEST_MAX_BYTES = 3_000;
+const AI_MEMORY_PROFILE_MIN_SESSIONS = 2;
+const AI_MEMORY_MAINTENANCE_INTERVAL_SECS = 86_400;
 // A standard initialize request. The probe only checks that the server answers it.
 const INITIALIZE_BODY = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'cloudbot', version: '1.0.0' } } });
 
@@ -35,11 +51,18 @@ interface WaitUntilReadyOptions {
     signal?: AbortSignal | undefined;
 }
 
+interface AiMemoryConfigOptions {
+    isGroup?: boolean | undefined;
+    observationRetentionDays?: number | undefined;
+}
+
 interface AiMemoryServiceOptions {
     binaryPath: string;
     // The folder of the store and the config. Only the server user writes there.
     folder: string;
     port?: number | undefined;
+    isGroup?: boolean | undefined;
+    observationRetentionDays?: number | undefined;
     // Tests inject fakes here. Production spawns the binary.
     spawnFunction?: DesktopSpawnFunction | undefined;
     probe?: ProbeFunction | undefined;
@@ -63,13 +86,59 @@ function buildAiMemoryArguments(folder: string, configPath: string, port: number
 
 // Local embeddings download a model on the first start. The bots do not need it, so the server stays offline.
 // Feedback demotion lowers stale or wrong pages in search, and query signals boost pages that proved useful.
-function renderAiMemoryConfig(): string {
+// Handoffs stay in offer mode so parallel conversations never steal each other's baton.
+// Personal profile learning is enabled only in personal instances and stays off in shared groups.
+function renderAiMemoryConfig(options: AiMemoryConfigOptions = {}): string {
+    const isGroup = options.isGroup === true;
+    const retentionDays = options.observationRetentionDays ?? DEFAULT_OBSERVATION_RETENTION_DAYS;
+    const profileLines = isGroup
+        ? [
+                '[profile]',
+                'enabled = false',
+                'inject_on_session_start = false',
+            ]
+        : [
+                '[profile]',
+                'enabled = true',
+                'inject_on_session_start = true',
+                `digest_max_bytes = ${String(AI_MEMORY_PROFILE_DIGEST_MAX_BYTES)}`,
+                'harvest_prompts = "interactive"',
+                `min_sessions = ${String(AI_MEMORY_PROFILE_MIN_SESSIONS)}`,
+            ];
+
     return [
         'embedding_provider = "none"',
+        'capture_assistant = true',
+        `assistant_excerpt_max_bytes = ${String(AI_MEMORY_ASSISTANT_EXCERPT_MAX_BYTES)}`,
         '',
         '[retrieval]',
         `feedback_demotion = ${String(AI_MEMORY_FEEDBACK_DEMOTION)}`,
         `query_signal_weight = ${String(AI_MEMORY_QUERY_SIGNAL_WEIGHT)}`,
+        '',
+        '[ingest]',
+        'index_file_paths = true',
+        '',
+        '[handoff]',
+        'claim_on_session_start = false',
+        'deliver_on_session_start = true',
+        'create_on_session_end = true',
+        '',
+        '[decay]',
+        // Keep automatic wiki page eviction off so scheduled maintenance stays report-only for pages;
+        // raw observations of already-consolidated sessions still prune past observation_retention_days.
+        'cold_threshold = 0.0',
+        `observation_retention_days = ${String(retentionDays)}`,
+        '',
+        '[maintenance]',
+        `lint_interval_secs = ${String(AI_MEMORY_MAINTENANCE_INTERVAL_SECS)}`,
+        'lint_llm_interval_secs = 0',
+        `forget_sweep_interval_secs = ${String(AI_MEMORY_MAINTENANCE_INTERVAL_SECS)}`,
+        '',
+        '[auto_improve]',
+        'require_approval = true',
+        'require_approval_prefixes = ["_rules/"]',
+        '',
+        ...profileLines,
         '',
     ].join('\n');
 }
@@ -80,8 +149,8 @@ function spawnAiMemory(folder: string): DesktopSpawnFunction {
 }
 
 // The mode of mkdir and writeFile applies only when the item is made, so an existing one is set again.
-function prepareFolder(folder: string, configPath: string): void {
-    const configText = renderAiMemoryConfig();
+function prepareFolder(folder: string, configPath: string, configOptions: AiMemoryConfigOptions): void {
+    const configText = renderAiMemoryConfig(configOptions);
 
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     chmodSync(folder, 0o700);
@@ -155,9 +224,11 @@ class AiMemoryService {
     private readonly supervisor: DesktopSupervisor;
     private readonly folder: string;
     private readonly configPath: string;
+    private readonly isGroup: boolean;
     private readonly log: (message: string) => void;
     private readonly readyListeners = new Set<ReadyListener>();
     private readonly stopWaiters = new Set<() => void>();
+    private observationRetentionDays: number;
     private child: ChildProcess | undefined;
     private pollTimer: NodeJS.Timeout | undefined;
     private isStarted = false;
@@ -170,6 +241,8 @@ class AiMemoryService {
         this.binaryPath = options.binaryPath;
         this.folder = options.folder;
         this.configPath = configPath;
+        this.isGroup = options.isGroup === true;
+        this.observationRetentionDays = options.observationRetentionDays ?? DEFAULT_OBSERVATION_RETENTION_DAYS;
         this.baseUrl = memoryBaseUrl(port);
         this.url = memoryUrl(port);
         this.probe = options.probe ?? probeAiMemory;
@@ -201,9 +274,20 @@ class AiMemoryService {
         return this.baseUrl;
     }
 
+    isGroupInstance(): boolean {
+        return this.isGroup;
+    }
+
+    isReady(): boolean {
+        return this.isListening;
+    }
+
     start(): void {
         try {
-            prepareFolder(this.folder, this.configPath);
+            prepareFolder(this.folder, this.configPath, {
+                isGroup: this.isGroup,
+                observationRetentionDays: this.observationRetentionDays,
+            });
         } catch {
             this.log('Could not prepare the ai-memory folder, so ai-memory stays off.');
 
@@ -212,6 +296,30 @@ class AiMemoryService {
 
         this.isStarted = true;
         this.supervisor.start();
+    }
+
+    // Applies an updated observation retention setting to config.toml and restarts ai-memory if it is running.
+    async setObservationRetentionDays(days: number): Promise<void> {
+        this.observationRetentionDays = days;
+
+        const wasStarted = this.isStarted;
+
+        if (!wasStarted) {
+            try {
+                prepareFolder(this.folder, this.configPath, {
+                    isGroup: this.isGroup,
+                    observationRetentionDays: this.observationRetentionDays,
+                });
+            } catch {
+                // Folder preparation errors are reported on the next start.
+            }
+
+            return;
+        }
+
+        await this.stopAndWait();
+        this.start();
+        await this.waitUntilReady({ timeoutMs: READY_WAIT_MS });
     }
 
     stop(): void {
@@ -270,8 +378,9 @@ class AiMemoryService {
         return this.isListening ? { type: 'http', url: this.url } : undefined;
     }
 
-    // Fetches a short, untrusted-data framed project brief for a new conversation while the server answers.
-    fetchBriefing(projectId: string, options: { signal?: AbortSignal | undefined } = {}): Promise<string | undefined> {
+    // Fetches a short, untrusted-data framed session-start context (profile digest, handoff offer and project brief)
+    // while the server answers.
+    fetchBriefing(projectId: string, options: FetchMemoryBriefingRequest = {}): Promise<string | undefined> {
         if (!this.isListening) {
             return Promise.resolve(undefined);
         }
@@ -279,6 +388,10 @@ class AiMemoryService {
         return fetchMemoryBriefing({
             baseUrl: this.baseUrl,
             projectId,
+            lineage: options.lineage,
+            agent: options.agent,
+            cwd: options.cwd,
+            source: options.source,
             signal: options.signal,
             fetchFunction: this.fetchFunction,
         });
@@ -293,6 +406,54 @@ class AiMemoryService {
         return fetchMemoryRecapAnchor({
             baseUrl: this.baseUrl,
             sessionId,
+            signal: options.signal,
+            fetchFunction: this.fetchFunction,
+        });
+    }
+
+    // Sends a sanitized turn lifecycle batch to POST /hook/batch while the server answers.
+    captureTurn(record: TurnCaptureRecord, options: { signal?: AbortSignal | undefined } = {}): Promise<boolean> {
+        if (!this.isListening) {
+            return Promise.resolve(false);
+        }
+
+        const items = buildTurnHookBatch(record);
+
+        return sendHookBatch({
+            baseUrl: this.baseUrl,
+            items,
+            signal: options.signal,
+            fetchFunction: this.fetchFunction,
+        });
+    }
+
+    // Sends PreCompact and PostCompaction markers so post-compaction recaps match the compacted session.
+    captureCompaction(record: CompactionCaptureRecord, options: { signal?: AbortSignal | undefined } = {}): Promise<boolean> {
+        if (!this.isListening) {
+            return Promise.resolve(false);
+        }
+
+        const items = buildCompactionHookBatch(record);
+
+        return sendHookBatch({
+            baseUrl: this.baseUrl,
+            items,
+            signal: options.signal,
+            fetchFunction: this.fetchFunction,
+        });
+    }
+
+    // Sends SessionEnd inline via /hook/batch so deterministic session synthesis and auto-handoff complete before the next session starts.
+    captureSessionEnd(record: SessionEndCaptureRecord, options: { signal?: AbortSignal | undefined } = {}): Promise<boolean> {
+        if (!this.isListening) {
+            return Promise.resolve(false);
+        }
+
+        const items = buildSessionEndHookBatch(record);
+
+        return sendHookBatch({
+            baseUrl: this.baseUrl,
+            items,
             signal: options.signal,
             fetchFunction: this.fetchFunction,
         });
@@ -456,7 +617,14 @@ class AiMemoryService {
 }
 
 // Returns undefined when the switch is off or the image has no binary, so the turns stay as they were before memory.
-function createAiMemoryService(options: { isEnabled: boolean; dataDir: string; binaryPath?: string | undefined; binaryExists?: ((path: string) => boolean) | undefined }): AiMemoryService | undefined {
+function createAiMemoryService(options: {
+    isEnabled: boolean;
+    dataDir: string;
+    isGroup?: boolean | undefined;
+    observationRetentionDays?: number | undefined;
+    binaryPath?: string | undefined;
+    binaryExists?: ((path: string) => boolean) | undefined;
+}): AiMemoryService | undefined {
     if (!options.isEnabled) {
         return undefined;
     }
@@ -472,14 +640,23 @@ function createAiMemoryService(options: { isEnabled: boolean; dataDir: string; b
 
     const folder = join(options.dataDir, AI_MEMORY_FOLDER_NAME);
 
-    return new AiMemoryService({ binaryPath, folder });
+    return new AiMemoryService({
+        binaryPath,
+        folder,
+        isGroup: options.isGroup,
+        observationRetentionDays: options.observationRetentionDays,
+    });
 }
 
 export {
+    AI_MEMORY_ASSISTANT_EXCERPT_MAX_BYTES,
     AI_MEMORY_BINARY_PATH,
     AI_MEMORY_FEEDBACK_DEMOTION,
+    AI_MEMORY_MAINTENANCE_INTERVAL_SECS,
     AI_MEMORY_PATH,
     AI_MEMORY_PORT,
+    AI_MEMORY_PROFILE_DIGEST_MAX_BYTES,
+    AI_MEMORY_PROFILE_MIN_SESSIONS,
     AI_MEMORY_QUERY_SIGNAL_WEIGHT,
     AiMemoryService,
     READY_WAIT_MS,
@@ -487,4 +664,4 @@ export {
     createAiMemoryService,
     renderAiMemoryConfig,
 };
-export type { AiMemoryServiceOptions, ProbeFunction, ReadyListener, WaitUntilReadyOptions };
+export type { AiMemoryConfigOptions, AiMemoryServiceOptions, ProbeFunction, ReadyListener, WaitUntilReadyOptions };

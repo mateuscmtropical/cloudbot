@@ -40,17 +40,54 @@ describe('buildAiMemoryArguments', () => {
 });
 
 describe('renderAiMemoryConfig', () => {
-    it('turns local embeddings off and enables retrieval feedback demotion and query signal weight', () => {
+    it('turns local embeddings off, configures safe capture/handoff/decay/auto-improve and enables personal profile by default', () => {
         const config = renderAiMemoryConfig();
 
         expect(config)
             .toContain('embedding_provider = "none"');
+        expect(config)
+            .toContain('capture_assistant = true');
         expect(config)
             .toContain('[retrieval]');
         expect(config)
             .toContain('feedback_demotion = 0.25');
         expect(config)
             .toContain('query_signal_weight = 0.15');
+        expect(config)
+            .toContain('[ingest]\nindex_file_paths = true');
+        expect(config)
+            .toContain('claim_on_session_start = false');
+        expect(config)
+            .toContain('deliver_on_session_start = true');
+        expect(config)
+            .toContain('create_on_session_end = true');
+        expect(config)
+            .toContain('cold_threshold = 0.0');
+        expect(config)
+            .toContain('observation_retention_days = 90');
+        expect(config)
+            .toContain('lint_llm_interval_secs = 0');
+        expect(config)
+            .toContain('require_approval = true');
+        expect(config)
+            .toContain('require_approval_prefixes = ["_rules/"]');
+        expect(config)
+            .toContain('[profile]\nenabled = true');
+        expect(config)
+            .toContain('harvest_prompts = "interactive"');
+        expect(config)
+            .toContain('min_sessions = 2');
+    });
+
+    it('disables personal profile learning in shared group containers and applies custom observation retention', () => {
+        const config = renderAiMemoryConfig({ isGroup: true, observationRetentionDays: 30 });
+
+        expect(config)
+            .toContain('observation_retention_days = 30');
+        expect(config)
+            .toContain('[profile]\nenabled = false\ninject_on_session_start = false');
+        expect(config)
+            .not.toContain('harvest_prompts = "interactive"');
     });
 });
 
@@ -448,6 +485,100 @@ describe('AiMemoryService', () => {
             .toContain('BEGIN AI MEMORY POST-COMPACTION RECAP (UNTRUSTED DATA)');
         expect(recap)
             .toContain('- Prompt');
+
+        service.stop();
+    });
+
+    it('sends captureTurn, captureCompaction and captureSessionEnd batches only while listening and updates retention config', async () => {
+        const postedBodies: unknown[] = [];
+        const fetchMock = vi.fn<typeof fetch>()
+            .mockImplementation((_input, init) => {
+                const rawBody = typeof init?.body === 'string' ? init.body : '{}';
+
+                postedBodies.push(JSON.parse(rawBody));
+
+                return Promise.resolve(new Response(JSON.stringify({ accepted: 1, results: [] }), { status: 200 }));
+            });
+        const service = new AiMemoryService({
+            binaryPath: '/usr/local/bin/ai-memory',
+            folder,
+            port: 9226,
+            spawnFunction: (command, args) => {
+                const child = createFakeChild();
+
+                spawnCalls.push({ command, args });
+                children.push(child);
+
+                return child as unknown as ChildProcess;
+            },
+            probe: () => Promise.resolve(answer.isUp),
+            fetchFunction: fetchMock,
+            log: (message) => {
+                logs.push(message);
+            },
+        });
+
+        // Updating retention before start writes config.toml without spawning.
+        await service.setObservationRetentionDays(45);
+        expect(readFileSync(join(folder, 'config.toml'), 'utf8'))
+            .toContain('observation_retention_days = 45');
+
+        service.start();
+        await vi.advanceTimersByTimeAsync(0);
+
+        // Not listening yet: capture calls return false without touching fetch.
+        expect(await service.captureSessionEnd({
+            projectId: 'bot-1',
+            chatId: 'chat-1',
+            provider: 'claude',
+            sessionId: 'sess-1',
+            workspaceDir: '/work',
+            endId: 'end-0',
+            reason: 'clear',
+        }))
+            .toBe(false);
+        expect(fetchMock)
+            .not.toHaveBeenCalled();
+
+        answer.isUp = true;
+        await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+        expect(await service.captureTurn({
+            projectId: 'bot-1',
+            chatId: 'chat-1',
+            provider: 'claude',
+            sessionId: 'sess-1',
+            workspaceDir: '/work',
+            turnId: 'turn-1',
+            isNewSession: true,
+            prompt: 'Hello world',
+            assistantText: 'Hi there',
+            toolCalls: [],
+            isAutomation: false,
+        }))
+            .toBe(true);
+        expect(await service.captureCompaction({
+            projectId: 'bot-1',
+            chatId: 'chat-1',
+            provider: 'claude',
+            sessionId: 'sess-1',
+            workspaceDir: '/work',
+            compactionId: 'cmp-1',
+        }))
+            .toBe(true);
+        expect(await service.captureSessionEnd({
+            projectId: 'bot-1',
+            chatId: 'chat-1',
+            provider: 'claude',
+            sessionId: 'sess-1',
+            workspaceDir: '/work',
+            endId: 'end-1',
+            reason: 'provider_switch',
+        }))
+            .toBe(true);
+
+        expect(postedBodies)
+            .toHaveLength(3);
 
         service.stop();
     });

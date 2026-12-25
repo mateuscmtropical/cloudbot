@@ -44,8 +44,50 @@ describe('ai-memory tools', () => {
             .toBe('review');
         expect(classify('mcp__memory__memory_consolidate'))
             .toBe('review');
+        expect(classify('mcp__memory__memory_auto_improve'))
+            .toBe('always-ask');
         expect(classify('mcp__memory__memory_message_send'))
             .toBe('always-ask');
+    });
+
+    it('always asks the owner before modifying _rules/ or owner profile pages, even on auto-allowed tools', () => {
+        expect(classifyToolCall({ toolName: 'mcp__memory__memory_write_page', input: { path: '_rules/safety.md', body: '# Safety' } }))
+            .toBe('always-ask');
+        expect(classifyToolCall({ toolName: 'mcp__memory__memory_patch_page', input: { path: './_rules/deploy.md' } }))
+            .toBe('always-ask');
+        expect(classifyToolCall({ toolName: 'mcp__memory__memory_write_page', input: { path: 'notes/../_rules/escape.md' } }))
+            .toBe('always-ask');
+        expect(classifyToolCall({ toolName: 'mcp__memory__memory_write_page', input: { scope: 'profile', path: 'style.md' } }))
+            .toBe('always-ask');
+        expect(classifyToolCall({ toolName: 'mcp__memory__memory_delete_page', input: { path: 'profile/_do_not_record.md' } }))
+            .toBe('always-ask');
+        expect(classifyToolCall({
+            toolName: 'mcp__memory__memory_write_pages_batch',
+            input: { pages: [{ path: 'notes/ok.md' }, { path: '_rules/override.md' }] },
+        }))
+            .toBe('always-ask');
+        expect(classifyToolCall({
+            toolName: 'call_mcp_tool',
+            input: { ServerName: 'memory', ToolName: 'memory_auto_improve', Arguments: {} },
+        }))
+            .toBe('always-ask');
+        expect(classifyToolCall({
+            toolName: 'call_mcp_tool',
+            input: { ServerName: 'memory', ToolName: 'memory_message_send', Arguments: { to: 'other' } },
+        }))
+            .toBe('always-ask');
+        expect(classifyToolCall({
+            toolName: 'mcp__memory__memory_forget_sweep',
+            input: { workspace: 'cloudbot', project: 'bot-1' },
+        }))
+            .toBe('always-ask');
+        expect(classifyToolCall({
+            toolName: 'mcp__memory__memory_forget_sweep',
+            input: { workspace: 'cloudbot', project: 'bot-1', dry_run: true },
+        }))
+            .toBe('review');
+        expect(classifyToolCall({ toolName: 'mcp__memory__memory_write_page', input: { path: 'notes/project.md', body: '# Project' } }))
+            .toBe('skip');
     });
 });
 

@@ -20,6 +20,8 @@ import type { ActionLog } from './logs/ActionLog.ts';
 import { createActionLogRoutes } from './logs/createActionLogRoutes.ts';
 import type { AiMemoryBackupService } from './memory/AiMemoryBackupService.ts';
 import { createMemoryBackupRoutes } from './memory/createMemoryBackupRoutes.ts';
+import { createMemorySettingsRoutes } from './memory/createMemorySettingsRoutes.ts';
+import type { MemorySettingsRoutesOptions } from './memory/createMemorySettingsRoutes.ts';
 import { createAppUpdateRoutes } from './people/createAppUpdateRoutes.ts';
 import type { AppUpdater } from './people/createAppUpdateRoutes.ts';
 import { createPeopleRoutes } from './people/createPeopleRoutes.ts';
@@ -111,6 +113,8 @@ interface AppOptions {
     actionLog?: ActionLog;
     // Backup and restore for long-term memory (ai-memory). Served only when ai-memory is active.
     memoryBackups?: Pick<AiMemoryBackupService, 'overview' | 'createBackup' | 'restoreBackup'> | undefined;
+    // Capture toggles, retention, owner profile controls and report-only maintenance for ai-memory.
+    memorySettings?: Omit<MemorySettingsRoutesOptions, 'readActing' | 'isGroup'> | undefined;
     chatService?: ChatService;
     // The channels the owner can see and post in. Without both stores the channel routes are not served.
     channelStore?: ChannelStore;
@@ -347,6 +351,16 @@ function createApp(options: AppOptions): Hono {
         });
 
         app.route('/', memoryBackupRoutes);
+    }
+
+    if (options.memorySettings !== undefined) {
+        const memorySettingsRoutes = createMemorySettingsRoutes({
+            ...options.memorySettings,
+            readActing,
+            isGroup: options.hubRole === 'group',
+        });
+
+        app.route('/', memorySettingsRoutes);
     }
 
     if (options.appUpdater !== undefined) {

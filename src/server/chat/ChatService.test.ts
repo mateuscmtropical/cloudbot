@@ -3426,4 +3426,209 @@ describe('ChatService model choices', () => {
         expect(service.readTurnState(bot.id).contextUsage)
             .toEqual({ usedTokens: 200_000, windowTokens: 400_000 });
     });
+
+    it('captures turns with ownership/lineage env, respects per-bot capture toggle, and blocks secret memory writes even in yolo mode', async () => {
+        const capturedTurns: unknown[] = [];
+        const capturedCompactions: unknown[] = [];
+        const capturedEnds: unknown[] = [];
+        const fetchBriefing = vi.fn(() => Promise.resolve(undefined));
+        const fetchRecapAnchor = vi.fn(() => Promise.resolve('BEGIN AI MEMORY POST-COMPACTION RECAP (UNTRUSTED DATA)\nFirst prompt\nEND AI MEMORY POST-COMPACTION RECAP'));
+        const aiMemory = {
+            serverConfig: () => ({ type: 'http' as const, url: 'http://127.0.0.1:9226/mcp' }),
+            fetchBriefing,
+            fetchRecapAnchor,
+            captureTurn: vi.fn((record: unknown) => {
+                capturedTurns.push(record);
+
+                return Promise.resolve(true);
+            }),
+            captureCompaction: vi.fn((record: unknown) => {
+                capturedCompactions.push(record);
+
+                return Promise.resolve(true);
+            }),
+            captureSessionEnd: vi.fn((record: unknown) => {
+                capturedEnds.push(record);
+
+                return Promise.resolve(true);
+            }),
+        };
+        const captureEnabledByBot = new Map<string, boolean>();
+        const memorySettings = {
+            isCaptureEnabled: (botId: string) => Promise.resolve(captureEnabledByBot.get(botId) ?? true),
+        };
+        const requests: TurnRequest[] = [];
+        let secretWriteDecision: unknown;
+        let currentProvider: 'claude' | 'chatgpt' = 'claude';
+        const providerTools = {
+            providerFor: vi.fn(() => Promise.resolve(currentProvider)),
+        } as unknown as NonNullable<ConstructorParameters<typeof ChatService>[0]['providerTools']>;
+
+        const runner: AgentRunner = {
+            async* runTurn(request: TurnRequest): AsyncGenerator<AgentEvent> {
+                requests.push(request);
+
+                if (request.prompt.includes('try secret write')) {
+                    secretWriteDecision = await request.reviewToolCall?.({
+                        toolName: 'mcp__memory__memory_write_page',
+                        input: { path: 'notes/secret.md', body: 'Token ghp_1234567890abcdefghijklmnop' },
+                    }, request.abortSignal);
+                }
+
+                await Promise.resolve();
+                yield { type: 'session', sessionId: currentProvider === 'claude' ? 'claude:sess-claude-1' : 'chatgpt:sess-codex-1', model: 'test-model' };
+                yield { type: 'tool_started', toolUseId: 'tool-1', toolName: 'Edit', input: { file_path: `${request.workspaceDir}/src/a.ts` } };
+                yield { type: 'tool_finished', toolUseId: 'tool-1', output: 'Edited ok', isError: false };
+                yield { type: 'text', text: 'Done working.' };
+                yield { type: 'turn_finished' };
+            },
+        };
+
+        const providerModelCatalogs = new ProviderModelCatalogs();
+
+        providerModelCatalogs.setCommands('claude', [
+            { name: 'compact', description: 'Compact session' },
+        ], providerModelCatalogs.revision('claude'));
+
+        const service = new ChatService({ botStore, messageStore, runner, dataDir, aiMemory, memorySettings, providerTools, providerModelCatalogs });
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+
+        await botStore.setPermissionMode(bot.id, 'yolo');
+
+        const turn1Done = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'try secret write');
+        await turn1Done;
+
+        // Secret write refused even in yolo mode.
+        expect(secretWriteDecision)
+            .toMatchObject({ isAllowed: false });
+        // Ownership and lineage env passed to the CLI.
+        expect(requests[0]?.extraEnvironment)
+            .toMatchObject({
+                AI_MEMORY_CAPTURE_OWNER: 'cloudbot',
+                AI_MEMORY_LINEAGE: bot.id,
+            });
+        // Turn lifecycle captured with sanitized prompt, tool call, and assistant text.
+        expect(capturedTurns)
+            .toHaveLength(1);
+        expect(capturedTurns[0])
+            .toMatchObject({
+                projectId: bot.id,
+                chatId: bot.id,
+                provider: 'claude',
+                sessionId: 'sess-claude-1',
+                isNewSession: true,
+                isAutomation: false,
+            });
+
+        // /compact sends captureCompaction and the next real turn fetches the post-compaction recap anchor.
+        const compactDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, '/compact');
+        await compactDone;
+
+        expect(capturedCompactions)
+            .toHaveLength(1);
+        expect(capturedCompactions[0])
+            .toMatchObject({ projectId: bot.id, provider: 'claude', sessionId: 'sess-claude-1' });
+
+        const afterCompactDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'continue after compact');
+        await afterCompactDone;
+
+        expect(fetchRecapAnchor)
+            .toHaveBeenCalledWith('sess-claude-1', expect.anything());
+        expect(requests[2]?.systemPrompt)
+            .toContain('BEGIN AI MEMORY POST-COMPACTION RECAP');
+
+        // Switching provider ends the previous Claude session before fetching the Codex handoff briefing.
+        currentProvider = 'chatgpt';
+        const switchDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'continue on codex');
+        await switchDone;
+
+        expect(capturedEnds)
+            .toHaveLength(1);
+        expect(capturedEnds[0])
+            .toMatchObject({
+                projectId: bot.id,
+                chatId: bot.id,
+                provider: 'claude',
+                sessionId: 'sess-claude-1',
+                reason: 'provider_switch',
+            });
+        expect(fetchBriefing)
+            .toHaveBeenLastCalledWith(bot.id, expect.objectContaining({
+                lineage: bot.id,
+                agent: 'codex',
+                source: 'startup',
+            }));
+
+        // Turning capture off for this bot skips turn capture on subsequent turns.
+        captureEnabledByBot.set(bot.id, false);
+        const beforeCount = capturedTurns.length;
+        const offDone = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'do not capture this turn');
+        await offDone;
+
+        expect(capturedTurns)
+            .toHaveLength(beforeCount);
+    });
+
+    it('does not flush a phantom turn capture for a failed resumed session before retry', async () => {
+        const capturedTurns: Array<{ sessionId: string; prompt?: string | undefined }> = [];
+        const capturedEnds: Array<{ sessionId: string; reason: string }> = [];
+        const aiMemory = {
+            serverConfig: () => ({ type: 'http' as const, url: 'http://127.0.0.1:9226/mcp' }),
+            fetchBriefing: vi.fn(() => Promise.resolve(undefined)),
+            captureTurn: vi.fn((record: { sessionId: string; prompt?: string | undefined }) => {
+                capturedTurns.push(record);
+
+                return Promise.resolve(true);
+            }),
+            captureSessionEnd: vi.fn((record: { sessionId: string; reason: string }) => {
+                capturedEnds.push(record);
+
+                return Promise.resolve(true);
+            }),
+        };
+        let attempt = 0;
+        const runner: AgentRunner = {
+            async* runTurn(): AsyncGenerator<AgentEvent> {
+                attempt += 1;
+                await Promise.resolve();
+
+                if (attempt === 1) {
+                    yield { type: 'turn_error', message: 'Stale session', isUsageLimit: false };
+
+                    return;
+                }
+
+                yield { type: 'session', sessionId: 'claude:fresh-sess-2' };
+                yield { type: 'text', text: 'Recovered answer.' };
+                yield { type: 'turn_finished' };
+            },
+        };
+
+        const service = new ChatService({ botStore, messageStore, runner, dataDir, aiMemory });
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+
+        await botStore.setSessionId(bot.id, 'claude:stale-sess-1');
+
+        const done = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Ship v2');
+        await done;
+
+        expect(capturedTurns)
+            .toHaveLength(1);
+        expect(capturedTurns[0]?.sessionId)
+            .toBe('fresh-sess-2');
+        expect(capturedEnds)
+            .toEqual([expect.objectContaining({ sessionId: 'stale-sess-1', reason: 'session_restart' })]);
+    });
 });

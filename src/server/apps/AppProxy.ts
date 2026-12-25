@@ -12,6 +12,9 @@ import { BodyTooLargeError, readCapped } from './readCapped.ts';
 interface AppRoute {
     upstream: URL;
     readToken: () => string | undefined | Promise<string | undefined>;
+    // Server-internal opt-in strictly for local container services on 127.0.0.1 (such as ai-memory).
+    // Never set for external or user-configured connected apps.
+    allowLoopback?: true | undefined;
 }
 
 interface AppProxyOptions {
@@ -411,12 +414,22 @@ class AppProxy {
 
         let addresses: string[];
 
-        try {
-            addresses = await this.checkUpstream(route.upstream);
-        } catch {
-            sendJsonError(outgoingResponse, BAD_GATEWAY_STATUS, 'That server address is not allowed now.');
+        if (route.allowLoopback === true) {
+            if (route.upstream.protocol !== 'http:' || route.upstream.hostname !== LOOPBACK_HOST) {
+                sendJsonError(outgoingResponse, BAD_GATEWAY_STATUS, 'That server address is not allowed now.');
 
-            return;
+                return;
+            }
+
+            addresses = [LOOPBACK_HOST];
+        } else {
+            try {
+                addresses = await this.checkUpstream(route.upstream);
+            } catch {
+                sendJsonError(outgoingResponse, BAD_GATEWAY_STATUS, 'That server address is not allowed now.');
+
+                return;
+            }
         }
 
         // A declared length over the cap is refused before anything is read.

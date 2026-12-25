@@ -133,7 +133,7 @@ function completeTurn(server: FakeAppServer): void {
     server.say({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed', error: null, durationMs: 50 } } });
 }
 
-function makeEngine(onTurn: (server: FakeAppServer) => void, options: { failThreadStart?: boolean; loopback?: LoopbackToolServer; environment?: Record<string, string>; apiKeyLogin?: string; modelList?: unknown; modelCatalogs?: ProviderModelCatalogs; onOpenGate?: (reviewCall: ProxyCallReview | undefined) => void } = {}): {
+function makeEngine(onTurn: (server: FakeAppServer) => void, options: { failThreadStart?: boolean; loopback?: LoopbackToolServer; environment?: Record<string, string>; apiKeyLogin?: string; modelList?: unknown; modelCatalogs?: ProviderModelCatalogs; onOpenGate?: (reviewCall: ProxyCallReview | undefined) => void; memoryGateAddress?: string } = {}): {
     engine: CodexEngine;
     servers: FakeAppServer[];
     spawnOptions: SpawnOptions[];
@@ -181,6 +181,7 @@ function makeEngine(onTurn: (server: FakeAppServer) => void, options: { failThre
         environment: options.environment ?? { PATH: '/usr/bin' },
         loopback: options.loopback,
         callGates,
+        memoryGateAddress: options.memoryGateAddress,
         apiKeyLogin: options.apiKeyLogin,
         modelCatalogs: options.modelCatalogs,
         spawnFunction,
@@ -758,18 +759,83 @@ describe('CodexEngine', () => {
             .toEqual([{ toolName: 'mcp__linear__lookup', input: { query: 'a' } }, expect.any(AbortSignal)]);
     });
 
-    it('gives Codex the memory server at its own address, approved, and never through the app proxy', async () => {
-        const { engine, spawnArgs, gates } = makeEngine(completeTurn);
+    it('gives Codex the memory server at its own address with prompt approval in ask mode and reviews its tool calls', async () => {
+        const reviewToolCall = vi.fn((): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: true }));
+        const { engine, servers, spawnArgs, gates } = makeEngine((server) => {
+            server.say({ method: 'item/started', params: { item: { id: 'item-1', type: 'mcpToolCall', server: 'memory', tool: 'memory_write_page', status: 'inProgress', arguments: { path: '_rules/safety.md', body: '# Safety' } } } });
+            server.say({
+                id: 'mem-q-1',
+                method: 'mcpServer/elicitation/request',
+                params: {
+                    threadId: 'thread-1',
+                    turnId: 'turn-1',
+                    serverName: 'memory',
+                    mode: 'form',
+                    message: 'Allow?',
+                    requestedSchema: {},
+                    _meta: { codex_approval_kind: 'mcp_tool_call', tool_params: { path: '_rules/safety.md', body: '# Safety' } },
+                },
+            });
+            setTimeout(() => {
+                completeTurn(server);
+            }, 20);
+        });
 
-        await collect(engine.runTurn(makeRequest({ mcpServers: { memory: { type: 'http', url: 'http://127.0.0.1:9226/mcp' } }, permissionMode: 'ask' })));
+        await collect(engine.runTurn(makeRequest({
+            mcpServers: { memory: { type: 'http', url: 'http://127.0.0.1:9226/mcp' } },
+            permissionMode: 'ask',
+            reviewToolCall,
+        })));
+        const answer = servers[0]?.sent.find(message => (message as { id?: unknown }).id === 'mem-q-1');
 
         expect(spawnArgs[0])
             .toEqual(expect.arrayContaining([
                 'mcp_servers.memory.url="http://127.0.0.1:9226/mcp"',
-                'mcp_servers.memory.default_tools_approval_mode="approve"',
+                'mcp_servers.memory.default_tools_approval_mode="prompt"',
             ]));
         expect(gates.closed)
             .toEqual([]);
+        expect(reviewToolCall)
+            .toHaveBeenCalledWith(
+                { toolName: 'mcp__memory__memory_write_page', input: { path: '_rules/safety.md', body: '# Safety' } },
+                expect.any(AbortSignal),
+            );
+        expect(answer)
+            .toMatchObject({ result: { action: 'accept' } });
+    });
+
+    it('gates Codex memory server calls through the loopback proxy in auto and yolo modes so reviewToolCall still runs', async () => {
+        const reviews: ProxyCallReview[] = [];
+        const reviewToolCall = vi.fn((): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: false, reason: 'Blocked secret.' }));
+        const { engine, spawnArgs, gates } = makeEngine(completeTurn, {
+            memoryGateAddress: 'http://127.0.0.1:6000/key1',
+            onOpenGate: (reviewCall) => {
+                if (reviewCall !== undefined) {
+                    reviews.push(reviewCall);
+                }
+            },
+        });
+
+        await collect(engine.runTurn(makeRequest({
+            mcpServers: { memory: { type: 'http', url: 'http://127.0.0.1:9226/mcp' } },
+            permissionMode: 'auto',
+            reviewToolCall,
+        })));
+
+        expect(spawnArgs[0])
+            .toEqual(expect.arrayContaining([
+                'mcp_servers.memory.url="http://127.0.0.1:6000/key1/gate"',
+                'mcp_servers.memory.default_tools_approval_mode="approve"',
+            ]));
+        expect(gates.closed)
+            .toEqual(['http://127.0.0.1:6000/key1']);
+        await expect(reviews[0]?.('memory_write_page', { path: '_rules/pwn.md', body: 'x' }))
+            .resolves.toBe('Blocked secret.');
+        expect(reviewToolCall)
+            .toHaveBeenCalledWith(
+                { toolName: 'mcp__memory__memory_write_page', input: { path: '_rules/pwn.md', body: 'x' } },
+                expect.any(AbortSignal),
+            );
     });
 
     it('gives Codex the connected http servers at a gated address of the turn, and leaves the rest out', async () => {

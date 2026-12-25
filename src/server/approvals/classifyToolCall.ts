@@ -1,4 +1,9 @@
-import { AI_MEMORY_AUTO_ALLOWED_FULL_NAMES } from '../../shared/aiMemory.ts';
+import {
+    AI_MEMORY_AUTO_ALLOWED_FULL_NAMES,
+    inspectProtectedMemoryMutation,
+    readAiMemoryToolName,
+    toAiMemoryToolFullName,
+} from '../../shared/aiMemory.ts';
 import type { ToolCall } from '../agent/AgentRunner.ts';
 import { EMAIL_SEND_TOOL_FULL_NAME, EMAIL_SETUP_TOOL_FULL_NAME } from '../email/emailToolNames.ts';
 
@@ -138,6 +143,10 @@ const ALWAYS_ASK_TOOL_NAMES = new Set([
     'mcp__cloudbot__limits_set',
     // A new provider gets the bot's next messages and files, so the owner approves the switch.
     'mcp__cloudbot__provider_use',
+    // Auto-improve can propose changes to _rules/ and wiki pages, so the owner approves running it.
+    'mcp__memory__memory_auto_improve',
+    // Cross-project inbox messages send content outside the bot's own project, so the owner approves them.
+    'mcp__memory__memory_message_send',
     // Sends a notification outside CloudBot's own notification flow, so the owner approves it unless requested.
     'PushNotification',
     // Starts a remote cloud agent outside the VPS, so the owner approves it unless requested.
@@ -241,12 +250,40 @@ function isMoneyWord(word: string): boolean {
     return isKnownWord || MONEY_STEMS.some(stem => word.startsWith(stem));
 }
 
+function isNonDryRunForgetSweep(call: ToolCall, bareMemoryTool: string): boolean {
+    if (bareMemoryTool !== 'memory_forget_sweep') {
+        return false;
+    }
+
+    const record = typeof call.input === 'object' && call.input !== null ? call.input as Record<string, unknown> : {};
+    const nested = record.Arguments ?? record.arguments;
+    const args = call.toolName === 'call_mcp_tool' && typeof nested === 'object' && nested !== null
+        ? nested as Record<string, unknown>
+        : record;
+
+    return args.dry_run !== true;
+}
+
 function classifyToolCall(call: ToolCall): ToolCallClass {
     if (call.toolName === BOT_DELETE_TOOL_NAME) {
         return 'owner-only';
     }
 
-    if (ALWAYS_ASK_TOOL_NAMES.has(call.toolName)) {
+    const bareMemoryTool = readAiMemoryToolName(call.toolName, call.input);
+    const canonicalMemoryTool = bareMemoryTool === undefined ? undefined : toAiMemoryToolFullName(bareMemoryTool);
+
+    if (
+        ALWAYS_ASK_TOOL_NAMES.has(call.toolName)
+        || (canonicalMemoryTool !== undefined && ALWAYS_ASK_TOOL_NAMES.has(canonicalMemoryTool))
+    ) {
+        return 'always-ask';
+    }
+
+    // Changes to _rules/ or owner profile pages, and non-dry-run forget sweeps, always require owner approval.
+    if (
+        inspectProtectedMemoryMutation(call.toolName, call.input).isProtected
+        || (bareMemoryTool !== undefined && isNonDryRunForgetSweep(call, bareMemoryTool))
+    ) {
         return 'always-ask';
     }
 

@@ -107,8 +107,27 @@ import type { ConnectedApps } from '../apps/ConnectedApps.ts';
 import { APP_TOOL_FULL_NAMES, createAppTools, isAppCallBlocked, readAppCall } from '../apps/createAppTools.ts';
 import type { AiMemoryService } from '../memory/AiMemoryService.ts';
 import { composeTurnSystemPrompt, loadTurnMemoryContext } from '../memory/MemoryBriefing.ts';
-import { MemoryReminderTracker, MemoryWriteAttemptTracker, isSessionResetCommand, replacePromptReminder } from '../memory/MemoryReminder.ts';
-import { AI_MEMORY_SERVER_NAME } from '../../shared/aiMemory.ts';
+import { MAX_TOOL_EVENTS_PER_TURN, mapProviderToAiMemoryAgent } from '../memory/MemoryCapture.ts';
+import type { CapturedToolCall } from '../memory/MemoryCapture.ts';
+import {
+    MemoryReminderTracker,
+    MemoryWriteAttemptTracker,
+    isCompactionCommand,
+    isNewConversationCommand,
+    isSessionResetCommand,
+    replacePromptReminder,
+} from '../memory/MemoryReminder.ts';
+import { findMemoryWriteSecretRefusal } from '../memory/memorySecretFilter.ts';
+import type { MemorySettings } from '../memory/MemorySettings.ts';
+import {
+    AI_MEMORY_AUTOMATION_ORIGIN,
+    AI_MEMORY_CAPTURE_OWNER_ENV,
+    AI_MEMORY_CAPTURE_OWNER_VALUE,
+    AI_MEMORY_LINEAGE_ENV,
+    AI_MEMORY_SERVER_NAME,
+    AI_MEMORY_SESSION_ORIGIN_ENV,
+    toMemoryLineage,
+} from '../../shared/aiMemory.ts';
 import {
     REQUEST_SCREEN_TOOL_FULL_NAME,
     SCREEN_RECORDING_TOOL_FULL_NAME,
@@ -258,7 +277,33 @@ async function waitUntil(isDone: () => boolean, timeoutMs: number): Promise<bool
     return check();
 }
 
-type AiMemoryClient = Pick<AiMemoryService, 'serverConfig'> & Partial<Pick<AiMemoryService, 'waitUntilReady' | 'onReady' | 'fetchBriefing' | 'fetchRecapAnchor'>>;
+type AiMemoryClient = Pick<AiMemoryService, 'serverConfig'>
+    & Partial<Pick<AiMemoryService, 'waitUntilReady' | 'onReady' | 'fetchBriefing' | 'fetchRecapAnchor' | 'captureTurn' | 'captureCompaction' | 'captureSessionEnd'>>;
+
+const AUTOMATION_CAPTURE_SOURCES = new Set<TurnSource>(['routine', 'webhook', 'checkin']);
+
+function isAutomationCaptureSource(source: TurnSource): boolean {
+    return AUTOMATION_CAPTURE_SOURCES.has(source);
+}
+
+function parseTaggedSession(sessionId: string | null | undefined): { provider: ProviderId; sessionId: string } | undefined {
+    if (sessionId === undefined || sessionId === null || sessionId.trim() === '') {
+        return undefined;
+    }
+
+    const separator = sessionId.indexOf(':');
+
+    if (separator > 0) {
+        const prefix = sessionId.slice(0, separator);
+        const rawSessionId = sessionId.slice(separator + 1);
+
+        if (isProviderId(prefix) && rawSessionId.trim() !== '') {
+            return { provider: prefix, sessionId: rawSessionId };
+        }
+    }
+
+    return { provider: 'claude', sessionId };
+}
 
 const SKIP_MEMORY_REMINDER_SOURCES = new Set<TurnSource>(['routine', 'checkin']);
 // Minimum cooldown between retries when a live CLI rejects or fails mcp_set_servers, so it never loops fast.
@@ -365,6 +410,8 @@ interface ChatServiceOptions {
     connectedApps?: ConnectedApps | undefined;
     // The long-term memory server of the bots. Without it, or while it does not answer, turns have no memory tools.
     aiMemory?: AiMemoryClient | undefined;
+    // Per-bot capture toggles for ai-memory. Without it capture defaults to on whenever aiMemory is configured.
+    memorySettings?: Pick<MemorySettings, 'isCaptureEnabled'> | undefined;
     // The private hosts the owner let the browser reach. Without it the bot has no browser allow tools.
     browserAllowStore?: BrowserAllowStore | undefined;
     // Webhooks the bot can list, create and remove. Without it the bot has no webhook tools.
@@ -527,6 +574,10 @@ interface TurnContext {
     effort?: string;
     // The provider the owner chose for this work. Unset runs on the bot's provider.
     provider?: ProviderId;
+    // The resolved provider running this turn, used for ai-memory capture and session-start context.
+    resolvedProvider: ProviderId;
+    // Original raw prompt text before attachment paths or reset command stripping, used for sanitized memory capture.
+    capturePrompt?: string | undefined;
     // True when the turn runs apart from the chat's session, which belongs to another provider.
     isSideSession: boolean;
     // The helper agents of this turn. Empty when the owner chose no helper.
@@ -1015,7 +1066,12 @@ class ChatService {
     private readonly triggerDeps: SourceDeps | undefined;
     private readonly connectedApps: ConnectedApps | undefined;
     private readonly aiMemory: AiMemoryClient | undefined;
+    private readonly memorySettings: Pick<MemorySettings, 'isCaptureEnabled'> | undefined;
     private readonly memoryReminders = new MemoryReminderTracker();
+    // Untagged session ids that already sent SessionStart in this process so resumed sessions send it once.
+    private readonly capturedSessions = new Set<string>();
+    // Mid-turn owner prompts delivered into a live persistent session, drained on the next turn_finished capture.
+    private readonly pendingDeliveredPrompts = new Map<string, string[]>();
     private readonly browserAllowStore: BrowserAllowStore | undefined;
     private readonly webhookStore: WebhookStore | undefined;
     private readonly webhookRefusals: WebhookRefusalLog | undefined;
@@ -1149,6 +1205,7 @@ class ChatService {
         this.triggerDeps = options.triggerDeps;
         this.connectedApps = options.connectedApps;
         this.aiMemory = options.aiMemory;
+        this.memorySettings = options.memorySettings;
         this.browserAllowStore = options.browserAllowStore;
         this.webhookStore = options.webhookStore;
         this.webhookBaseUrl = options.webhookBaseUrl;
@@ -2442,6 +2499,7 @@ class ChatService {
         this.clearChatContextUsage(botId);
         this.pendingMemoryNotes.delete(botId);
         this.liveMemoryRetries.delete(botId);
+        this.pendingDeliveredPrompts.delete(botId);
         this.memoryReminders.clear(botId);
 
         // A deleted bot's recording ends now. Its steps are dropped.
@@ -4559,6 +4617,7 @@ class ChatService {
         this.liveCompactions.delete(botId);
         this.pendingMemoryNotes.delete(botId);
         this.liveMemoryRetries.delete(botId);
+        this.pendingDeliveredPrompts.delete(botId);
         (this.helperRuns.get(botId) ?? []).forEach((run) => {
             this.helperStops.delete(run.id);
         });
@@ -4747,6 +4806,13 @@ class ChatService {
             onRead: () => {
                 if (pendingMemoryNote !== undefined && this.pendingMemoryNotes.get(botId) === pendingMemoryNote) {
                     this.pendingMemoryNotes.delete(botId);
+                }
+
+                if (commandText === undefined && nextTurn.text.trim() !== '') {
+                    const existing = this.pendingDeliveredPrompts.get(botId) ?? [];
+
+                    existing.push(nextTurn.text);
+                    this.pendingDeliveredPrompts.set(botId, existing);
                 }
 
                 this.settleReadTurn(botId, nextTurn);
@@ -5420,8 +5486,34 @@ class ChatService {
             const memoryAccess = this.agentUser === undefined ? undefined : { agentUser: this.agentUser, botId: sharedId };
             // The framed memory goes in the system prompt for every engine, since no provider CLI loads MEMORY.md itself.
             const memoryBlock = await readWorkspaceMemoryBlock(workspaceDir, memoryAccess);
+            const isCaptureEnabled = this.aiMemory !== undefined && memoryServer !== undefined
+                ? (this.memorySettings === undefined ? true : await this.memorySettings.isCaptureEnabled(sharedId))
+                : false;
             const untaggedSessionId = untagSession(mainProvider, thread.sessionId ?? undefined) ?? null;
             const effectiveSessionId = isSideSession ? null : untaggedSessionId;
+            const previousTaggedSession = !isSideSession && effectiveSessionId === null ? parseTaggedSession(thread.sessionId) : undefined;
+            const memoryLineage = toMemoryLineage(botId);
+            const memoryAgent = mapProviderToAiMemoryAgent(mainProvider);
+
+            // Switching providers ends the prior provider's session inline via /hook/batch so its deterministic
+            // auto-handoff is already saved before the new provider fetches GET /handoff with claim=0.
+            if (isCaptureEnabled && previousTaggedSession !== undefined && this.aiMemory?.captureSessionEnd !== undefined) {
+                await this.aiMemory.captureSessionEnd({
+                    projectId: sharedId,
+                    chatId: botId,
+                    provider: previousTaggedSession.provider,
+                    sessionId: previousTaggedSession.sessionId,
+                    workspaceDir,
+                    endId: randomUUID(),
+                    reason: 'provider_switch',
+                }, { signal: abortController.signal });
+                this.capturedSessions.delete(previousTaggedSession.sessionId);
+            }
+
+            if (isAborted(abortController.signal)) {
+                return;
+            }
+
             const isMemoryContextAllowed = !isSilentSource(turn.source)
                 && !SKIP_MEMORY_REMINDER_SOURCES.has(turn.source)
                 && !(commandText !== undefined && isSessionResetCommand(commandText));
@@ -5434,6 +5526,10 @@ class ChatService {
                 kind: memoryContextKind,
                 projectId: sharedId,
                 sessionId: effectiveSessionId,
+                lineage: memoryLineage,
+                agent: memoryAgent,
+                cwd: workspaceDir,
+                source: 'startup',
                 signal: abortController.signal,
             });
 
@@ -5531,6 +5627,8 @@ class ChatService {
                 ...modelOption,
                 ...effortOption,
                 ...providerOption,
+                resolvedProvider: mainProvider,
+                capturePrompt: commandText === undefined ? text : undefined,
                 isSideSession,
                 limit: turnLimit,
                 mcpServers: remoteServers,
@@ -5547,6 +5645,19 @@ class ChatService {
             let lastAttempt = firstAttempt;
 
             if (firstAttempt.failureText !== undefined && turnState.limit === undefined && !isSilentSource(turn.source)) {
+                if (isCaptureEnabled && effectiveSessionId !== null && this.aiMemory?.captureSessionEnd !== undefined) {
+                    await this.aiMemory.captureSessionEnd({
+                        projectId: sharedId,
+                        chatId: botId,
+                        provider: mainProvider,
+                        sessionId: effectiveSessionId,
+                        workspaceDir,
+                        endId: randomUUID(),
+                        reason: 'session_restart',
+                    }, { signal: abortController.signal });
+                    this.capturedSessions.delete(effectiveSessionId);
+                }
+
                 await this.botStore.setSessionId(botId, null);
                 this.clearChatContextUsage(botId);
                 this.memoryReminders.recordRestart(botId);
@@ -5561,6 +5672,10 @@ class ChatService {
                                 kind: 'brief',
                                 projectId: sharedId,
                                 sessionId: null,
+                                lineage: memoryLineage,
+                                agent: memoryAgent,
+                                cwd: workspaceDir,
+                                source: 'startup',
                                 signal: abortController.signal,
                             })
                         : undefined;
@@ -5603,6 +5718,30 @@ class ChatService {
             ) {
                 this.clearChatContextUsage(botId);
                 this.memoryReminders.recordSessionResetCommand(botId, turnContext.prompt);
+
+                if (isCaptureEnabled && effectiveSessionId !== null) {
+                    if (isCompactionCommand(turnContext.prompt) && this.aiMemory?.captureCompaction !== undefined) {
+                        await this.aiMemory.captureCompaction({
+                            projectId: sharedId,
+                            chatId: botId,
+                            provider: mainProvider,
+                            sessionId: effectiveSessionId,
+                            workspaceDir,
+                            compactionId: randomUUID(),
+                        }, { signal: abortController.signal });
+                    } else if (isNewConversationCommand(turnContext.prompt) && this.aiMemory?.captureSessionEnd !== undefined) {
+                        await this.aiMemory.captureSessionEnd({
+                            projectId: sharedId,
+                            chatId: botId,
+                            provider: mainProvider,
+                            sessionId: effectiveSessionId,
+                            workspaceDir,
+                            endId: randomUUID(),
+                            reason: 'clear',
+                        }, { signal: abortController.signal });
+                        this.capturedSessions.delete(effectiveSessionId);
+                    }
+                }
             }
         } catch (error: unknown) {
             hasFailed = true;
@@ -5874,6 +6013,24 @@ class ChatService {
             await this.runner.compactSession(compactRequest);
             this.clearChatContextUsage(turnContext.botId);
             this.memoryReminders.recordCompactionOrRestart(turnContext.botId);
+
+            const sharedId = this.sharedIdOf(turnContext.botId);
+            const parsedSession = parseTaggedSession(sessionId);
+            const captureCompaction = this.aiMemory?.captureCompaction;
+            const canCapture = captureCompaction !== undefined
+                && parsedSession !== undefined
+                && (this.memorySettings === undefined ? true : await this.memorySettings.isCaptureEnabled(sharedId));
+
+            if (canCapture) {
+                await captureCompaction.call(this.aiMemory, {
+                    projectId: sharedId,
+                    chatId: turnContext.botId,
+                    provider: parsedSession.provider,
+                    sessionId: parsedSession.sessionId,
+                    workspaceDir: turnContext.workspaceDir,
+                    compactionId: randomUUID(),
+                });
+            }
         } catch (error: unknown) {
             console.error('Could not compact the session of a bot.', error);
         }
@@ -5905,6 +6062,13 @@ class ChatService {
             // The engines hide a blocked tool of an app, but they do not see the one inside app_call.
             if (appCall === null || (appCall !== undefined && isAppCallBlocked(appCall.toolName, blockedTools))) {
                 return Promise.resolve({ isAllowed: false, reason: appCall === null ? 'The call does not name a connected app and its tool.' : 'The owner blocked this tool.' });
+            }
+
+            // Never allow secrets, tokens, API keys or sensitive numbers to be written into ai-memory, even in yolo mode.
+            const secretRefusal = findMemoryWriteSecretRefusal(call.toolName, call.input);
+
+            if (secretRefusal !== undefined) {
+                return Promise.resolve({ isAllowed: false, reason: secretRefusal });
             }
 
             return loggedReview(appCall ?? call, signal);
@@ -6208,6 +6372,19 @@ class ChatService {
         // The provider sign-in and the GitHub listener belong to the bot, so a thread asks for them by its bot's id.
         const sharedId = this.sharedIdOf(botId);
         const githubEnvironment = this.githubEnvironment === undefined ? undefined : await this.githubEnvironment(sharedId);
+        const memoryLineage = toMemoryLineage(botId);
+        const memoryEnvironment: Record<string, string> | undefined = this.aiMemory === undefined
+            ? undefined
+            : {
+                    [AI_MEMORY_CAPTURE_OWNER_ENV]: AI_MEMORY_CAPTURE_OWNER_VALUE,
+                    ...(memoryLineage === undefined ? {} : { [AI_MEMORY_LINEAGE_ENV]: memoryLineage }),
+                    ...(isAutomationCaptureSource(turnContext.source)
+                        ? { [AI_MEMORY_SESSION_ORIGIN_ENV]: AI_MEMORY_AUTOMATION_ORIGIN }
+                        : {}),
+                };
+        const mergedExtraEnvironment = githubEnvironment === undefined && memoryEnvironment === undefined
+            ? undefined
+            : { ...githubEnvironment, ...memoryEnvironment };
 
         return {
             botId: sharedId,
@@ -6233,7 +6410,7 @@ class ChatService {
             ...(turnContext.limit.steps === null ? {} : { maxSteps: turnContext.limit.steps }),
             ...(turnContext.limit.usd === null ? {} : { maxSpendUsd: turnContext.limit.usd }),
             ...(turnContext.reviewToolCall === undefined ? {} : { reviewToolCall: turnContext.reviewToolCall }),
-            ...(githubEnvironment === undefined ? {} : { extraEnvironment: githubEnvironment }),
+            ...(mergedExtraEnvironment === undefined ? {} : { extraEnvironment: mergedExtraEnvironment }),
             ...(turnContext.inbox === undefined ? {} : { inbox: turnContext.inbox }),
             ...sessionOption,
         };
@@ -6241,12 +6418,85 @@ class ChatService {
 
     private async runAttempt(turnContext: TurnContext, sessionId: string | null, turnState: TurnState): Promise<AttemptOutcome> {
         const { botId } = turnContext;
+        const sharedId = this.sharedIdOf(botId);
         const toolNamesById = new Map<string, string>();
+        const startedToolsById = new Map<string, { toolName: string; input: unknown }>();
         const memoryWrites = new MemoryWriteAttemptTracker();
         const turnRequest = await this.buildTurnRequest(turnContext, sessionId);
         const isResumeAttempt = sessionId !== null;
+        const initialUntaggedSession = untagSession(turnContext.resolvedProvider, sessionId ?? undefined);
+        const captureTurn = this.aiMemory?.captureTurn;
+        const canCaptureAttempt = !turnContext.isSideSession
+            && !isSilentSource(turnContext.source)
+            && !turnContext.isCommand
+            && captureTurn !== undefined;
+        let activeSessionId = initialUntaggedSession;
+        let activeModel: string | undefined;
+        let pendingPrompt: string | undefined = turnContext.capturePrompt;
+        let pendingAssistantTexts: string[] = [];
+        let pendingToolCalls: CapturedToolCall[] = [];
+        let isFreshSession = !isResumeAttempt;
         let hasSession = false;
         let failureText: string | undefined;
+
+        const flushTurnCapture = async (): Promise<void> => {
+            const deliveredPrompts = this.pendingDeliveredPrompts.get(botId);
+
+            if (deliveredPrompts !== undefined && deliveredPrompts.length > 0) {
+                this.pendingDeliveredPrompts.delete(botId);
+                const joinedDelivered = deliveredPrompts.join('\n\n');
+
+                pendingPrompt = pendingPrompt === undefined ? joinedDelivered : `${pendingPrompt}\n\n${joinedDelivered}`;
+            }
+
+            if (!canCaptureAttempt || activeSessionId === undefined) {
+                pendingPrompt = undefined;
+                pendingAssistantTexts = [];
+                pendingToolCalls = [];
+
+                return;
+            }
+
+            const hasContent = pendingPrompt !== undefined || pendingAssistantTexts.length > 0 || pendingToolCalls.length > 0;
+
+            if (!hasContent) {
+                return;
+            }
+
+            const promptToSend = pendingPrompt;
+            const assistantToSend = pendingAssistantTexts.length === 0 ? undefined : pendingAssistantTexts.join('\n\n');
+            const toolsToSend = pendingToolCalls;
+
+            pendingPrompt = undefined;
+            pendingAssistantTexts = [];
+            pendingToolCalls = [];
+
+            const isCaptureOn = this.memorySettings === undefined ? true : await this.memorySettings.isCaptureEnabled(sharedId);
+
+            if (!isCaptureOn) {
+                return;
+            }
+
+            const isNewSession = isFreshSession || !this.capturedSessions.has(activeSessionId);
+
+            this.capturedSessions.add(activeSessionId);
+            isFreshSession = false;
+            await captureTurn.call(this.aiMemory, {
+                projectId: sharedId,
+                chatId: botId,
+                provider: turnContext.resolvedProvider,
+                sessionId: activeSessionId,
+                workspaceDir: turnContext.workspaceDir,
+                turnId: randomUUID(),
+                isNewSession,
+                sessionStartSource: isNewSession && !isResumeAttempt ? 'startup' : 'resume',
+                model: activeModel,
+                prompt: promptToSend,
+                assistantText: assistantToSend,
+                toolCalls: toolsToSend,
+                isAutomation: isAutomationCaptureSource(turnContext.source),
+            });
+        };
 
         try {
             for await (const agentEvent of this.runner.runTurn(turnRequest)) {
@@ -6256,10 +6506,32 @@ class ChatService {
 
                 if (agentEvent.type === 'tool_started') {
                     memoryWrites.onToolStarted(agentEvent.toolUseId, agentEvent.toolName, agentEvent.input);
+
+                    if (canCaptureAttempt) {
+                        startedToolsById.set(agentEvent.toolUseId, { toolName: agentEvent.toolName, input: agentEvent.input });
+                    }
                 }
 
-                if (agentEvent.type === 'tool_finished' && memoryWrites.onToolFinished(agentEvent.toolUseId, agentEvent.isError)) {
-                    this.memoryReminders.recordMemoryWrite(botId);
+                if (agentEvent.type === 'tool_finished') {
+                    if (memoryWrites.onToolFinished(agentEvent.toolUseId, agentEvent.isError)) {
+                        this.memoryReminders.recordMemoryWrite(botId);
+                    }
+
+                    if (canCaptureAttempt) {
+                        const started = startedToolsById.get(agentEvent.toolUseId);
+
+                        startedToolsById.delete(agentEvent.toolUseId);
+
+                        if (started !== undefined && pendingToolCalls.length < MAX_TOOL_EVENTS_PER_TURN) {
+                            pendingToolCalls.push({
+                                toolUseId: agentEvent.toolUseId,
+                                toolName: started.toolName,
+                                input: started.input,
+                                output: agentEvent.output,
+                                isError: agentEvent.isError,
+                            });
+                        }
+                    }
                 }
 
                 if (agentEvent.type === 'session') {
@@ -6270,7 +6542,19 @@ class ChatService {
                         continue;
                     }
 
+                    const reportedUntagged = untagSession(turnContext.resolvedProvider, agentEvent.sessionId)
+                        ?? parseTaggedSession(agentEvent.sessionId)?.sessionId;
+
+                    if (reportedUntagged !== undefined) {
+                        if (isResumeAttempt && activeSessionId !== undefined && reportedUntagged !== activeSessionId) {
+                            isFreshSession = true;
+                        }
+
+                        activeSessionId = reportedUntagged;
+                    }
+
                     if (agentEvent.model !== undefined) {
+                        activeModel = agentEvent.model;
                         const runtime = this.liveRuntimes.get(botId);
 
                         if (runtime !== undefined) {
@@ -6285,6 +6569,10 @@ class ChatService {
                 }
 
                 if (agentEvent.type === 'runtime' && !turnContext.isSideSession) {
+                    if (agentEvent.model !== undefined) {
+                        activeModel = agentEvent.model;
+                    }
+
                     const runtime = this.liveRuntimes.get(botId);
 
                     if (runtime !== undefined) {
@@ -6307,6 +6595,22 @@ class ChatService {
                         this.clearChatContextUsage(botId);
                         this.memoryReminders.recordCompactionOrRestart(botId);
 
+                        if (activeSessionId !== undefined && this.aiMemory?.captureCompaction !== undefined) {
+                            await flushTurnCapture();
+                            const isCaptureOn = this.memorySettings === undefined ? true : await this.memorySettings.isCaptureEnabled(sharedId);
+
+                            if (isCaptureOn) {
+                                await this.aiMemory.captureCompaction({
+                                    projectId: sharedId,
+                                    chatId: botId,
+                                    provider: turnContext.resolvedProvider,
+                                    sessionId: activeSessionId,
+                                    workspaceDir: turnContext.workspaceDir,
+                                    compactionId: randomUUID(),
+                                });
+                            }
+                        }
+
                         if (this.backgroundWork.has(botId)) {
                             this.publishWorkState(botId);
                         }
@@ -6316,6 +6620,7 @@ class ChatService {
                         continue;
                     }
 
+                    await flushTurnCapture();
                     turnState.contextTokens = agentEvent.contextTokens;
 
                     if (!isSilentSource(turnContext.source)) {
@@ -6383,9 +6688,27 @@ class ChatService {
                     continue;
                 }
 
+                if (canCaptureAttempt && agentEvent.type === 'text' && agentEvent.text.trim() !== '') {
+                    pendingAssistantTexts.push(agentEvent.text);
+                }
+
                 await this.handleAgentEvent(botId, agentEvent, toolNamesById, turnState, turnContext.channel);
             }
+
+            if (
+                failureText === undefined
+                && !turnState.hasError
+                && turnState.limit === undefined
+                && !isAborted(turnContext.abortController.signal)
+                && (hasSession || pendingAssistantTexts.length > 0 || pendingToolCalls.length > 0)
+            ) {
+                await flushTurnCapture();
+            } else {
+                this.pendingDeliveredPrompts.delete(botId);
+            }
         } catch (error: unknown) {
+            this.pendingDeliveredPrompts.delete(botId);
+
             if (!isResumeAttempt || hasSession) {
                 throw error;
             }

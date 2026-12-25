@@ -1,5 +1,6 @@
 import { z } from 'zod/v4';
 
+import { inspectProtectedMemoryMutation } from '../../shared/aiMemory.ts';
 import type { ToolCall } from '../agent/AgentRunner.ts';
 import { BOT_CREATE_SHAPE, BOT_CREATE_TOOL_FULL_NAME } from '../bots/createBotTool.ts';
 import { BOT_IMPORT_TEXT_TOOL_FULL_NAME, BOT_IMPORT_TOOL_FULL_NAME } from '../bots/createBotTemplateTools.ts';
@@ -193,8 +194,42 @@ async function checkIntegrationChange(
     return { decision: 'ask', summary: change.summary, detail: card.text };
 }
 
+function describeProtectedMemoryMutation(call: ToolCall): ToolCallVerdict | undefined {
+    const mutation = inspectProtectedMemoryMutation(call.toolName, call.input);
+
+    if (!mutation.isProtected) {
+        return undefined;
+    }
+
+    const pageLabel = mutation.path === undefined || mutation.path === '' ? '(unspecified page)' : mutation.path;
+
+    if (hasHiddenCode(pageLabel)) {
+        return { decision: 'deny', reason: 'The memory page path has hidden characters, so the card cannot show it whole.' };
+    }
+
+    const targetKind = mutation.kind === 'profile' ? 'owner profile page' : 'memory rule page';
+    const actionLabel = mutation.tool === 'memory_delete_page'
+        ? 'Delete'
+        : mutation.tool === 'memory_restore_page'
+            ? 'Restore'
+            : 'Change';
+    const detail = describeCallDetail(call.input);
+
+    return {
+        decision: 'ask',
+        summary: `${actionLabel} ${targetKind} ${JSON.stringify(pageLabel)}.`,
+        ...(detail === undefined ? {} : { detail }),
+    };
+}
+
 // The verdict of a call with a fixed card, built from the owner's stores. Most builders also refuse a call that is not valid.
 async function readFixedVerdict(options: ToolCallReviewerOptions, botId: string, call: ToolCall): Promise<ToolCallVerdict> {
+    const protectedMemoryVerdict = describeProtectedMemoryMutation(call);
+
+    if (protectedMemoryVerdict !== undefined) {
+        return protectedMemoryVerdict;
+    }
+
     if (call.toolName === GITHUB_WRITE_TOOL_NAME) {
         const write = call.input as { summary?: unknown; detail?: unknown } | null;
         const detail = readText(write?.detail);

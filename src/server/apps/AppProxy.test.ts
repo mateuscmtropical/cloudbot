@@ -485,5 +485,36 @@ describe('AppProxy', () => {
             expect(upstream.received)
                 .toHaveLength(2);
         });
+
+        it('allows server-internal loopback routes strictly on http://127.0.0.1 and rejects non-loopback or https', async () => {
+            const blockedProxy = new AppProxy({ checkUpstream: () => Promise.reject(new Error('private host blocked')) });
+
+            await blockedProxy.start();
+
+            try {
+                const localAddress = blockedProxy.register('__cloudbot_ai_memory__', {
+                    upstream: upstream.url,
+                    readToken: () => undefined,
+                    allowLoopback: true,
+                });
+                const badHostAddress = blockedProxy.register('__bad_host__', {
+                    upstream: new URL('http://example.com/mcp'),
+                    readToken: () => undefined,
+                    allowLoopback: true,
+                });
+                const gate = blockedProxy.openCallGate(localAddress, () => Promise.resolve(undefined));
+
+                const okResponse = await fetch(gate!.address, { method: 'POST', body: toolCall(undefined, 'memory_query', {}) });
+                const badHostResponse = await fetch(badHostAddress, { method: 'POST', body: toolCall(undefined, 'memory_query', {}) });
+
+                expect(okResponse.status)
+                    .toBe(200);
+                expect(badHostResponse.status)
+                    .toBe(502);
+                gate?.close();
+            } finally {
+                await blockedProxy.close();
+            }
+        });
     });
 });

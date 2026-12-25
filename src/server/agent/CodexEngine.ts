@@ -40,6 +40,8 @@ interface CodexEngineOptions {
     // Opens a gated address of a connected server for one turn, the app proxy in production. Unset means a Codex turn
     // gets no connected servers, since a call to the plain address would not be checked again at the proxy.
     callGates?: { openCallGate: (address: string, reviewCall?: ProxyCallReview) => ProxyCallGate | undefined } | undefined;
+    // Server-internal AppProxy route for the local ai-memory server so Codex Auto and YOLO turns also review every memory call.
+    memoryGateAddress?: string | undefined;
     // How long a review may take before the call is declined. The approval gate waits one hour, so this outlasts it.
     reviewTimeoutMs?: number | undefined;
     // Runs Codex as this user through docker/cloudbot-codex, which keeps CODEX_HOME in that user's home. codexHomeFor is then unused.
@@ -265,9 +267,37 @@ function openRemoteServers(request: TurnRequest, callGates: CodexEngineOptions['
         });
 }
 
-// The memory server runs in this container, so it is not behind the app proxy, which hands out only the addresses of
-// connected apps. Its calls are not reviewed (see classifyToolCall), so Codex approves them itself in every mode.
-function memoryServerConfig(request: TurnRequest): string[] {
+// Opens a per-turn proxy call gate for ai-memory in Auto and YOLO modes when the server registered a loopback route,
+// so Codex never bypasses _rules/ approval or secret write refusal on direct HTTP memory calls.
+function openMemoryGate(
+    request: TurnRequest,
+    callGates: CodexEngineOptions['callGates'],
+    memoryGateAddress: string | undefined,
+    opened: RemoteServer[],
+): ProxyCallGate | undefined {
+    const memory: McpServerConfig | undefined = request.mcpServers?.[AI_MEMORY_SERVER_NAME];
+
+    if (memory?.type !== 'http' || !reviewsCallsAtServer(request) || callGates === undefined || memoryGateAddress === undefined) {
+        return undefined;
+    }
+
+    const reviewCall = (toolName: string, input: unknown): Promise<string | undefined> => reviewRemoteCall(request, AI_MEMORY_SERVER_NAME, toolName, input);
+    const gate = callGates.openCallGate(memoryGateAddress, reviewCall);
+
+    if (gate !== undefined) {
+        opened.push({ name: AI_MEMORY_SERVER_NAME, gate });
+    }
+
+    return gate;
+}
+
+// The memory server runs on loopback in this container. In Ask mode Codex prompts CloudBot before every memory call;
+// in Auto and YOLO modes it routes through the server-internal call gate when configured so reviewToolCall still runs.
+function memoryServerConfig(request: TurnRequest, memoryGate: ProxyCallGate | undefined): string[] {
+    if (memoryGate !== undefined) {
+        return [];
+    }
+
     const memory: McpServerConfig | undefined = request.mcpServers?.[AI_MEMORY_SERVER_NAME];
 
     if (memory?.type !== 'http') {
@@ -275,8 +305,13 @@ function memoryServerConfig(request: TurnRequest): string[] {
     }
 
     const prefix = `mcp_servers.${AI_MEMORY_SERVER_NAME}`;
+    const approvalMode = toolApprovalMode(request);
 
-    return [`${prefix}.url=${JSON.stringify(memory.url)}`, `${prefix}.default_tools_approval_mode="approve"`];
+    return [
+        `${prefix}.url=${JSON.stringify(memory.url)}`,
+        `${prefix}.default_tools_approval_mode="${approvalMode}"`,
+        ...(reviewsCallsAtServer(request) ? [] : [`${prefix}.tool_timeout_sec=${String(TOOL_TIMEOUT_SECONDS)}`]),
+    ];
 }
 
 function remoteServerConfig(servers: RemoteServer[], request: TurnRequest): string[] {
@@ -425,10 +460,11 @@ class CodexEngine implements AgentRunner {
         // The images are written inside the try, so the tool turn, the gates and the image folder are all cleaned up on any error.
         try {
             openRemoteServers(request, this.options.callGates, remoteServers);
+            const memoryGate = openMemoryGate(request, this.options.callGates, this.options.memoryGateAddress, remoteServers);
 
             const imagePaths = writeImages(request.images ?? []);
 
-            yield* this.runProcess(request, codexHome, userHome, toolTurn, remoteServers, { imagePaths, writeImages }, action);
+            yield* this.runProcess(request, codexHome, userHome, toolTurn, remoteServers, memoryGate, { imagePaths, writeImages }, action);
         } finally {
             toolTurn?.release();
             remoteServers.forEach((server) => {
@@ -440,14 +476,14 @@ class CodexEngine implements AgentRunner {
         }
     }
 
-    private async* runProcess(request: TurnRequest, codexHome: string, userHome: string, toolTurn: LoopbackTurn | undefined, remoteServers: RemoteServer[], { imagePaths, writeImages }: ProcessImages, action: SessionAction): AsyncGenerator<AgentEvent> {
+    private async* runProcess(request: TurnRequest, codexHome: string, userHome: string, toolTurn: LoopbackTurn | undefined, remoteServers: RemoteServer[], memoryGate: ProxyCallGate | undefined, { imagePaths, writeImages }: ProcessImages, action: SessionAction): AsyncGenerator<AgentEvent> {
         const hasOwnTools = (request.tools?.length ?? 0) > 0;
         const tokenVariable = toolTurn === undefined || !hasOwnTools ? {} : { [TOOL_TOKEN_VARIABLE]: toolTurn.token };
         const agyReviewEnvironment = toolTurn === undefined ? {} : toolTurn.agyReviewEnvironment;
         const environment = { PATH: childPath(), ...this.options.environment, ...request.extraEnvironment, ...agyReviewEnvironment, ...tokenVariable, HOME: userHome, CODEX_HOME: codexHome };
         const toolConfig = toolTurn === undefined || !hasOwnTools ? [] : toolServerConfig(toolTurn, request);
         const agyReviewConfig = toolTurn === undefined ? [] : agyReviewShellConfig(toolTurn);
-        const remoteConfig = [...remoteServerConfig(remoteServers, request), ...memoryServerConfig(request)];
+        const remoteConfig = [...remoteServerConfig(remoteServers, request), ...memoryServerConfig(request, memoryGate)];
         const args = buildCodexArguments([...toolConfig, ...agyReviewConfig, ...remoteConfig, ...(this.options.extraConfig ?? [])]);
         const child = this.spawnFunction(this.options.codexPath, args, {
             cwd: request.workspaceDir,
@@ -591,18 +627,30 @@ class CodexEngine implements AgentRunner {
                                 toolTurn.allowCall(itemId, toolName, input);
                             },
                         },
-                remoteServers: remoteServers.map(({ name, gate }) => ({
-                    name,
-                    toolCalls: () => [...items.values()].filter(isMcpToolCallItem),
-                    decidedItemIds,
-                    blockedTools: request.disallowedTools ?? [],
-                    // The proxy sends this one call, once. The review names the tool in full, the server knows its own name.
-                    allowCall: (itemId: string, toolName: string, input: unknown) => {
-                        const plainToolName = toolName.slice(`mcp__${name}__`.length);
+                remoteServers: [
+                    ...remoteServers.map(({ name, gate }) => ({
+                        name,
+                        toolCalls: () => [...items.values()].filter(isMcpToolCallItem),
+                        decidedItemIds,
+                        blockedTools: request.disallowedTools ?? [],
+                        // The proxy sends this one call, once. The review names the tool in full, the server knows its own name.
+                        allowCall: (itemId: string, toolName: string, input: unknown) => {
+                            const plainToolName = toolName.slice(`mcp__${name}__`.length);
 
-                        gate.allowCall(itemId, plainToolName, input);
-                    },
-                })),
+                            gate.allowCall(itemId, plainToolName, input);
+                        },
+                    })),
+                    ...(memoryGate === undefined && request.mcpServers?.[AI_MEMORY_SERVER_NAME]?.type === 'http'
+                        ? [{
+                                name: AI_MEMORY_SERVER_NAME,
+                                toolCalls: () => [...items.values()].filter(isMcpToolCallItem),
+                                decidedItemIds,
+                                blockedTools: request.disallowedTools ?? [],
+                                // Codex gates direct memory calls on the elicitation answer itself.
+                                allowCall: () => undefined,
+                            }]
+                        : []),
+                ],
             };
 
             void answerCodexRequest(message.method, message.params, context)

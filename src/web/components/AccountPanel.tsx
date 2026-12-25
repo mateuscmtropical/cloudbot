@@ -23,6 +23,7 @@ interface AccountPanelProps {
     peopleTitle?: string;
     onActionLog?: (() => void) | undefined;
     onMemoryBackups?: (() => void) | undefined;
+    onMemorySettings?: (() => void) | undefined;
     // Only for the owner inside a hub.
     onAppUpdate?: (() => void) | undefined;
     // For the owner and for people inside a hub. A shared group and a CloudBot on its own have none.
@@ -124,7 +125,7 @@ function NotificationsSection({ pushControls = BROWSER_PUSH_CONTROLS, groupLabel
 }
 
 // The hub keeps the password, the passkeys and the sign-in of each person, so those parts only lead to its pages.
-function AccountPanel({ onClose, onPeople, peopleTitle = 'People', onActionLog, onMemoryBackups, onAppUpdate, onUsage, personName, personRole = 'Owner', isHub = true, pushControls = BROWSER_PUSH_CONTROLS }: AccountPanelProps): ReactElement {
+function AccountPanel({ onClose, onPeople, peopleTitle = 'People', onActionLog, onMemoryBackups, onMemorySettings, onAppUpdate, onUsage, personName, personRole = 'Owner', isHub = true, pushControls = BROWSER_PUSH_CONTROLS }: AccountPanelProps): ReactElement {
     const displayName = personName ?? 'Owner';
     const trimmedName = displayName.trim();
     const nameParts = trimmedName.split(/\s+/);
@@ -186,7 +187,7 @@ function AccountPanel({ onClose, onPeople, peopleTitle = 'People', onActionLog, 
 
                 <NotificationsSection pushControls={pushControls} groupLabel="Bot" />
 
-                {onActionLog === undefined && onMemoryBackups === undefined
+                {onActionLog === undefined && onMemoryBackups === undefined && onMemorySettings === undefined
                     ? null
                     : (
                             <ListGroup ariaLabel="Data and logs">
@@ -196,6 +197,9 @@ function AccountPanel({ onClose, onPeople, peopleTitle = 'People', onActionLog, 
                                 {onMemoryBackups === undefined
                                     ? null
                                     : <ListRow title="Memory backups" description="Back up and restore long-term memory." onClick={onMemoryBackups} chevron />}
+                                {onMemorySettings === undefined
+                                    ? null
+                                    : <ListRow title="Memory settings" description="Automatic capture, owner profile and health reports." onClick={onMemorySettings} chevron />}
                             </ListGroup>
                         )}
 

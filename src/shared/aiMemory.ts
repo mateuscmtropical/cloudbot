@@ -4,6 +4,14 @@
 const AI_MEMORY_ENV = 'CLOUDBOT_AI_MEMORY';
 // Passed to the agy wrapper on non-helper turns when the memory server is listening.
 const AI_MEMORY_URL_ENV = 'CLOUDBOT_AI_MEMORY_URL';
+// Tells any native CLI hooks that CloudBot owns lifecycle capture so events are not captured twice.
+const AI_MEMORY_CAPTURE_OWNER_ENV = 'AI_MEMORY_CAPTURE_OWNER';
+const AI_MEMORY_CAPTURE_OWNER_VALUE = 'cloudbot';
+// Isolates automatic handoffs per conversation or thread across restarts and provider switches.
+const AI_MEMORY_LINEAGE_ENV = 'AI_MEMORY_LINEAGE';
+// Marks automated turns (routines, webhooks, check-ins) so personal profile harvesting skips their prompts.
+const AI_MEMORY_SESSION_ORIGIN_ENV = 'AI_MEMORY_SESSION_ORIGIN';
+const AI_MEMORY_AUTOMATION_ORIGIN = 'automation';
 // The name of the memory server in each turn's MCP config, so its tools are named mcp__memory__<tool>.
 const AI_MEMORY_SERVER_NAME = 'memory';
 const AI_MEMORY_TOOL_PREFIX = `mcp__${AI_MEMORY_SERVER_NAME}__`;
@@ -27,9 +35,20 @@ const AI_MEMORY_AUTO_ALLOWED_FULL_NAMES: readonly string[] = AI_MEMORY_AUTO_ALLO
 // Tools that mutate memory pages, used to reset the periodic memory reminder counter.
 const AI_MEMORY_WRITE_TOOLS = new Set([
     'memory_write_page',
+    'memory_write_pages_batch',
     'memory_patch_page',
     'memory_delete_page',
 ]);
+// Tools whose target page path is checked for protected _rules/ and profile/ edits.
+const AI_MEMORY_PAGE_MUTATION_TOOLS = new Set([
+    'memory_write_page',
+    'memory_write_pages_batch',
+    'memory_patch_page',
+    'memory_delete_page',
+    'memory_restore_page',
+]);
+const VALID_MEMORY_LINEAGE_CHAR = /[^A-Za-z0-9._:-]/g;
+const MAX_MEMORY_LINEAGE_LENGTH = 128;
 const VALID_MEMORY_TOOL_NAME = /^[a-z0-9_]+$/i;
 const ACP_MEMORY_PREFIXES = [
     `${AI_MEMORY_SERVER_NAME}/`,
@@ -129,6 +148,105 @@ function isAiMemoryWriteToolCall(toolName: string, input?: unknown): boolean {
     return bareName !== undefined && AI_MEMORY_WRITE_TOOLS.has(bareName);
 }
 
+interface ProtectedMemoryMutation {
+    isProtected: boolean;
+    kind?: 'rules' | 'profile' | undefined;
+    tool?: string | undefined;
+    path?: string | undefined;
+}
+
+function unwrapMemoryToolInput(toolName: string, input: unknown): Record<string, unknown> {
+    const record = readRecord(input);
+
+    if (toolName === 'call_mcp_tool') {
+        return readRecord(record.Arguments ?? record.arguments);
+    }
+
+    return record;
+}
+
+function normalizeMemoryPagePath(rawPath: string): string {
+    const slashed = rawPath.trim()
+        .replace(/\\/g, '/')
+        .replace(/\/+/g, '/');
+
+    return slashed.replace(/^(?:\.\/|\/)+/, '');
+}
+
+function inspectProtectedTarget(
+    bareName: string,
+    target: Record<string, unknown>,
+): ProtectedMemoryMutation | undefined {
+    const rawScope = readStringField(target, 'scope');
+    const normalizedScope = rawScope?.trim()
+        .toLowerCase();
+    const rawPath = readStringField(target, 'path', 'page_path', 'page');
+    const normalizedPath = rawPath === undefined ? undefined : normalizeMemoryPagePath(rawPath);
+
+    if (normalizedScope === 'profile') {
+        return { isProtected: true, kind: 'profile', tool: bareName, path: normalizedPath };
+    }
+
+    if (normalizedPath === undefined || normalizedPath === '') {
+        return undefined;
+    }
+
+    const segments = normalizedPath.split('/')
+        .map(segment => segment.toLowerCase());
+
+    if (segments.includes('..') || segments[0] === '_rules' || segments.includes('_rules')) {
+        return { isProtected: true, kind: 'rules', tool: bareName, path: normalizedPath };
+    }
+
+    if (segments[0] === 'profile' || segments.includes('_do_not_record.md')) {
+        return { isProtected: true, kind: 'profile', tool: bareName, path: normalizedPath };
+    }
+
+    return undefined;
+}
+
+// Checks whether a memory MCP call modifies a protected _rules/ or profile/ page (or uses path traversal).
+// Changes to _rules/ and owner profile pages require explicit owner approval instead of auto-running.
+function inspectProtectedMemoryMutation(toolName: string, input?: unknown): ProtectedMemoryMutation {
+    const bareName = readAiMemoryToolName(toolName, input);
+
+    if (bareName === undefined || !AI_MEMORY_PAGE_MUTATION_TOOLS.has(bareName)) {
+        return { isProtected: false };
+    }
+
+    const args = unwrapMemoryToolInput(toolName, input);
+    const direct = inspectProtectedTarget(bareName, args);
+
+    if (direct !== undefined) {
+        return direct;
+    }
+
+    if (Array.isArray(args.pages)) {
+        const protectedPage = args.pages
+            .map((item) => {
+                const pageRecord = readRecord(item);
+
+                return inspectProtectedTarget(bareName, pageRecord);
+            })
+            .find((result): result is ProtectedMemoryMutation => result !== undefined);
+
+        if (protectedPage !== undefined) {
+            return protectedPage;
+        }
+    }
+
+    return { isProtected: false };
+}
+
+// Formats a CloudBot chat or thread id as a valid ai-memory lineage token (1..128 chars of [A-Za-z0-9._:-]).
+function toMemoryLineage(chatId: string): string | undefined {
+    const cleaned = chatId.trim()
+        .replace(VALID_MEMORY_LINEAGE_CHAR, '_')
+        .slice(0, MAX_MEMORY_LINEAGE_LENGTH);
+
+    return cleaned === '' ? undefined : cleaned;
+}
+
 // Memory is on unless the variable says off. An empty value counts as on, like the image default.
 function readAiMemoryEnabled(env: Record<string, string | undefined>): boolean {
     const value = (env[AI_MEMORY_ENV] ?? '').trim();
@@ -147,13 +265,21 @@ function readAiMemoryEnabled(env: Record<string, string | undefined>): boolean {
 export {
     AI_MEMORY_AUTO_ALLOWED_FULL_NAMES,
     AI_MEMORY_AUTO_ALLOWED_TOOLS,
+    AI_MEMORY_AUTOMATION_ORIGIN,
+    AI_MEMORY_CAPTURE_OWNER_ENV,
+    AI_MEMORY_CAPTURE_OWNER_VALUE,
     AI_MEMORY_ENV,
+    AI_MEMORY_LINEAGE_ENV,
     AI_MEMORY_SERVER_NAME,
+    AI_MEMORY_SESSION_ORIGIN_ENV,
     AI_MEMORY_TOOL_PREFIX,
     AI_MEMORY_URL_ENV,
+    inspectProtectedMemoryMutation,
     isAiMemoryWriteToolCall,
     normalizeAiMemoryToolCall,
     readAiMemoryEnabled,
     readAiMemoryToolName,
     toAiMemoryToolFullName,
+    toMemoryLineage,
 };
+export type { ProtectedMemoryMutation };

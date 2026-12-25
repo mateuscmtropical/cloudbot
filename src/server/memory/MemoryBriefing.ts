@@ -10,9 +10,10 @@ const DEFAULT_BRIEFING_BUDGET_CHARS = 3_500;
 // Targets ~500 tokens once after a compaction, matching ai-memory's anchor default.
 const DEFAULT_RECAP_BUDGET_CHARS = 2_000;
 // Hard bounds so a misbehaving or slow local server can never bloat a turn or delay startup.
-const MAX_BRIEFING_RESPONSE_BYTES = 16_384;
+// Sized to hold a personal profile digest (~3,000 chars), handoff offer (~300 chars), and project brief (~3,500 chars).
+const MAX_BRIEFING_RESPONSE_BYTES = 24_576;
 const MAX_RECAP_RESPONSE_BYTES = 8_192;
-const MAX_FRAMED_BRIEFING_CHARS = 4_500;
+const MAX_FRAMED_BRIEFING_CHARS = 7_500;
 const MAX_FRAMED_RECAP_CHARS = 2_500;
 const MEMORY_CONTEXT_FETCH_TIMEOUT_MS = 1_500;
 
@@ -37,10 +38,24 @@ type MemoryFetchFunction = typeof fetch;
 interface FetchMemoryBriefingOptions {
     baseUrl: string;
     projectId: string;
+    // Optional session-start metadata. When provided, CloudBot queries GET /handoff with claim=0
+    // so profile digests, lineage-scoped handoff offers and project briefs arrive together safely.
+    lineage?: string | undefined;
+    agent?: string | undefined;
+    cwd?: string | undefined;
+    source?: 'startup' | 'clear' | undefined;
     budgetChars?: number | undefined;
     timeoutMs?: number | undefined;
     signal?: AbortSignal | undefined;
     fetchFunction?: MemoryFetchFunction | undefined;
+}
+
+interface FetchMemoryBriefingRequest {
+    lineage?: string | undefined;
+    agent?: string | undefined;
+    cwd?: string | undefined;
+    source?: 'startup' | 'clear' | undefined;
+    signal?: AbortSignal | undefined;
 }
 
 interface FetchMemoryRecapOptions {
@@ -53,7 +68,7 @@ interface FetchMemoryRecapOptions {
 }
 
 interface MemoryContextFetcher {
-    fetchBriefing?: ((projectId: string, options?: { signal?: AbortSignal | undefined }) => Promise<string | undefined>) | undefined;
+    fetchBriefing?: ((projectId: string, options?: FetchMemoryBriefingRequest) => Promise<string | undefined>) | undefined;
     fetchRecapAnchor?: ((sessionId: string, options?: { signal?: AbortSignal | undefined }) => Promise<string | undefined>) | undefined;
 }
 
@@ -63,6 +78,10 @@ interface LoadTurnMemoryContextOptions {
     kind: TurnMemoryContextKind;
     projectId: string;
     sessionId: string | null;
+    lineage?: string | undefined;
+    agent?: string | undefined;
+    cwd?: string | undefined;
+    source?: 'startup' | 'clear' | undefined;
     signal?: AbortSignal | undefined;
 }
 
@@ -270,6 +289,45 @@ async function fetchMemoryBriefing(options: FetchMemoryBriefingOptions): Promise
     const budget = options.budgetChars ?? DEFAULT_BRIEFING_BUDGET_CHARS;
     const timeoutMs = options.timeoutMs ?? MEMORY_CONTEXT_FETCH_TIMEOUT_MS;
     const fetchFunction = options.fetchFunction ?? fetch;
+    const useHandoffEndpoint = options.lineage !== undefined || options.agent !== undefined || options.cwd !== undefined;
+
+    if (useHandoffEndpoint) {
+        const handoffParams = new URLSearchParams({
+            workspace: AI_MEMORY_WORKSPACE,
+            project: projectId,
+            briefing: 'true',
+            briefing_budget: String(budget),
+            claim: '0',
+            source: options.source ?? 'startup',
+        });
+
+        const trimmedLineage = options.lineage?.trim();
+
+        if (trimmedLineage !== undefined && trimmedLineage !== '') {
+            handoffParams.set('lineage', trimmedLineage);
+        }
+
+        const trimmedAgent = options.agent?.trim();
+
+        if (trimmedAgent !== undefined && trimmedAgent !== '') {
+            handoffParams.set('agent', trimmedAgent);
+        }
+
+        const trimmedCwd = options.cwd?.trim();
+
+        if (trimmedCwd !== undefined && trimmedCwd !== '') {
+            handoffParams.set('cwd', trimmedCwd);
+        }
+
+        const handoffUrl = `${baseUrl}/handoff?${handoffParams.toString()}`;
+        const rawHandoff = await fetchBoundedText(handoffUrl, MAX_BRIEFING_RESPONSE_BYTES, timeoutMs, options.signal, fetchFunction);
+        const framedHandoff = rawHandoff === undefined ? undefined : frameMemoryBriefing(rawHandoff);
+
+        if (framedHandoff !== undefined) {
+            return framedHandoff;
+        }
+    }
+
     const params = new URLSearchParams({
         workspace: AI_MEMORY_WORKSPACE,
         project: projectId,
@@ -326,7 +384,13 @@ async function loadTurnMemoryContext(options: LoadTurnMemoryContextOptions): Pro
         }
 
         try {
-            return await fetchBriefing(options.projectId, { signal: options.signal });
+            return await fetchBriefing(options.projectId, {
+                lineage: options.lineage,
+                agent: options.agent,
+                cwd: options.cwd,
+                source: options.source,
+                signal: options.signal,
+            });
         } catch {
             return undefined;
         }
@@ -390,6 +454,7 @@ export {
 export type {
     ComposeSystemPromptParts,
     FetchMemoryBriefingOptions,
+    FetchMemoryBriefingRequest,
     FetchMemoryRecapOptions,
     LoadTurnMemoryContextOptions,
     MemoryContextFetcher,

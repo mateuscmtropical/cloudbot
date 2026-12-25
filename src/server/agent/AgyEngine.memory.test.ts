@@ -156,8 +156,6 @@ describe('ai-memory tool normalization and daily auto-allowed review boundary', 
             'memory_restore_page',
             'memory_install_self_routing',
             'memory_consolidate',
-            'memory_auto_improve',
-            'memory_forget_sweep',
         ];
 
         reviewedTools.forEach((tool) => {
@@ -173,16 +171,29 @@ describe('ai-memory tool normalization and daily auto-allowed review boundary', 
                 .toBe('review');
         });
 
-        const inboxSend = readMemoryToolCall('call_mcp_tool', {
+        const dryRunSweep = readMemoryToolCall('call_mcp_tool', {
             ServerName: AI_MEMORY_SERVER_NAME,
-            ToolName: 'memory_message_send',
-            Arguments: { to: 'other' },
+            ToolName: 'memory_forget_sweep',
+            Arguments: { workspace: 'cloudbot', project: 'bot-1', dry_run: true },
         });
 
-        expect(inboxSend)
+        expect(dryRunSweep)
             .toBeDefined();
-        expect(classifyToolCall(inboxSend!))
-            .toBe('always-ask');
+        expect(classifyToolCall(dryRunSweep!))
+            .toBe('review');
+
+        ['memory_message_send', 'memory_auto_improve', 'memory_forget_sweep'].forEach((tool) => {
+            const alwaysAskCall = readMemoryToolCall('call_mcp_tool', {
+                ServerName: AI_MEMORY_SERVER_NAME,
+                ToolName: tool,
+                Arguments: { workspace: 'cloudbot', project: 'bot-1' },
+            });
+
+            expect(alwaysAskCall)
+                .toBeDefined();
+            expect(classifyToolCall(alwaysAskCall!))
+                .toBe('always-ask');
+        });
     });
 
     it('never unwraps calls for other servers, unscoped names, or malformed tool names', () => {
