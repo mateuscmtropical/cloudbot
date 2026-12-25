@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import type { ChangeEvent, KeyboardEvent, ReactElement, SyntheticEvent } from 'react';
 
 import type { SlashCommandSummary } from '../../shared/providerTypes.ts';
+import { clearComposerDraft, loadComposerDraft, saveComposerDraft } from '../composerDrafts.ts';
 import { stepBack, stepForward } from '../sentHistory.ts';
 import { findCommandMatches, findSlashQuery, hasSlashWord, insertCommand, splitCommandText } from '../slashCommands.ts';
 import type { SlashQuery } from '../slashCommands.ts';
@@ -22,6 +23,8 @@ interface DraftAttachment {
 
 interface ComposerProps {
     botName: string;
+    // Storage key for unsent text (chat id, thread id or channel id). Omitted when drafts are not persisted.
+    draftKey?: string | undefined;
     isRunning: boolean;
     attachments: DraftAttachment[];
     isUploading: boolean;
@@ -68,8 +71,9 @@ function readIsTouchKeyboard(): boolean {
     return typeof window.matchMedia === 'function' && window.matchMedia(TOUCH_KEYBOARD_QUERY).matches;
 }
 
-function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop, onAttach, onRemoveAttachment, onTypingChange, sentHistory = NO_HISTORY, canAttach = true, mentionNames = NO_NAMES, loadCommands }: ComposerProps): ReactElement {
-    const [draft, setDraft] = useState('');
+function Composer({ botName, draftKey, isRunning, attachments, isUploading, onSend, onStop, onAttach, onRemoveAttachment, onTypingChange, sentHistory = NO_HISTORY, canAttach = true, mentionNames = NO_NAMES, loadCommands }: ComposerProps): ReactElement {
+    const [draft, setDraft] = useState(() => loadComposerDraft(draftKey));
+    const [loadedDraftKey, setLoadedDraftKey] = useState(draftKey);
     const [isTouchKeyboard] = useState(readIsTouchKeyboard);
     // The message the arrow keys show, counted in sentHistory. Undefined while the person types their own text.
     const [historyIndex, setHistoryIndex] = useState<number | undefined>(undefined);
@@ -81,6 +85,10 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
     const textAreaRef = useRef<HTMLTextAreaElement>(null);
     // The text typed before the mic was pressed. Spoken words are added after it, and the owner edits all of it before sending.
     const draftBeforeVoiceRef = useRef('');
+    const updateDraft = (nextDraft: string): void => {
+        setDraft(nextDraft);
+        saveComposerDraft(draftKey, nextDraft);
+    };
     const voice = useVoiceInput({
         language: navigator.language,
         onStart: () => {
@@ -94,18 +102,18 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
 
             const nextDraft = joinVoiceText(draftBeforeVoiceRef.current, transcript);
 
-            setDraft(nextDraft);
+            updateDraft(nextDraft);
             onTypingChange?.(nextDraft.trim().length > 0);
         },
     });
     const stopListening = voice.stopListening;
 
-    // Another bot's chat must not receive the words of this one, so listening ends when the bot changes.
+    // Another bot's chat or thread must not receive the words of this one, so listening ends when the target changes.
     useEffect(() => {
         return () => {
             stopListening();
         };
-    }, [botName, stopListening]);
+    }, [botName, draftKey, stopListening]);
 
     const [commands, setCommands] = useState(NO_COMMANDS);
     const [commandIndex, setCommandIndex] = useState(0);
@@ -113,6 +121,20 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
     const [slashQuery, setSlashQuery] = useState<SlashQuery | undefined>(undefined);
     // Where the word sits whose list Escape closed. Another word opens the list again.
     const [closedListStart, setClosedListStart] = useState<number | undefined>(undefined);
+
+    if (loadedDraftKey !== draftKey) {
+        const restoredDraft = loadComposerDraft(draftKey);
+
+        setLoadedDraftKey(draftKey);
+        setDraft(restoredDraft);
+        setHistoryIndex(undefined);
+        setSlashQuery(undefined);
+        setClosedListStart(undefined);
+    }
+
+    useEffect(() => {
+        onTypingChange?.(draft.trim().length > 0);
+    }, [draftKey, draft, onTypingChange]);
     const commandOptionRef = useRef<HTMLButtonElement>(null);
     const commandListId = useId();
     const namesCommand = hasSlashWord(draft);
@@ -210,10 +232,13 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
     }, [canDrop, onAttach]);
 
     const trimmedDraft = draft.trim();
+    const hasReadyAttachment = attachments.some(attachment => attachment.status === 'ready');
+    const hasPendingAttachment = hasReadyAttachment || isUploading;
+    const hasMessageContent = trimmedDraft.length > 0 || hasPendingAttachment;
     // Send waits for uploads in flight, so their files reach this message and not the next one.
-    const canSend = trimmedDraft.length > 0 && !isUploading;
-    // A message can be sent during a turn. Stop shows only while the draft is empty.
-    const showStop = isRunning && trimmedDraft.length === 0;
+    const canSend = (trimmedDraft.length > 0 || hasReadyAttachment) && !isUploading;
+    // A message can be sent during a turn. Stop shows only while the draft and attachment tray are empty.
+    const showStop = isRunning && !hasMessageContent;
     const mentionMatches = findMentionMatches(draft, mentionNames);
     // A sent command that the arrow keys brought back opens no list, so the keys keep walking the history.
     const openQuery = activeHistoryIndex === undefined && slashQuery?.text === draft && slashQuery.start !== closedListStart ? slashQuery : undefined;
@@ -272,6 +297,7 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
         draftBeforeVoiceRef.current = '';
         onSend(trimmedDraft);
         setDraft('');
+        clearComposerDraft(draftKey);
         setHistoryIndex(undefined);
         onTypingChange?.(false);
     }
@@ -339,7 +365,7 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
 
     function showDraft(nextDraft: string): void {
         stopListening();
-        setDraft(nextDraft);
+        updateDraft(nextDraft);
         onTypingChange?.(nextDraft.trim().length > 0);
     }
 
@@ -567,14 +593,14 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
                                 setCommandIndex(0);
                                 setSlashQuery(nextQuery);
                                 setClosedListStart(current => (nextQuery?.start === current ? current : undefined));
-                                setDraft(value);
+                                updateDraft(value);
                                 onTypingChange?.(value.trim().length > 0);
                             }}
                             onSelect={handleSelect}
                             onKeyDown={handleKeyDown}
                         />
                     </div>
-                    {trimmedDraft.length === 0
+                    {!hasMessageContent
                         ? null
                         : (
                                 <button
@@ -597,24 +623,24 @@ function Composer({ botName, isRunning, attachments, isUploading, onSend, onStop
                                 </svg>
                             </button>
                         )
-                    : trimmedDraft.length === 0
-                        ? (
-                                <button
-                                    type="button"
-                                    className={voice.isListening ? 'send-button is-listening' : 'send-button'}
-                                    aria-label="Voice input"
-                                    aria-pressed={voice.isListening}
-                                    disabled={voice.isTranscribing}
-                                    onClick={voice.toggle}
-                                >
-                                    <WaveformIcon />
-                                </button>
-                            )
-                        : (
-                                <button type="button" className="send-button" aria-label="Send" disabled={!canSend} onClick={sendDraft}>
-                                    <SendArrowIcon />
-                                </button>
-                            )}
+                    : !hasMessageContent
+                            ? (
+                                    <button
+                                        type="button"
+                                        className={voice.isListening ? 'send-button is-listening' : 'send-button'}
+                                        aria-label="Voice input"
+                                        aria-pressed={voice.isListening}
+                                        disabled={voice.isTranscribing}
+                                        onClick={voice.toggle}
+                                    >
+                                        <WaveformIcon />
+                                    </button>
+                                )
+                            : (
+                                    <button type="button" className="send-button" aria-label="Send" disabled={!canSend} onClick={sendDraft}>
+                                        <SendArrowIcon />
+                                    </button>
+                                )}
             </div>
             <p className="voice-status" role="status">{voice.statusText ?? ''}</p>
         </>

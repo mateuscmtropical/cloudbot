@@ -899,4 +899,33 @@ describe('AcpEngine', () => {
         expect(smallerEvents.at(-1))
             .toEqual({ type: 'turn_finished', contextTokens: 80_000, contextWindow: 200_000 });
     });
+
+    it('sends attachment-only turns cleanly for non-image file prompts and image-only prompts', async () => {
+        const attachmentPrompt = '⟦from: the owner | instruction⟧\nThe user attached these files. Read them at these paths:\n- /data/uploads/b/clip.mp4 (clip.mp4, application/octet-stream, 13631488 bytes)';
+        const fileRun = makeEngine({
+            onPrompt: (agent, promptId) => {
+                agent.say({ id: promptId, result: { stopReason: 'end_turn' } });
+            },
+        });
+
+        await collect(fileRun.engine.runTurn(makeRequest({ prompt: attachmentPrompt })));
+
+        const imageRun = makeEngine({
+            capabilities: { promptCapabilities: { image: true } },
+            onPrompt: (agent, promptId) => {
+                agent.say({ id: promptId, result: { stopReason: 'end_turn' } });
+            },
+        });
+
+        await collect(imageRun.engine.runTurn(makeRequest({ prompt: '', images: [{ mediaType: 'image/png', data: 'iVBORw0K' }] })));
+
+        const filePrompt = fileRun.agents[0]?.sent.find(message => message.method === 'session/prompt')?.params?.prompt;
+        const imagePrompt = imageRun.agents[0]?.sent.find(message => message.method === 'session/prompt')?.params?.prompt;
+
+        expect([filePrompt, imagePrompt])
+            .toEqual([
+                [{ type: 'text', text: attachmentPrompt }],
+                [{ type: 'image', mimeType: 'image/png', data: 'iVBORw0K' }],
+            ]);
+    });
 });

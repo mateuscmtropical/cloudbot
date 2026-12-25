@@ -216,6 +216,54 @@ describe('chat routes', () => {
             .toBe(400);
     });
 
+    it('accepts an empty text when a file upload is waiting and passes the file to the turn', async () => {
+        const runner = new FakeAgentRunner([
+            { event: { type: 'session', sessionId: 'sess-1' } },
+            { event: { type: 'text', text: 'Got the video.' } },
+        ]);
+        const service = new ChatService({ botStore, messageStore, runner, dataDir });
+        const app = createChatRoutes(service);
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const uploadResponse = await postUpload(app, bot.id, [{ name: 'clip.mp4', bytes: Buffer.from('fake-mp4-bytes') }]);
+
+        expect(uploadResponse.status)
+            .toBe(201);
+
+        const finished = new Promise<void>((resolve) => {
+            const unsubscribe = service.subscribe(bot.id, (event) => {
+                if (event.type === 'turn' && !event.isRunning) {
+                    unsubscribe();
+                    resolve();
+                }
+            });
+        });
+        const sendResponse = await postJson(app, `/api/bots/${bot.id}/messages`, { text: '' });
+
+        expect(sendResponse.status)
+            .toBe(201);
+
+        const savedMessage = await sendResponse.json() as ChatMessage;
+
+        expect(savedMessage.body)
+            .toEqual({
+                kind: 'text',
+                text: '',
+                attachments: [{ name: 'clip.mp4', mimeType: 'application/octet-stream', sizeBytes: 14 }],
+            });
+
+        await finished;
+        expect(runner.receivedRequests[0]?.prompt)
+            .toContain('clip.mp4');
+        expect(await service.listPendingUploads(bot.id))
+            .toEqual([]);
+
+        const botsResponse = await app.request('/api/bots');
+        const listedBots = await botsResponse.json() as { id: string; lastMessagePreview: string }[];
+
+        expect(listedBots.find(listed => listed.id === bot.id)?.lastMessagePreview)
+            .toBe('Got the video.');
+    });
+
     it('answers 404 for an unknown bot on every bot route', async () => {
         const app = buildApp([]);
         const listResponse = await app.request('/api/bots/missing/messages');
@@ -659,6 +707,32 @@ describe('GET /api/bots/:id/messages paging', () => {
 
         expect(statuses)
             .toEqual(badQueries.map(() => 400));
+    });
+
+    it('leaves hidden tool activity rows out of the chat page and disables caching', async () => {
+        const app = buildApp();
+        const bot = await botStore.create({ name: 'Ana', title: '', description: '' });
+
+        await seedMessages(bot.id, 3);
+        await Array.from({ length: 60 })
+            .reduce<Promise<void>>(async (previousWrite, _unused, index) => {
+                await previousWrite;
+                await messageStore.add({
+                    botId: bot.id,
+                    role: 'assistant',
+                    kind: 'toolActivity',
+                    content: { kind: 'toolActivity', toolName: 'Bash', status: 'done', summary: `cmd ${String(index)}` },
+                });
+            }, Promise.resolve());
+
+        const response = await app.request(`/api/bots/${bot.id}/messages?limit=50`);
+        const loaded = await response.json() as ChatMessage[];
+        const texts = loaded.map(message => (message.body.kind === 'text' ? message.body.text : ''));
+
+        expect(response.headers.get('cache-control'))
+            .toBe('no-store');
+        expect(texts)
+            .toEqual(['message 1', 'message 2', 'message 3']);
     });
 });
 

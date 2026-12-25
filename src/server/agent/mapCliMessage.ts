@@ -107,6 +107,9 @@ interface CliCommandLifecycleMessage {
 
 interface CliStreamEventMessage {
     type: 'stream_event';
+    // Present on subagent stream events. Null or omitted for the main agent.
+    parent_tool_use_id?: string | null | undefined;
+    agent_id?: string | undefined;
     event: { type: 'content_block_delta'; delta: { type: 'text_delta'; text: string } | { type: 'other' } } | { type: 'other' };
 }
 
@@ -342,7 +345,7 @@ function mapRateLimitInfo(rateLimitInfo: CliRateLimitMessage['rate_limit_info'])
 // The tokens the model read in one call of the main turn, which is the size of the context at that call. Cached tokens count too.
 // A helper agent's call is left out, since its context is its own.
 function contextTokensOf(message: CliMessage): number | undefined {
-    if (message.type !== 'assistant' || (message.parent_tool_use_id ?? null) !== null) {
+    if (message.type !== 'assistant' || (message.parent_tool_use_id ?? null) !== null || message.agent_id !== undefined) {
         return undefined;
     }
 

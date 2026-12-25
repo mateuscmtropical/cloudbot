@@ -7,7 +7,7 @@ import type { SSEStreamingApi } from 'hono/streaming';
 import type { ChatEvent, ChatMessage } from '../../shared/chatTypes.ts';
 import { MASCOT_BOLTS, MASCOT_COLOR_NAMES, MASCOT_EYES, MASCOT_SHAPES, MASCOT_WEATHERS } from '../../shared/mascot.ts';
 import { MAX_FILES_PER_UPLOAD, readMaxUploadBytes } from '../attachments/saveUpload.ts';
-import { DEFAULT_MESSAGE_PAGE_LIMIT, MAX_MESSAGE_PAGE_LIMIT, PendingUploadLimitError } from './ChatService.ts';
+import { DEFAULT_MESSAGE_PAGE_LIMIT, EmptyMessageError, MAX_MESSAGE_PAGE_LIMIT, PendingUploadLimitError } from './ChatService.ts';
 import type { ChatService, DeleteBotOutcome, MessagePageOptions, SaveMemoryOutcome } from './ChatService.ts';
 import type { ActingPerson } from '../access/hubSession.ts';
 import { BotDeletingError } from '../bots/BotDeletingError.ts';
@@ -34,7 +34,7 @@ const DELETE_REFUSED: Record<Exclude<DeleteBotOutcome, 'deleted' | 'missing'>, C
 };
 const THREAD_LIMIT: ChatErrorResponse = { error: 'This bot has the most chats it can have. Delete one first.' };
 const THREAD_NOT_FOUND: ChatErrorResponse = { error: 'No chat of this bot has this id.' };
-const EMPTY_TEXT: ChatErrorResponse = { error: 'Send a non-empty "text" string.' };
+const EMPTY_TEXT: ChatErrorResponse = { error: 'Send a non-empty "text" string or attach a file.' };
 const INVALID_BEFORE: ChatErrorResponse = { error: '"before" must be a message sequence number, 1 or more.' };
 const INVALID_LIMIT: ChatErrorResponse = { error: '"limit" must be a whole number, 1 or more.' };
 const NO_FILE: ChatErrorResponse = { error: 'Send the files as multipart form data.' };
@@ -104,11 +104,7 @@ function readText(requestBody: unknown): string | undefined {
 
     const candidate: unknown = Reflect.get(requestBody, 'text');
 
-    if (typeof candidate !== 'string' || candidate.trim().length === 0) {
-        return undefined;
-    }
-
-    return candidate;
+    return typeof candidate === 'string' ? candidate : undefined;
 }
 
 // Writes are queued in order, so a burst of events reaches the client in the order it was published.
@@ -371,11 +367,13 @@ function createChatRoutes(chatService: ChatService, options: ChatRoutesOptions =
             return context.json(parsedPage, 400);
         }
 
-        const messages = await chatService.listMessages(botId, parsedPage);
+        const messages = await chatService.listMessages(botId, { ...parsedPage, excludeToolActivity: true });
 
         if (messages === undefined) {
             return context.json(BOT_NOT_FOUND, 404);
         }
+
+        context.header('Cache-Control', 'no-store');
 
         return context.json(messages);
     });
@@ -408,6 +406,10 @@ function createChatRoutes(chatService: ChatService, options: ChatRoutesOptions =
         } catch (error: unknown) {
             if (error instanceof BotDeletingError) {
                 return context.json(BOT_DELETING, 409);
+            }
+
+            if (error instanceof EmptyMessageError) {
+                return context.json(EMPTY_TEXT, 400);
             }
 
             throw error;
@@ -583,6 +585,10 @@ function createChatRoutes(chatService: ChatService, options: ChatRoutesOptions =
                     writeEvent(event);
                 }
             });
+
+            // Flush headers at once so EventSource fires open immediately instead of waiting for the first heartbeat.
+            void stream.write(HEARTBEAT_FRAME);
+
             const heartbeatTimer = setInterval(() => {
                 void stream.write(HEARTBEAT_FRAME);
             }, heartbeatIntervalMs);

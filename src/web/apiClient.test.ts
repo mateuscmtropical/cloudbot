@@ -168,7 +168,7 @@ describe('apiClient', () => {
         await listMessages('bot-1', { beforeSequence: 51, limit: 50 });
 
         expect(fetchMock)
-            .toHaveBeenCalledWith('/api/bots/bot-1/messages?before=51&limit=50', {});
+            .toHaveBeenCalledWith('/api/bots/bot-1/messages?before=51&limit=50', { cache: 'no-store' });
     });
 
     it('sends no query string when no page is asked for', async () => {
@@ -177,7 +177,7 @@ describe('apiClient', () => {
         await listMessages('bot-1');
 
         expect(fetchMock)
-            .toHaveBeenCalledWith('/api/bots/bot-1/messages', {});
+            .toHaveBeenCalledWith('/api/bots/bot-1/messages', { cache: 'no-store' });
     });
 
     it('lists the routines of a bot', async () => {

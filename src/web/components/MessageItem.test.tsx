@@ -252,6 +252,24 @@ describe('file messages', () => {
         expect(screen.queryByRole('img'))
             .toBeNull();
     });
+
+    it('renders a file-only user message as a file card without an empty text bubble', () => {
+        const actions = { onChoose: vi.fn(() => Promise.resolve()), onSubmitCode: vi.fn(), onSubmitSecret: vi.fn(() => Promise.resolve()), onOpenScreen: vi.fn() };
+        const body: MessageBody = {
+            kind: 'text',
+            text: '',
+            attachments: [{ name: 'clip.mp4', mimeType: 'application/octet-stream', sizeBytes: 13 * 1024 * 1024 }],
+        };
+        const message = { id: 'm-video', botId: 'bot', role: 'user' as const, sequence: 7, createdAt: 7, body };
+        const { container } = render(<MessageItem message={message} actions={actions} />);
+
+        expect(screen.getByText('clip.mp4'))
+            .toBeTruthy();
+        expect(screen.getByText('13 MB'))
+            .toBeTruthy();
+        expect(container.querySelector('.bubble'))
+            .toBeNull();
+    });
 });
 
 describe('secret forms the bot asks for', () => {

@@ -155,7 +155,7 @@ svg {
     flex: 1;
     overflow-y: auto;
     min-height: 0;
-    padding: var(--space-2) var(--space-2) 0;
+    padding: var(--space-2) var(--space-2) calc(var(--size-round-button) + var(--space-4));
 }
 
 .bot-item {
@@ -397,6 +397,61 @@ svg {
     flex-shrink: 0;
     border-radius: 50%;
     background: var(--color-accent);
+}
+
+.bot-list-footer-wrap {
+    position: relative;
+}
+
+/* Floating three-dots button above the search bar on the right. Tapping fans the three round bubbles out sideways. */
+.bot-list-fab {
+    position: absolute;
+    right: var(--space-4);
+    bottom: calc(100% + var(--space-2));
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    max-width: calc(100% - 2 * var(--space-4));
+    pointer-events: none;
+}
+
+.bot-list-fab-trigger {
+    position: relative;
+    z-index: 5;
+    flex: none;
+    pointer-events: auto;
+}
+
+.bot-list-fab-bubbles {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.bot-list-fab-bubble {
+    position: relative;
+    z-index: calc(4 - var(--fab-open-index));
+    flex: none;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(calc(var(--fab-distance) * (var(--size-round-button) + var(--space-2)))) scale(0.72);
+    transition:
+        transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1) calc(var(--fab-close-index) * 45ms),
+        opacity 180ms ease calc(var(--fab-close-index) * 45ms);
+}
+
+.bot-list-fab[data-open='true'] .bot-list-fab-bubble {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(0) scale(1);
+    transition:
+        transform 260ms var(--ease-spring) calc(var(--fab-open-index) * 45ms),
+        opacity 180ms ease calc(var(--fab-open-index) * 45ms);
+}
+
+.bot-list-fab .round-button {
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.28);
 }
 
 .bot-list-footer {
@@ -2659,14 +2714,14 @@ button.list-row {
     margin-bottom: var(--space-1);
 }
 
-/* One line on a phone too. A provider with long names wraps, so no limit is ever cut off. */
+/* One line on narrow phones too, down to 360px, with compact spacing and font size. */
 .usage-strip {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     align-self: center;
     justify-content: center;
-    gap: var(--space-1) var(--space-4);
+    column-gap: var(--space-4);
     max-width: calc(100% - 2 * var(--space-3));
     min-height: 32px;
     margin: 0 var(--space-3) var(--space-2);
@@ -2681,10 +2736,24 @@ button.list-row {
     cursor: pointer;
 }
 
-@media (max-width: 360px) {
+@media (max-width: 560px) {
     .usage-strip {
         column-gap: var(--space-2);
+        max-width: calc(100% - 2 * var(--space-2));
+        margin-inline: var(--space-2);
+        padding-inline: var(--space-2);
+        font-size: 0.6875rem;
+    }
+}
+
+@media (max-width: 420px) {
+    .usage-strip {
+        column-gap: var(--space-1);
+        max-width: 100%;
+        margin-inline: 0;
         padding-inline: var(--space-1);
+        font-size: 0.625rem;
+        letter-spacing: -0.015em;
     }
 }
 
@@ -2698,17 +2767,23 @@ button.list-row {
     outline: 2px solid var(--color-accent);
 }
 
-.usage-strip-provider {
-    max-width: 100%;
+.usage-strip-provider,
+.usage-strip-note {
+    flex: 0 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.usage-strip-provider {
     color: var(--color-text);
     font-weight: 600;
 }
 
 .usage-strip-limit {
     display: flex;
+    flex: 0 0 auto;
     flex-direction: column;
     gap: 3px;
     white-space: nowrap;
@@ -3003,6 +3078,14 @@ button.list-row {
     .send-button,
     .choice-button,
     .link-card,
+    .bot-list-fab-bubble,
+    .bot-list-fab[data-open='true'] .bot-list-fab-bubble {
+        transition: none;
+    }
+
+    .bot-list-fab[data-open='false'] .bot-list-fab-bubble {
+        transform: none;
+    }
     .bot-list,
     .main-column,
     .switch-track,
@@ -3146,6 +3229,10 @@ button.list-row {
     flex-direction: column;
     gap: 6px;
     margin-bottom: 6px;
+}
+
+.message-attachments:last-child {
+    margin-bottom: 0;
 }
 
 .message-user .message-attachments {
