@@ -17,9 +17,15 @@ vi.setConfig({ testTimeout: 15000 });
 function getBotListHeaderButton(label: string): HTMLElement {
     const botList = screen.getByRole('complementary', { name: 'Bots' });
     const botListQueries = within(botList);
-    const button = botListQueries.getByRole('button', { name: label });
+    const directButton = botListQueries.queryByRole('button', { name: label });
 
-    return button;
+    if (directButton !== null) {
+        return directButton;
+    }
+
+    fireEvent.click(botListQueries.getByRole('button', { name: 'More actions' }));
+
+    return botListQueries.getByRole('button', { name: label });
 }
 
 vi.mock('./apiClient.ts', () => ({

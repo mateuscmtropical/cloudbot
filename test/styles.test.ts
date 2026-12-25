@@ -22,4 +22,15 @@ describe('web stylesheet layout rules', () => {
         expect(stylesheet)
             .toMatch(/\.usage-strip-limit\s*\{[^}]*flex:\s*0\s+0\s+auto;/);
     });
+
+    it('animates the bot list floating bubbles with staggered open and close delays and respects reduced motion', () => {
+        expect(stylesheet)
+            .toMatch(/\.bot-list-fab\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*var\(--space-2\)\);/);
+        expect(stylesheet)
+            .toMatch(/\.bot-list-fab-bubble\s*\{[^}]*--fab-close-index/);
+        expect(stylesheet)
+            .toMatch(/\.bot-list-fab\[data-open='true'\]\s+\.bot-list-fab-bubble\s*\{[^}]*--fab-open-index/);
+        expect(stylesheet)
+            .toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*\.bot-list-fab-bubble/);
+    });
 });

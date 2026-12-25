@@ -20,6 +20,7 @@ describe('BotList new bot button', () => {
             <BotList bots={BOTS} selectedBotId={undefined} selectedMascotState="idle" channels={[]} selectedChannelId={undefined} isOpen={false} onSelectBot={vi.fn()} onSelectChannel={vi.fn()} onNewBot={onNewBot} onConnectApps={vi.fn()} onPeople={vi.fn()} />,
         );
 
+        fireEvent.click(getByLabelText('More actions'));
         fireEvent.click(getByLabelText('New bot'));
 
         expect(onNewBot)
