@@ -195,19 +195,25 @@ async function runAcpMemoryTurn(options: {
 }
 
 describe('AcpEngine ai-memory MCP hookup', () => {
-    it('passes the memory server over HTTP MCP and keeps only the five tools free of review', async () => {
+    it('passes the memory server over HTTP MCP and keeps only the everyday deterministic memory tools free of review', async () => {
         const allowedPermissions: ScriptedPermission[] = [
             { toolCall: { toolCallId: 'c1', name: `memory/${AI_MEMORY_AUTO_ALLOWED_TOOLS[0]}`, rawInput: { workspace: 'cloudbot' } } },
             { toolCall: { toolCallId: 'c2', name: `memory:${AI_MEMORY_AUTO_ALLOWED_TOOLS[1]}`, rawInput: { workspace: 'cloudbot' } } },
             { toolCall: { toolCallId: 'c3', name: `mcp_memory_${AI_MEMORY_AUTO_ALLOWED_TOOLS[2]}`, rawInput: { workspace: 'cloudbot' } }, emitToolCallUpdate: true },
             { toolCall: { toolCallId: 'c4', name: `memory-${AI_MEMORY_AUTO_ALLOWED_TOOLS[3]}`, rawInput: { workspace: 'cloudbot' } } },
             { toolCall: { toolCallId: 'c5', title: `memory_${AI_MEMORY_AUTO_ALLOWED_TOOLS[4]}`, rawInput: { workspace: 'cloudbot' } } },
+            { toolCall: { toolCallId: 'c6', name: `memory/${AI_MEMORY_AUTO_ALLOWED_TOOLS[5]}`, rawInput: { workspace: 'cloudbot' } } },
+            { toolCall: { toolCallId: 'c7', name: `memory:${AI_MEMORY_AUTO_ALLOWED_TOOLS[6]}`, rawInput: { workspace: 'cloudbot' } } },
+            { toolCall: { toolCallId: 'c8', name: `mcp_memory_${AI_MEMORY_AUTO_ALLOWED_TOOLS[7]}`, rawInput: { workspace: 'cloudbot' } } },
+            { toolCall: { toolCallId: 'c9', name: `memory-${AI_MEMORY_AUTO_ALLOWED_TOOLS[8]}`, rawInput: { workspace: 'cloudbot' } } },
+            { toolCall: { toolCallId: 'c10', title: `memory_${AI_MEMORY_AUTO_ALLOWED_TOOLS[9]}`, rawInput: { workspace: 'cloudbot' } } },
+            { toolCall: { toolCallId: 'c11', name: `memory/${AI_MEMORY_AUTO_ALLOWED_TOOLS[10]}`, rawInput: { workspace: 'cloudbot' } } },
         ];
         const reviewedPermissions: ScriptedPermission[] = [
-            { toolCall: { toolCallId: 'c6', name: 'memory/memory_delete_page', rawInput: { workspace: 'cloudbot' } } },
-            { toolCall: { toolCallId: 'c7', name: 'memory:memory_patch_page', rawInput: { workspace: 'cloudbot' } } },
-            { toolCall: { toolCallId: 'c8', name: 'memory/memory_message_send', rawInput: { to: 'other' } } },
-            { toolCall: { toolCallId: 'c10', kind: 'execute', title: 'memory/memory_query', rawInput: { command: 'echo hi' } } },
+            { toolCall: { toolCallId: 'c12', name: 'memory/memory_delete_page', rawInput: { workspace: 'cloudbot' } } },
+            { toolCall: { toolCallId: 'c13', name: 'memory:memory_restore_page', rawInput: { workspace: 'cloudbot' } } },
+            { toolCall: { toolCallId: 'c14', name: 'memory/memory_message_send', rawInput: { to: 'other' } } },
+            { toolCall: { toolCallId: 'c15', kind: 'execute', title: 'memory/memory_query', rawInput: { command: 'echo hi' } } },
         ];
 
         const result = await runAcpMemoryTurn({
@@ -224,18 +230,14 @@ describe('AcpEngine ai-memory MCP hookup', () => {
             ]);
         expect(result.permissionOutcomes)
             .toEqual([
-                'allow', 'allow', 'allow', 'allow', 'allow',
+                'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow',
                 'deny', 'deny', 'deny', 'deny',
             ]);
         expect(result.reviewedCalls.map(call => call.toolName))
             .toEqual([
-                'mcp__memory__memory_query',
-                'mcp__memory__memory_read_page',
-                'mcp__memory__memory_write_page',
-                'mcp__memory__memory_handoff_begin',
-                'mcp__memory__memory_handoff_accept',
+                ...AI_MEMORY_AUTO_ALLOWED_TOOLS.map(tool => `mcp__memory__${tool}`),
                 'mcp__memory__memory_delete_page',
-                'mcp__memory__memory_patch_page',
+                'mcp__memory__memory_restore_page',
                 'mcp__memory__memory_message_send',
                 'Bash',
             ]);

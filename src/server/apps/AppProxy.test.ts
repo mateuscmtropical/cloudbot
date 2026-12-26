@@ -477,6 +477,26 @@ describe('AppProxy', () => {
                 .toBeUndefined();
         });
 
+        it('does not forward a call approved after its turn gate closed', async () => {
+            const address = proxy.register('app-closing', { upstream: upstream.url, readToken: () => undefined });
+            const decision = Promise.withResolvers<undefined>();
+            const waiting = Promise.withResolvers<undefined>();
+            const gate = proxy.openCallGate(address, () => {
+                waiting.resolve(undefined);
+
+                return decision.promise;
+            });
+            const response = fetch(gate!.address, { method: 'POST', body: toolCall(undefined, 'search', {}) });
+
+            await waiting.promise;
+            gate?.close();
+            decision.resolve(undefined);
+            expect((await response).status)
+                .toBe(404);
+            expect(upstream.received)
+                .toHaveLength(0);
+        });
+
         it('leaves the plain address unchanged for a resource request and a tool call', async () => {
             const address = proxy.register('app-r10', { upstream: upstream.url, readToken: () => undefined });
 
@@ -484,6 +504,42 @@ describe('AppProxy', () => {
             await fetch(address, { method: 'POST', body: toolCall(undefined, 'search', {}) });
             expect(upstream.received)
                 .toHaveLength(2);
+        });
+
+        it('allows server-internal loopback routes strictly on http://127.0.0.1 and rejects non-loopback or https', async () => {
+            const blockedProxy = new AppProxy({ checkUpstream: () => Promise.reject(new Error('private host blocked')) });
+
+            await blockedProxy.start();
+
+            try {
+                const localAddress = blockedProxy.register('__cloudbot_ai_memory__', {
+                    upstream: upstream.url,
+                    readToken: () => undefined,
+                    allowLoopback: true,
+                });
+                const badHostAddress = blockedProxy.register('__bad_host__', {
+                    upstream: new URL('http://example.com/mcp'),
+                    readToken: () => undefined,
+                    allowLoopback: true,
+                });
+                const gate = blockedProxy.openCallGate(localAddress, () => Promise.resolve(undefined));
+                const badGate = blockedProxy.openCallGate(badHostAddress, () => Promise.resolve(undefined));
+
+                const okResponse = await fetch(gate!.address, { method: 'POST', body: toolCall(undefined, 'memory_query', {}) });
+                const ungatedResponse = await fetch(localAddress, { method: 'POST', body: toolCall(undefined, 'memory_query', {}) });
+                const badHostResponse = await fetch(badGate!.address, { method: 'POST', body: toolCall(undefined, 'memory_query', {}) });
+
+                expect(okResponse.status)
+                    .toBe(200);
+                expect(ungatedResponse.status)
+                    .toBe(404);
+                expect(badHostResponse.status)
+                    .toBe(502);
+                gate?.close();
+                badGate?.close();
+            } finally {
+                await blockedProxy.close();
+            }
         });
     });
 });

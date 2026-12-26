@@ -112,8 +112,8 @@ async function runAgyTurn(options: {
     return { capturedHookReview, capturedEnv, capturedStdin, reviewedCalls, events, controller };
 }
 
-describe('ai-memory tool normalization and 5-tool review boundary', () => {
-    it('allows only the five known memory tools to skip review across agy and ACP formats', () => {
+describe('ai-memory tool normalization and daily auto-allowed review boundary', () => {
+    it('allows only the eleven known everyday memory tools to skip review across agy and ACP formats', () => {
         AI_MEMORY_AUTO_ALLOWED_TOOLS.forEach((tool) => {
             const agyCall = readMemoryToolCall('call_mcp_tool', {
                 ServerName: AI_MEMORY_SERVER_NAME,
@@ -153,11 +153,9 @@ describe('ai-memory tool normalization and 5-tool review boundary', () => {
     it('keeps every other memory tool reviewed or always-ask', () => {
         const reviewedTools = [
             'memory_delete_page',
-            'memory_patch_page',
+            'memory_restore_page',
             'memory_install_self_routing',
             'memory_consolidate',
-            'memory_auto_improve',
-            'memory_recent',
         ];
 
         reviewedTools.forEach((tool) => {
@@ -173,16 +171,29 @@ describe('ai-memory tool normalization and 5-tool review boundary', () => {
                 .toBe('review');
         });
 
-        const inboxSend = readMemoryToolCall('call_mcp_tool', {
+        const dryRunSweep = readMemoryToolCall('call_mcp_tool', {
             ServerName: AI_MEMORY_SERVER_NAME,
-            ToolName: 'memory_message_send',
-            Arguments: { to: 'other' },
+            ToolName: 'memory_forget_sweep',
+            Arguments: { workspace: 'cloudbot', project: 'bot-1', dry_run: true },
         });
 
-        expect(inboxSend)
+        expect(dryRunSweep)
             .toBeDefined();
-        expect(classifyToolCall(inboxSend!))
-            .toBe('always-ask');
+        expect(classifyToolCall(dryRunSweep!))
+            .toBe('review');
+
+        ['memory_message_send', 'memory_auto_improve', 'memory_forget_sweep'].forEach((tool) => {
+            const alwaysAskCall = readMemoryToolCall('call_mcp_tool', {
+                ServerName: AI_MEMORY_SERVER_NAME,
+                ToolName: tool,
+                Arguments: { workspace: 'cloudbot', project: 'bot-1' },
+            });
+
+            expect(alwaysAskCall)
+                .toBeDefined();
+            expect(classifyToolCall(alwaysAskCall!))
+                .toBe('always-ask');
+        });
     });
 
     it('never unwraps calls for other servers, unscoped names, or malformed tool names', () => {
@@ -201,14 +212,15 @@ describe('ai-memory tool normalization and 5-tool review boundary', () => {
     });
 
     it('wires mcpServers.memory to CLOUDBOT_AI_MEMORY_URL, prompt note, and review', async () => {
+        const address = `http://127.0.0.1:9226/${'a'.repeat(48)}/${'b'.repeat(48)}`;
         const run = await runAgyTurn({
             mcpServers: {
-                [AI_MEMORY_SERVER_NAME]: { type: 'http', url: 'http://127.0.0.1:9226/mcp' },
+                [AI_MEMORY_SERVER_NAME]: { type: 'http', url: address },
             },
         });
 
         expect(run.capturedEnv?.[AI_MEMORY_URL_ENV])
-            .toBe('http://127.0.0.1:9226/mcp');
+            .toBe(address);
         expect(run.capturedStdin)
             .toMatch(/ServerName memory/);
         expect(run.capturedHookReview)

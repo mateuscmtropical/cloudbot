@@ -5,6 +5,8 @@ import {
     MemoryWriteAttemptTracker,
     PERIODIC_MEMORY_REMINDER,
     POST_COMPACT_MEMORY_REMINDER,
+    isCompactionCommand,
+    isNewConversationCommand,
     isSessionResetCommand,
     replacePromptReminder,
 } from './MemoryReminder.ts';
@@ -163,6 +165,58 @@ describe('ChatService memory reminder helpers', () => {
             .toBe(false);
         expect(isSessionResetCommand('compact'))
             .toBe(false);
+        expect(isCompactionCommand('/compact'))
+            .toBe(true);
+        expect(isCompactionCommand('/clear'))
+            .toBe(false);
+        expect(isNewConversationCommand('/clear'))
+            .toBe(true);
+        expect(isNewConversationCommand('/new topic'))
+            .toBe(true);
+        expect(isNewConversationCommand('/compact'))
+            .toBe(false);
+    });
+
+    it('tracks fresh-conversation briefings and post-compaction recaps without dropping state when disconnected or only peeked', () => {
+        const tracker = new MemoryReminderTracker({ writeReminderAfterTurns: 8 });
+
+        // A brand new conversation (null sessionId) requests a project brief once connected.
+        expect(tracker.peekContextKind('bot-1', null, false))
+            .toBe('none');
+        expect(tracker.peekContextKind('bot-1', null, true))
+            .toBe('brief');
+        expect(tracker.consumeContextKind('bot-1', null, true))
+            .toBe('brief');
+
+        // A normal resumed turn requests neither brief nor recap.
+        expect(tracker.peekContextKind('bot-1', 'sess-1', true))
+            .toBe('none');
+
+        // Compaction (including /compact and idle compaction) queues a one-shot recap anchor.
+        tracker.recordSessionResetCommand('bot-1', '/compact keep details');
+        expect(tracker.peekContextKind('bot-1', 'sess-1', false))
+            .toBe('none');
+        expect(tracker.peekContextKind('bot-1', 'sess-1', true))
+            .toBe('recap');
+        // Peeking twice does not lose the pending recap.
+        expect(tracker.peekContextKind('bot-1', 'sess-1', true))
+            .toBe('recap');
+        expect(tracker.consumeContextKind('bot-1', 'sess-1', true))
+            .toBe('recap');
+        expect(tracker.peekContextKind('bot-1', 'sess-1', true))
+            .toBe('none');
+
+        // /clear and /new queue a fresh brief even if the CLI kept the same sessionId.
+        tracker.recordSessionResetCommand('bot-1', '/clear');
+        expect(tracker.consumeContextKind('bot-1', 'sess-1', true))
+            .toBe('brief');
+        expect(tracker.peekContextKind('bot-1', 'sess-1', true))
+            .toBe('none');
+
+        // recordRestart also queues a fresh brief.
+        tracker.recordRestart('bot-1');
+        expect(tracker.consumeContextKind('bot-1', 'sess-2', true))
+            .toBe('brief');
     });
 
     it('replaces or appends a restart reminder without altering prompts when ai-memory is off', () => {

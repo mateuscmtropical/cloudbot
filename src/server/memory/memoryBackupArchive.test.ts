@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { renderAiMemoryConfig } from './AiMemoryService.ts';
 import { checkConfigTomlHasNoSecrets, validateBackupArchive } from './memoryBackupArchive.ts';
 
 const gzipAsync = promisify(gzip);
@@ -212,6 +213,10 @@ describe('validateBackupArchive', () => {
             .rejects.toThrow('contains a secret');
         expect(() => {
             checkConfigTomlHasNoSecrets('embedding_provider = "none"\n');
+        })
+            .not.toThrow();
+        expect(() => {
+            checkConfigTomlHasNoSecrets(renderAiMemoryConfig());
         })
             .not.toThrow();
         expect(() => {

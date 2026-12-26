@@ -68,7 +68,7 @@ type MemoryBackupSettingsStore = {
 type MemoryServiceControl = Pick<
     AiMemoryService,
     'getBinaryPath' | 'storeFolder' | 'configFilePath' | 'serverBaseUrl' | 'serverConfig' | 'waitUntilReady' | 'start' | 'stopAndWait'
->;
+> & Partial<Pick<AiMemoryService, 'readToken'>>;
 
 type MemoryDriveClient = Pick<
     GoogleDriveBackupClient,
@@ -521,6 +521,11 @@ class AiMemoryBackupService {
 
         if (includeServerUrl) {
             base.AI_MEMORY_SERVER_URL = this.aiMemory.serverBaseUrl();
+            const token = this.aiMemory.readToken?.();
+
+            if (token !== undefined) {
+                base.AI_MEMORY_AUTH_TOKEN = token;
+            }
         }
 
         return base;
