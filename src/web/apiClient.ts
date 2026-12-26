@@ -1,5 +1,11 @@
 import type { ActionLogRecord } from '../shared/actionLogTypes.ts';
 import type { MemoryBackupOverview, MemoryBackupResult, MemoryRestoreResult } from '../shared/memoryBackupTypes.ts';
+import type {
+    MemoryMaintenanceReport,
+    MemoryProfileOverview,
+    MemorySettingsOverview,
+    UpdateMemorySettingsRequest,
+} from '../shared/memorySettingsTypes.ts';
 import type { BotMemory, BotRule, BotSummary, ChatEvent, ChatMessage, PendingUpload, ScreenHolderName, ScreenViewName, ThreadSummary } from '../shared/chatTypes.ts';
 import type { MessageSearchHit } from '../shared/searchTypes.ts';
 import type { BitwardenStatus, BitwardenTestResult } from '../shared/bitwarden.ts';
@@ -858,6 +864,36 @@ function restoreDriveMemoryBackup(fileId: string): Promise<MemoryRestoreResult> 
     return postJson<MemoryRestoreResult>(`${API_ROOT}/memory/backups/restore`, { source: 'drive', fileId });
 }
 
+// Long-term memory capture settings, owner profile blocklist and report-only health checks.
+function getMemorySettings(): Promise<MemorySettingsOverview> {
+    return requestJson<MemorySettingsOverview>(`${API_ROOT}/memory/settings`, {});
+}
+
+function updateMemorySettings(payload: UpdateMemorySettingsRequest): Promise<MemorySettingsOverview> {
+    const body = JSON.stringify(payload);
+    const init: RequestInit = { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body };
+
+    return requestJson<MemorySettingsOverview>(`${API_ROOT}/memory/settings`, init);
+}
+
+function saveMemoryProfileDoNotRecord(rules: string[]): Promise<MemoryProfileOverview> {
+    const body = JSON.stringify({ rules });
+    const init: RequestInit = { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body };
+
+    return requestJson<MemoryProfileOverview>(`${API_ROOT}/memory/profile/do-not-record`, init);
+}
+
+function deleteMemoryProfileEntry(path: string): Promise<MemoryProfileOverview> {
+    const body = JSON.stringify({ path });
+    const init: RequestInit = { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body };
+
+    return requestJson<MemoryProfileOverview>(`${API_ROOT}/memory/profile/entries`, init);
+}
+
+function runMemoryMaintenance(): Promise<MemoryMaintenanceReport> {
+    return postJson<MemoryMaintenanceReport>(`${API_ROOT}/memory/maintenance/run`, {});
+}
+
 export type { EffortLevel, LimitBound, LimitsResponse, MessagePageRequest, ModelSettings, ModelSettingsResponse, NewRuleRequest, WorkChoiceInput };
 export {
     listActionLog,
@@ -865,6 +901,11 @@ export {
     createMemoryBackup,
     restoreLocalMemoryBackup,
     restoreDriveMemoryBackup,
+    getMemorySettings,
+    updateMemorySettings,
+    saveMemoryProfileDoNotRecord,
+    deleteMemoryProfileEntry,
+    runMemoryMaintenance,
     RequestFailedError,
     listConnectedApps,
     getBitwardenStatus,

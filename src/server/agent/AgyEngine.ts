@@ -69,7 +69,7 @@ const REVIEW_FAILED_REASON = 'CloudBot could not review this call, so it was ref
 // agy prints this to stderr when it has no saved sign-in.
 const NOT_SIGNED_IN = /authentication required|not signed in|log in/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const LOOPBACK_MEMORY_URL = /^http:\/\/127\.0\.0\.1:\d+(?:\/mcp)?$/;
+const LOOPBACK_MEMORY_URL = /^http:\/\/127\.0\.0\.1:\d+(?:\/mcp|\/[0-9a-f]{48}\/[0-9a-f]{48})?$/;
 const AGY_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
 // A call to the bot's own tools goes through call_mcp_tool. The loopback server reviews it when it runs.

@@ -180,9 +180,28 @@ install_command() {
     log "installed the cloudbot command at $COMMAND_PATH"
 }
 
+pull_support_images() {
+    local attempt
+
+    for attempt in 1 2 3; do
+        if compose pull docker-proxy caddy; then
+            return 0
+        fi
+
+        if [ "$attempt" -lt 3 ]; then
+            warn "could not pull support images (attempt $attempt of 3), retrying in 5 seconds"
+            sleep 5
+        fi
+    done
+
+    fail "could not pull the support images for docker-proxy and caddy"
+}
+
 start_hub() {
     log "building and starting CloudBot (the first build takes a few minutes)"
-    compose up -d --build
+    compose build hub
+    pull_support_images
+    compose up -d --no-build
 
     HUB_CONTAINER_ID="$(compose ps -q hub)"
     [ -n "$HUB_CONTAINER_ID" ] || fail "the hub container did not start"

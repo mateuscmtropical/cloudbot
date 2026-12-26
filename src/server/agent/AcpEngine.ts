@@ -488,6 +488,8 @@ class AcpEngine implements AgentRunner {
 
             const isOverLimit = request.maxSteps !== undefined && permissionCount > request.maxSteps;
             const baseReviewed = toReviewedCall(toolCall);
+            // Only normalize ACP generic/MCP calls (acp__*), never shell/file kinds (execute/edit), so a shell
+            // command or file edit can never spoof an auto-allowed memory tool via its title or name.
             const memoryCall = hasMemoryServer && baseReviewed.toolName.startsWith('acp__')
                 ? readAcpMemoryToolCall(toolCall)
                 : undefined;

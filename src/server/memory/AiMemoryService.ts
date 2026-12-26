@@ -1,11 +1,26 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { McpServerConfig } from '../agent/AgentRunner.ts';
 import { DesktopSupervisor } from '../desktop/DesktopSupervisor.ts';
 import type { DesktopSpawnFunction } from '../desktop/DesktopSupervisor.ts';
+import { fetchMemoryBriefing, fetchMemoryRecapAnchor } from './MemoryBriefing.ts';
+import type { FetchMemoryBriefingRequest, MemoryFetchFunction } from './MemoryBriefing.ts';
+import {
+    buildCompactionHookBatch,
+    buildSessionEndHookBatch,
+    buildTurnHookBatch,
+    sendHookBatch,
+} from './MemoryCapture.ts';
+import type {
+    CompactionCaptureRecord,
+    SessionEndCaptureRecord,
+    TurnCaptureRecord,
+} from './MemoryCapture.ts';
+import { DEFAULT_OBSERVATION_RETENTION_DAYS } from './MemorySettings.ts';
 
 // The image installs the binary here. It is root-owned, so the bot user cannot replace it.
 const AI_MEMORY_BINARY_PATH = '/usr/local/bin/ai-memory';
@@ -20,6 +35,12 @@ const PROBE_TIMEOUT_MS = 1_000;
 const READY_WAIT_MS = 3_000;
 const STOP_GRACE_MS = 5_000;
 const STOP_KILL_WAIT_MS = 3_000;
+const AI_MEMORY_FEEDBACK_DEMOTION = 0.25;
+const AI_MEMORY_QUERY_SIGNAL_WEIGHT = 0.15;
+const AI_MEMORY_ASSISTANT_EXCERPT_MAX_BYTES = 2_000;
+const AI_MEMORY_PROFILE_DIGEST_MAX_BYTES = 3_000;
+const AI_MEMORY_PROFILE_MIN_SESSIONS = 2;
+const AI_MEMORY_MAINTENANCE_INTERVAL_SECS = 86_400;
 // A standard initialize request. The probe only checks that the server answers it.
 const INITIALIZE_BODY = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'cloudbot', version: '1.0.0' } } });
 
@@ -31,15 +52,23 @@ interface WaitUntilReadyOptions {
     signal?: AbortSignal | undefined;
 }
 
+interface AiMemoryConfigOptions {
+    isGroup?: boolean | undefined;
+    observationRetentionDays?: number | undefined;
+}
+
 interface AiMemoryServiceOptions {
     binaryPath: string;
     // The folder of the store and the config. Only the server user writes there.
     folder: string;
     port?: number | undefined;
+    isGroup?: boolean | undefined;
+    observationRetentionDays?: number | undefined;
     // Tests inject fakes here. Production spawns the binary.
     spawnFunction?: DesktopSpawnFunction | undefined;
     probe?: ProbeFunction | undefined;
     probeTimeoutMs?: number | undefined;
+    fetchFunction?: MemoryFetchFunction | undefined;
     log?: ((message: string) => void) | undefined;
 }
 
@@ -57,18 +86,72 @@ function buildAiMemoryArguments(folder: string, configPath: string, port: number
 }
 
 // Local embeddings download a model on the first start. The bots do not need it, so the server stays offline.
-function renderAiMemoryConfig(): string {
-    return 'embedding_provider = "none"\n';
+// Feedback demotion lowers stale or wrong pages in search, and query signals boost pages that proved useful.
+// Handoffs stay in offer mode so parallel conversations never steal each other's baton.
+// Personal profile learning is enabled only in personal instances and stays off in shared groups.
+function renderAiMemoryConfig(options: AiMemoryConfigOptions = {}): string {
+    const isGroup = options.isGroup === true;
+    const retentionDays = options.observationRetentionDays ?? DEFAULT_OBSERVATION_RETENTION_DAYS;
+    const profileLines = isGroup
+        ? [
+                '[profile]',
+                'enabled = false',
+                'inject_on_session_start = false',
+            ]
+        : [
+                '[profile]',
+                'enabled = true',
+                'inject_on_session_start = true',
+                `digest_max_bytes = ${String(AI_MEMORY_PROFILE_DIGEST_MAX_BYTES)}`,
+                'harvest_prompts = "interactive"',
+                `min_sessions = ${String(AI_MEMORY_PROFILE_MIN_SESSIONS)}`,
+            ];
+
+    return [
+        'embedding_provider = "none"',
+        'capture_assistant = true',
+        `assistant_excerpt_max_bytes = ${String(AI_MEMORY_ASSISTANT_EXCERPT_MAX_BYTES)}`,
+        '',
+        '[retrieval]',
+        `feedback_demotion = ${String(AI_MEMORY_FEEDBACK_DEMOTION)}`,
+        `query_signal_weight = ${String(AI_MEMORY_QUERY_SIGNAL_WEIGHT)}`,
+        '',
+        '[ingest]',
+        'index_file_paths = true',
+        '',
+        '[handoff]',
+        'claim_on_session_start = false',
+        'deliver_on_session_start = true',
+        'create_on_session_end = true',
+        '',
+        '[decay]',
+        // Keep automatic wiki page eviction off so scheduled maintenance stays report-only for pages.
+        // Raw observations of already-consolidated sessions still prune past observation_retention_days.
+        'cold_threshold = 0.0',
+        `observation_retention_days = ${String(retentionDays)}`,
+        '',
+        '[maintenance]',
+        `lint_interval_secs = ${String(AI_MEMORY_MAINTENANCE_INTERVAL_SECS)}`,
+        'lint_llm_interval_secs = 0',
+        `forget_sweep_interval_secs = ${String(AI_MEMORY_MAINTENANCE_INTERVAL_SECS)}`,
+        '',
+        '[auto_improve]',
+        'require_approval = true',
+        'require_approval_prefixes = ["_rules/"]',
+        '',
+        ...profileLines,
+        '',
+    ].join('\n');
 }
 
-// The server gets only HOME and PATH. HOME is its own folder, so nothing it writes outside the store lands in the server home.
-function spawnAiMemory(folder: string): DesktopSpawnFunction {
-    return (command, args) => spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'], shell: false, env: { HOME: folder, PATH: AI_MEMORY_PATH } });
+// The memory process has its own home and receives only the variables it needs.
+function spawnAiMemory(folder: string, readToken: () => string): DesktopSpawnFunction {
+    return (command, args) => spawn(command, args, { stdio: ['ignore', 'ignore', 'pipe'], shell: false, env: { HOME: folder, PATH: AI_MEMORY_PATH, AI_MEMORY_AUTH_TOKEN: readToken() } });
 }
 
 // The mode of mkdir and writeFile applies only when the item is made, so an existing one is set again.
-function prepareFolder(folder: string, configPath: string): void {
-    const configText = renderAiMemoryConfig();
+function prepareFolder(folder: string, configPath: string, configOptions: AiMemoryConfigOptions): void {
+    const configText = renderAiMemoryConfig(configOptions);
 
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     chmodSync(folder, 0o700);
@@ -77,9 +160,9 @@ function prepareFolder(folder: string, configPath: string): void {
 }
 
 // Any answer to the initialize request means the store is open and the server listens. No answer means it is not up yet.
-async function probeAiMemory(url: string): Promise<boolean> {
+async function probeAiMemory(url: string, fetchLocal: MemoryFetchFunction): Promise<boolean> {
     try {
-        const response = await fetch(url, {
+        const response = await fetchLocal(url, {
             method: 'POST',
             headers: { 'content-type': 'application/json', 'accept': 'application/json, text/event-stream' },
             body: INITIALIZE_BODY,
@@ -137,15 +220,22 @@ class AiMemoryService {
     private readonly url: string;
     private readonly probe: ProbeFunction;
     private readonly probeTimeoutMs: number;
+    private authToken = '';
+    private readonly fetchFunction: MemoryFetchFunction;
     private readonly spawnFunction: DesktopSpawnFunction;
     private readonly supervisor: DesktopSupervisor;
     private readonly folder: string;
     private readonly configPath: string;
+    private readonly isGroup: boolean;
     private readonly log: (message: string) => void;
     private readonly readyListeners = new Set<ReadyListener>();
     private readonly stopWaiters = new Set<() => void>();
+    private observationRetentionDays: number;
     private child: ChildProcess | undefined;
     private pollTimer: NodeJS.Timeout | undefined;
+    private lifecycleGeneration = 0;
+    private retentionUpdateChain: Promise<void> = Promise.resolve();
+    private pendingStopPromise: Promise<void> | undefined;
     private isStarted = false;
     private isListening = false;
 
@@ -156,11 +246,14 @@ class AiMemoryService {
         this.binaryPath = options.binaryPath;
         this.folder = options.folder;
         this.configPath = configPath;
+        this.isGroup = options.isGroup === true;
+        this.observationRetentionDays = options.observationRetentionDays ?? DEFAULT_OBSERVATION_RETENTION_DAYS;
         this.baseUrl = memoryBaseUrl(port);
         this.url = memoryUrl(port);
-        this.probe = options.probe ?? probeAiMemory;
+        this.probe = options.probe ?? (url => probeAiMemory(url, this.fetchLocal));
         this.probeTimeoutMs = options.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
-        this.spawnFunction = options.spawnFunction ?? spawnAiMemory(options.folder);
+        this.fetchFunction = options.fetchFunction ?? fetch;
+        this.spawnFunction = options.spawnFunction ?? spawnAiMemory(options.folder, () => this.authToken);
         this.log = options.log ?? console.error;
         this.supervisor = new DesktopSupervisor({
             label: 'ai-memory',
@@ -174,6 +267,29 @@ class AiMemoryService {
         return this.binaryPath;
     }
 
+    // Only CloudBot's server and backup command authenticate to the memory process.
+    readToken(): string {
+        if (!this.isListening) {
+            throw new Error('The memory server is unavailable.');
+        }
+
+        return this.authToken;
+    }
+
+    readonly fetchLocal: MemoryFetchFunction = (input, init) => {
+        const target = new URL(input instanceof Request ? input.url : input);
+
+        if (target.origin !== this.baseUrl) {
+            return Promise.reject(new Error('Memory requests must stay on the local service.'));
+        }
+
+        const headers = new Headers(init?.headers);
+
+        headers.set('Authorization', `Bearer ${this.authToken}`);
+
+        return this.fetchFunction(input, { ...init, headers, redirect: 'error' });
+    };
+
     storeFolder(): string {
         return this.folder;
     }
@@ -186,20 +302,78 @@ class AiMemoryService {
         return this.baseUrl;
     }
 
+    isGroupInstance(): boolean {
+        return this.isGroup;
+    }
+
+    isReady(): boolean {
+        return this.isListening;
+    }
+
     start(): void {
         try {
-            prepareFolder(this.folder, this.configPath);
+            prepareFolder(this.folder, this.configPath, {
+                isGroup: this.isGroup,
+                observationRetentionDays: this.observationRetentionDays,
+            });
         } catch {
             this.log('Could not prepare the ai-memory folder, so ai-memory stays off.');
 
             return;
         }
 
+        this.lifecycleGeneration += 1;
         this.isStarted = true;
         this.supervisor.start();
     }
 
+    // Applies an updated observation retention setting to config.toml and restarts ai-memory if it is running.
+    async setObservationRetentionDays(days: number): Promise<void> {
+        const nextUpdate = this.retentionUpdateChain.then(async () => {
+            this.observationRetentionDays = days;
+
+            if (!this.isStarted) {
+                try {
+                    prepareFolder(this.folder, this.configPath, {
+                        isGroup: this.isGroup,
+                        observationRetentionDays: this.observationRetentionDays,
+                    });
+                } catch {
+                    // Folder preparation errors are reported on the next start.
+                }
+
+                return;
+            }
+
+            const generationAtStart = this.lifecycleGeneration;
+
+            await this.stopProcessAndWait();
+
+            // Do not restart ai-memory if an explicit stop or shutdown ran while waiting for exit.
+            if (this.lifecycleGeneration !== generationAtStart) {
+                return;
+            }
+
+            this.start();
+            await this.waitUntilReady({ timeoutMs: READY_WAIT_MS });
+        });
+
+        this.retentionUpdateChain = nextUpdate.catch(() => undefined);
+        await nextUpdate;
+    }
+
     stop(): void {
+        this.lifecycleGeneration += 1;
+        this.stopCurrentProcess();
+    }
+
+    // Stops the server and waits until the child process actually exits, which ai-memory restore requires.
+    async stopAndWait(graceMs = STOP_GRACE_MS): Promise<void> {
+        this.lifecycleGeneration += 1;
+        await this.stopProcessAndWait(graceMs);
+    }
+
+    private stopCurrentProcess(): void {
         this.isStarted = false;
         this.supervisor.stop();
         this.child = undefined;
@@ -208,17 +382,20 @@ class AiMemoryService {
         this.releaseWaiters();
     }
 
-    // Stops the server and waits until the child process actually exits, which ai-memory restore requires.
-    async stopAndWait(graceMs = STOP_GRACE_MS): Promise<void> {
+    private async stopProcessAndWait(graceMs = STOP_GRACE_MS): Promise<void> {
         const runningChild = this.child;
 
-        this.stop();
+        this.stopCurrentProcess();
 
         if (runningChild === undefined || typeof runningChild.exitCode === 'number' || typeof runningChild.signalCode === 'string') {
+            if (this.pendingStopPromise !== undefined) {
+                await this.pendingStopPromise;
+            }
+
             return;
         }
 
-        await new Promise<void>((resolve) => {
+        const exitPromise = new Promise<void>((resolve) => {
             let isDone = false;
             const finish = (): void => {
                 if (isDone) {
@@ -247,12 +424,101 @@ class AiMemoryService {
             runningChild.once('exit', finish);
             runningChild.once('close', finish);
             runningChild.once('error', finish);
-        });
+        })
+            .finally(() => {
+                if (this.pendingStopPromise === exitPromise) {
+                    this.pendingStopPromise = undefined;
+                }
+            });
+
+        this.pendingStopPromise = exitPromise;
+        await exitPromise;
     }
 
     // The entry for a turn's MCP config, or undefined while the server does not answer.
     serverConfig(): McpServerConfig | undefined {
         return this.isListening ? { type: 'http', url: this.url } : undefined;
+    }
+
+    // Fetches a short, untrusted-data framed session-start context (profile digest, handoff offer and project brief)
+    // while the server answers.
+    fetchBriefing(projectId: string, options: FetchMemoryBriefingRequest = {}): Promise<string | undefined> {
+        if (!this.isListening) {
+            return Promise.resolve(undefined);
+        }
+
+        return fetchMemoryBriefing({
+            baseUrl: this.baseUrl,
+            projectId,
+            lineage: options.lineage,
+            agent: options.agent,
+            cwd: options.cwd,
+            source: options.source,
+            signal: options.signal,
+            fetchFunction: this.fetchLocal,
+        });
+    }
+
+    // Fetches a short, untrusted-data framed post-compaction anchor for a compacted session while the server answers.
+    fetchRecapAnchor(sessionId: string, options: { signal?: AbortSignal | undefined } = {}): Promise<string | undefined> {
+        if (!this.isListening) {
+            return Promise.resolve(undefined);
+        }
+
+        return fetchMemoryRecapAnchor({
+            baseUrl: this.baseUrl,
+            sessionId,
+            signal: options.signal,
+            fetchFunction: this.fetchLocal,
+        });
+    }
+
+    // Sends a sanitized turn lifecycle batch to POST /hook/batch while the server answers.
+    captureTurn(record: TurnCaptureRecord, options: { signal?: AbortSignal | undefined } = {}): Promise<boolean> {
+        if (!this.isListening) {
+            return Promise.resolve(false);
+        }
+
+        const items = buildTurnHookBatch(record);
+
+        return sendHookBatch({
+            baseUrl: this.baseUrl,
+            items,
+            signal: options.signal,
+            fetchFunction: this.fetchLocal,
+        });
+    }
+
+    // Sends PreCompact and PostCompaction markers so post-compaction recaps match the compacted session.
+    captureCompaction(record: CompactionCaptureRecord, options: { signal?: AbortSignal | undefined } = {}): Promise<boolean> {
+        if (!this.isListening) {
+            return Promise.resolve(false);
+        }
+
+        const items = buildCompactionHookBatch(record);
+
+        return sendHookBatch({
+            baseUrl: this.baseUrl,
+            items,
+            signal: options.signal,
+            fetchFunction: this.fetchLocal,
+        });
+    }
+
+    // Sends SessionEnd inline via /hook/batch so deterministic session synthesis and auto-handoff complete before the next session starts.
+    captureSessionEnd(record: SessionEndCaptureRecord, options: { signal?: AbortSignal | undefined } = {}): Promise<boolean> {
+        if (!this.isListening) {
+            return Promise.resolve(false);
+        }
+
+        const items = buildSessionEndHookBatch(record);
+
+        return sendHookBatch({
+            baseUrl: this.baseUrl,
+            items,
+            signal: options.signal,
+            fetchFunction: this.fetchLocal,
+        });
     }
 
     // Waits up to a short bounded timeout for ai-memory to answer after a start or restart.
@@ -363,6 +629,9 @@ class AiMemoryService {
     }
 
     private spawnServer(command: string, args: string[]): ChildProcess {
+        // A listener that took the port during an outage must never learn a bearer valid for the next child.
+        this.authToken = randomBytes(32)
+            .toString('hex');
         const child = this.spawnFunction(command, args);
 
         this.clearPollTimer();
@@ -413,7 +682,14 @@ class AiMemoryService {
 }
 
 // Returns undefined when the switch is off or the image has no binary, so the turns stay as they were before memory.
-function createAiMemoryService(options: { isEnabled: boolean; dataDir: string; binaryPath?: string | undefined; binaryExists?: ((path: string) => boolean) | undefined }): AiMemoryService | undefined {
+function createAiMemoryService(options: {
+    isEnabled: boolean;
+    dataDir: string;
+    isGroup?: boolean | undefined;
+    observationRetentionDays?: number | undefined;
+    binaryPath?: string | undefined;
+    binaryExists?: ((path: string) => boolean) | undefined;
+}): AiMemoryService | undefined {
     if (!options.isEnabled) {
         return undefined;
     }
@@ -429,8 +705,28 @@ function createAiMemoryService(options: { isEnabled: boolean; dataDir: string; b
 
     const folder = join(options.dataDir, AI_MEMORY_FOLDER_NAME);
 
-    return new AiMemoryService({ binaryPath, folder });
+    return new AiMemoryService({
+        binaryPath,
+        folder,
+        isGroup: options.isGroup,
+        observationRetentionDays: options.observationRetentionDays,
+    });
 }
 
-export { AI_MEMORY_BINARY_PATH, AI_MEMORY_PATH, AI_MEMORY_PORT, AiMemoryService, READY_WAIT_MS, buildAiMemoryArguments, createAiMemoryService, renderAiMemoryConfig };
-export type { AiMemoryServiceOptions, ProbeFunction, ReadyListener, WaitUntilReadyOptions };
+export {
+    AI_MEMORY_ASSISTANT_EXCERPT_MAX_BYTES,
+    AI_MEMORY_BINARY_PATH,
+    AI_MEMORY_FEEDBACK_DEMOTION,
+    AI_MEMORY_MAINTENANCE_INTERVAL_SECS,
+    AI_MEMORY_PATH,
+    AI_MEMORY_PORT,
+    AI_MEMORY_PROFILE_DIGEST_MAX_BYTES,
+    AI_MEMORY_PROFILE_MIN_SESSIONS,
+    AI_MEMORY_QUERY_SIGNAL_WEIGHT,
+    AiMemoryService,
+    READY_WAIT_MS,
+    buildAiMemoryArguments,
+    createAiMemoryService,
+    renderAiMemoryConfig,
+};
+export type { AiMemoryConfigOptions, AiMemoryServiceOptions, ProbeFunction, ReadyListener, WaitUntilReadyOptions };

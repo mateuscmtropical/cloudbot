@@ -71,26 +71,29 @@ case "$provider:$action" in
         /usr/local/bin/agy mcp add --header "Authorization: Bearer $CLOUDBOT_TOOLS_TOKEN" cloudbot "http://127.0.0.1:$port/mcp" > /dev/null 2>&1 || true
         case "${CLOUDBOT_AI_MEMORY_URL:-}" in
             '') ;;
-            http://127.0.0.1:[0-9]*/mcp)
-                memory_port="${CLOUDBOT_AI_MEMORY_URL#http://127.0.0.1:}"
-                memory_port="${memory_port%/mcp}"
-                case "$memory_port" in
-                    ''|*[!0-9]*)
-                        echo "cloudbot-provider needs a valid memory address." >&2
-                        exit 2
-                        ;;
-                esac
-                /usr/local/bin/agy mcp add memory "http://127.0.0.1:$memory_port/mcp" > /dev/null 2>&1 || true
-                ;;
             http://127.0.0.1:[0-9]*)
-                memory_port="${CLOUDBOT_AI_MEMORY_URL#http://127.0.0.1:}"
+                memory_address="${CLOUDBOT_AI_MEMORY_URL#http://127.0.0.1:}"
+                memory_port="${memory_address%%/*}"
                 case "$memory_port" in
                     ''|*[!0-9]*)
                         echo "cloudbot-provider needs a valid memory address." >&2
                         exit 2
                         ;;
                 esac
-                /usr/local/bin/agy mcp add memory "http://127.0.0.1:$memory_port" > /dev/null 2>&1 || true
+                case "${memory_address#"$memory_port"}" in
+                    ''|/mcp) ;;
+                    /*/*)
+                        memory_path="${memory_address#*/}"
+                        memory_route="${memory_path%%/*}"
+                        memory_gate="${memory_path#*/}"
+                        case "$memory_route$memory_gate" in
+                            *[!0-9a-f]*) exit 2 ;;
+                        esac
+                        [ "${#memory_route}" -eq 48 ] && [ "${#memory_gate}" -eq 48 ] || exit 2
+                        ;;
+                    *) exit 2 ;;
+                esac
+                /usr/local/bin/agy mcp add memory "$CLOUDBOT_AI_MEMORY_URL" > /dev/null 2>&1 || true
                 ;;
             *)
                 echo "cloudbot-provider needs a valid memory address." >&2

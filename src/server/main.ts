@@ -56,7 +56,10 @@ import { OnDemandDesktop, isDesktopReady } from './desktop/OnDemandDesktop.ts';
 import type { DesktopHold } from './desktop/OnDemandDesktop.ts';
 import { createAiMemoryService } from './memory/AiMemoryService.ts';
 import { AiMemoryBackupService } from './memory/AiMemoryBackupService.ts';
+import { AiMemoryMaintenanceService } from './memory/AiMemoryMaintenanceService.ts';
+import { AiMemoryProfileClient } from './memory/AiMemoryProfileClient.ts';
 import { GoogleDriveBackupClient } from './memory/GoogleDriveBackupClient.ts';
+import { MemorySettings } from './memory/MemorySettings.ts';
 import { BotStore } from './store/BotStore.ts';
 import { ChannelStore } from './store/ChannelStore.ts';
 import { BrowserAllowStore } from './store/BrowserAllowStore.ts';
@@ -257,7 +260,15 @@ const desktop = desktopCommand === undefined
         });
 const holdDesktop: DesktopHold | undefined = desktop === undefined ? undefined : () => desktop.hold();
 // The bots' long-term memory runs beside the server. Without the switch or the binary there is no service, and turns stay as they were.
-const aiMemory = createAiMemoryService({ isEnabled: config.aiMemoryEnabled, dataDir });
+const memorySettings = new MemorySettings(settings);
+const isGroupInstance = hubConfig?.role === 'group';
+const initialRetentionDays = await memorySettings.getObservationRetentionDays();
+const aiMemory = createAiMemoryService({
+    isEnabled: config.aiMemoryEnabled,
+    dataDir,
+    isGroup: isGroupInstance,
+    observationRetentionDays: initialRetentionDays,
+});
 // The bot sees and drives the whole desktop through a fixed helper that runs as the agent user, like the desktop itself.
 const desktopInputCommand = desktop === undefined ? undefined : buildDesktopCommand(DESKTOP_INPUT_PATH, agentUser);
 const desktopInput = desktopInputCommand === undefined ? undefined : new DesktopInput(desktopInputCommand, undefined, holdDesktop);
@@ -338,6 +349,15 @@ const appProxy = new AppProxy({
         return checked.addresses;
     },
 });
+
+await appProxy.start();
+const memoryGateAddress = aiMemory === undefined
+    ? undefined
+    : appProxy.register('__cloudbot_ai_memory__', {
+            upstream: new URL(`${aiMemory.serverBaseUrl()}/mcp`),
+            readToken: () => aiMemory.readToken(),
+            allowLoopback: true,
+        });
 // The sign-in of a server with its own page: the owner approves there, and the token goes to the vault, never to the page or the bot.
 const appOAuthFetch = createGuardedFetch(allowedPrivateHosts);
 const appOAuthTokens = new AppOAuthTokens({ secrets: botSecrets, fetchFunction: appOAuthFetch });
@@ -685,6 +705,8 @@ const chatService: ChatService = new ChatService({
     triggerDeps: createSourceDeps(botSecrets, connectedApps),
     connectedApps,
     aiMemory,
+    ...(memoryGateAddress === undefined ? {} : { openMemoryGate: review => appProxy.openCallGate(memoryGateAddress, review) }),
+    memorySettings,
     integrationService,
     browserAllowStore,
     whatsapp: whatsappSetup,
@@ -760,7 +782,6 @@ const setup = new SetupConversation({
 chatService.setSetup(setup);
 await telegramBridge.resume(botIds);
 await discordBridge.resume(botIds);
-await appProxy.start();
 await connectedApps.start();
 
 // The browser starts after the gate listens, so it gets the gate's real port. Only a new local browser is started here.
@@ -785,6 +806,38 @@ const memoryBackups = aiMemory === undefined
             settings,
         });
 
+const memoryProfileClient = aiMemory === undefined
+    ? undefined
+    : new AiMemoryProfileClient({
+            aiMemory,
+            isGroup: isGroupInstance,
+            fetchFunction: aiMemory.fetchLocal,
+        });
+
+const listMainBotsForMemory = async (): Promise<Array<{ id: string; name: string }>> => {
+    const allBots = await botStore.list();
+
+    return allBots.map(bot => ({ id: bot.id, name: bot.name }));
+};
+
+const memoryMaintenance = aiMemory === undefined
+    ? undefined
+    : new AiMemoryMaintenanceService({
+            aiMemory,
+            listBots: listMainBotsForMemory,
+            settings,
+            fetchFunction: aiMemory.fetchLocal,
+            onActionableReport: async (_report, summaryText) => {
+                await pushNotifier.notify({
+                    kind: 'done',
+                    botId: firstBot.id,
+                    botName: 'Memory health check',
+                    messageId: undefined,
+                    body: summaryText,
+                });
+            },
+        });
+
 // Before starting ai-memory, check if an existing database was last opened by a different or unknown binary version.
 // When so, save a verified local pre-upgrade copy first. If that copy fails, keep ai-memory stopped so the new binary
 // never migrates an unbacked-up database silently.
@@ -795,8 +848,9 @@ if (aiMemory !== undefined && memoryBackups !== undefined) {
         aiMemory.start();
     }
 
-    // Always arm the schedule so daily backups resume automatically if a blocked startup is later recovered by a restore.
+    // Always arm the schedule so daily backups and weekly report-only health checks resume automatically if recovered later.
     memoryBackups.startSchedule();
+    memoryMaintenance?.startSchedule();
 }
 
 localBrowser?.start();
@@ -868,7 +922,17 @@ await rm(voiceWorkDir, { recursive: true, force: true });
 
 const voicePrograms = config.voicePrograms;
 const transcribeVoice = createVoiceTranscriber({ workDir: voiceWorkDir, programs: voicePrograms });
-const app = createApp({ actionLog, memoryBackups, appUpdater: peopleAdmin, transcribeVoice, push: { store: pushSubscriptionStore, publicKey: pushNotifier.publicKey }, version, publicUrl: config.publicUrl, publicBaseUrl: config.publicBaseUrl, hubConfig, agentUser, maxUploadBytes: config.maxUploadBytes, access, passkeys, hubSecret: hubConfig?.secret, hubRole: hubConfig?.role, personName: hubConfig?.personName, peopleAdmin, groupsAdmin: peopleAdmin, chatService, channelStore, botStore, ruleStore, routineStore, modelStore, providerModelCatalogs, workSettings, providers: providerTools, setupBotId: firstBot.id, limitStore, webhookStore, webhookRefusals, webhookDeliveries, watchStore, triggerStore, connectedApps, appOAuth, bitwardenVault, githubSecrets: botSecrets, whatsappStore, whatsappSecrets: botSecrets, isReady: () => setup.isDone(), screen, screenView: desktop === undefined ? 'screencast' : 'vnc' });
+const memorySettingsRoutesConfig = aiMemory === undefined || memoryProfileClient === undefined || memoryMaintenance === undefined
+    ? undefined
+    : {
+            memorySettings,
+            profileClient: memoryProfileClient,
+            maintenance: memoryMaintenance,
+            listBots: listMainBotsForMemory,
+            isServiceReady: () => aiMemory.isReady(),
+            applyRetentionDays: (days: number) => aiMemory.setObservationRetentionDays(days),
+        };
+const app = createApp({ actionLog, memoryBackups, memorySettings: memorySettingsRoutesConfig, appUpdater: peopleAdmin, transcribeVoice, push: { store: pushSubscriptionStore, publicKey: pushNotifier.publicKey }, version, publicUrl: config.publicUrl, publicBaseUrl: config.publicBaseUrl, hubConfig, agentUser, maxUploadBytes: config.maxUploadBytes, access, passkeys, hubSecret: hubConfig?.secret, hubRole: hubConfig?.role, personName: hubConfig?.personName, peopleAdmin, groupsAdmin: peopleAdmin, chatService, channelStore, botStore, ruleStore, routineStore, modelStore, providerModelCatalogs, workSettings, providers: providerTools, setupBotId: firstBot.id, limitStore, webhookStore, webhookRefusals, webhookDeliveries, watchStore, triggerStore, connectedApps, appOAuth, bitwardenVault, githubSecrets: botSecrets, whatsappStore, whatsappSecrets: botSecrets, isReady: () => setup.isDone(), screen, screenView: desktop === undefined ? 'screencast' : 'vnc' });
 
 // With no session yet there is no owner, so a new setup link is printed on every start.
 // Only the hash of the code is stored, so a link lost in an earlier run is replaced, not reprinted.
@@ -920,6 +984,7 @@ function shutdown(): void {
     appTriggerScheduler.stop();
     emailPoller.stop();
     desktop?.stop();
+    memoryMaintenance?.stopSchedule();
     memoryBackups?.stopSchedule();
     aiMemory?.stop();
     localBrowser?.stop();

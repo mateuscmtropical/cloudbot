@@ -37,6 +37,11 @@ const NAMES_THE_SERVER_SETS = [
     'KIMI_MODEL_PROVIDER_TYPE',
     'KIMI_MODEL_API_KEY',
     'KIMI_MODEL_BASE_URL',
+    // Long-term memory lifecycle ownership, lineage and automation origin flags.
+    'CLOUDBOT_AI_MEMORY_URL',
+    'AI_MEMORY_CAPTURE_OWNER',
+    'AI_MEMORY_LINEAGE',
+    'AI_MEMORY_SESSION_ORIGIN',
 ];
 
 const SUDOERS_PATH = new URL('../../../docker/cloudbot-agent.sudoers', import.meta.url);

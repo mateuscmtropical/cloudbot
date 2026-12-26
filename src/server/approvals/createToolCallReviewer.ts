@@ -1,12 +1,13 @@
 import { z } from 'zod/v4';
 
+import { inspectProtectedMemoryMutation } from '../../shared/aiMemory.ts';
 import type { ToolCall } from '../agent/AgentRunner.ts';
 import { BOT_CREATE_SHAPE, BOT_CREATE_TOOL_FULL_NAME } from '../bots/createBotTool.ts';
 import { BOT_IMPORT_TEXT_TOOL_FULL_NAME, BOT_IMPORT_TOOL_FULL_NAME } from '../bots/createBotTemplateTools.ts';
 import { describeBotImportDraft } from '../bots/externalBotImport.ts';
 import { GALLERY_INSTALL_TOOL_FULL_NAME, GALLERY_SHARE_TOOL_FULL_NAME } from '../bots/createGalleryTools.ts';
 import { hasHiddenCode } from '../text/isHiddenCode.ts';
-import { GITHUB_WRITE_TOOL_NAME, classifyToolCall } from './classifyToolCall.ts';
+import { GITHUB_WRITE_TOOL_NAME, classifyToolCall, requiresMemoryApproval } from './classifyToolCall.ts';
 import type { ToolCallReviewer, ToolCallVerdict } from './ApprovalGate.ts';
 import { normalizeHost } from '../desktop/browserHost.ts';
 import type { ChangeCard, ChangeMode } from '../integrations/IntegrationService.ts';
@@ -193,8 +194,51 @@ async function checkIntegrationChange(
     return { decision: 'ask', summary: change.summary, detail: card.text };
 }
 
+function describeProtectedMemoryMutation(call: ToolCall): ToolCallVerdict | undefined {
+    const mutation = inspectProtectedMemoryMutation(call.toolName, call.input);
+
+    if (!mutation.isProtected) {
+        return undefined;
+    }
+
+    const pageLabel = mutation.path === undefined || mutation.path === '' ? '(unspecified page)' : mutation.path;
+
+    if (hasHiddenCode(pageLabel)) {
+        return { decision: 'deny', reason: 'The memory page path has hidden characters, so the card cannot show it whole.' };
+    }
+
+    const targetKind = mutation.kind === 'profile'
+        ? 'owner profile page'
+        : mutation.kind === 'global'
+            ? 'global memory page'
+            : 'memory rule page';
+    const actionLabel = mutation.tool === 'memory_delete_page'
+        ? 'Delete'
+        : mutation.tool === 'memory_restore_page'
+            ? 'Restore'
+            : 'Change';
+    const detail = JSON.stringify(call.input, null, 2);
+
+    if (detail.length > MAX_CARD_CHARS || hasHiddenCode(detail)) {
+        return { decision: 'deny', reason: 'The protected memory change cannot be shown in full, so it was not approved.' };
+    }
+
+    return {
+        decision: 'ask',
+        summary: `${actionLabel} ${targetKind} ${JSON.stringify(pageLabel)}.`,
+        isElevated: true,
+        detail,
+    };
+}
+
 // The verdict of a call with a fixed card, built from the owner's stores. Most builders also refuse a call that is not valid.
 async function readFixedVerdict(options: ToolCallReviewerOptions, botId: string, call: ToolCall): Promise<ToolCallVerdict> {
+    const protectedMemoryVerdict = describeProtectedMemoryMutation(call);
+
+    if (protectedMemoryVerdict !== undefined) {
+        return protectedMemoryVerdict;
+    }
+
     if (call.toolName === GITHUB_WRITE_TOOL_NAME) {
         const write = call.input as { summary?: unknown; detail?: unknown } | null;
         const detail = readText(write?.detail);
@@ -274,11 +318,11 @@ async function readFixedVerdict(options: ToolCallReviewerOptions, botId: string,
 }
 
 // Decides by code only whether a tool call runs or waits for an owner approval card.
-// YOLO runs everything. Auto and Ask run class skip and bot-own review tools, and ask the owner for everything else.
+// YOLO skips review except for memory operations that always ask.
 // A call the CLI did not ask about, from the hook of agy, runs in Auto unless its class always asks.
 function createToolCallReviewer(options: ToolCallReviewerOptions = {}): ToolCallReviewer {
     return async (botId, call, _signal, _channelId, permissionMode = 'auto') => {
-        if (permissionMode === 'yolo') {
+        if (permissionMode === 'yolo' && !requiresMemoryApproval(call)) {
             return { decision: 'allow' };
         }
 

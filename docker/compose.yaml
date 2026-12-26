@@ -58,6 +58,7 @@ services:
   # Lets through only the Docker requests the hub makes, for CloudBot names, the CloudBot image and its own volumes.
   docker-guard:
     image: cloudbot:local
+    pull_policy: never
     command: ["node", "dist/hub/dockerGuardMain.js"]
     restart: unless-stopped
     cap_drop:

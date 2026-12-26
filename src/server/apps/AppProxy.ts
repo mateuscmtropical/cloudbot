@@ -12,6 +12,9 @@ import { BodyTooLargeError, readCapped } from './readCapped.ts';
 interface AppRoute {
     upstream: URL;
     readToken: () => string | undefined | Promise<string | undefined>;
+    // Server-internal opt-in strictly for local container services on 127.0.0.1 (such as ai-memory).
+    // Never set for external or user-configured connected apps.
+    allowLoopback?: true | undefined;
 }
 
 interface AppProxyOptions {
@@ -403,7 +406,7 @@ class AppProxy {
         const gate = gateKey === undefined ? undefined : this.gates.get(gateKey);
 
         // A path past the key must name an open gate of this server. Anything else is refused, never sent ungated.
-        if (route === undefined || (gateKey !== undefined && gate?.routeKey !== routeKey)) {
+        if (route === undefined || (gateKey !== undefined && gate?.routeKey !== routeKey) || (route.allowLoopback === true && gate === undefined)) {
             sendJsonError(outgoingResponse, NOT_FOUND_STATUS, 'No connected server has this address.');
 
             return;
@@ -411,12 +414,22 @@ class AppProxy {
 
         let addresses: string[];
 
-        try {
-            addresses = await this.checkUpstream(route.upstream);
-        } catch {
-            sendJsonError(outgoingResponse, BAD_GATEWAY_STATUS, 'That server address is not allowed now.');
+        if (route.allowLoopback === true) {
+            if (route.upstream.protocol !== 'http:' || route.upstream.hostname !== LOOPBACK_HOST) {
+                sendJsonError(outgoingResponse, BAD_GATEWAY_STATUS, 'That server address is not allowed now.');
 
-            return;
+                return;
+            }
+
+            addresses = [LOOPBACK_HOST];
+        } else {
+            try {
+                addresses = await this.checkUpstream(route.upstream);
+            } catch {
+                sendJsonError(outgoingResponse, BAD_GATEWAY_STATUS, 'That server address is not allowed now.');
+
+                return;
+            }
         }
 
         // A declared length over the cap is refused before anything is read.
@@ -474,6 +487,13 @@ class AppProxy {
         } catch {
             // The token is not sent when it cannot be used for this address, such as a changed site or a plain http address.
             sendJsonError(outgoingResponse, BAD_GATEWAY_STATUS, 'The token for this server cannot be used now, so the request was not sent.');
+
+            return;
+        }
+
+        // The turn can close its gate while a request waits for approval or a token.
+        if (gateKey !== undefined && this.gates.get(gateKey) !== gate) {
+            sendJsonError(outgoingResponse, NOT_FOUND_STATUS, 'No connected server has this address.');
 
             return;
         }

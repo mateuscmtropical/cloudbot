@@ -23,30 +23,74 @@ image, memory stays off and nothing changes.
 
 - The server starts `ai-memory serve` on `127.0.0.1:9226`, with its store in
   `<data dir>/ai-memory`. Only the server user can write there, and the bot user
-  cannot read it. The config turns off local embeddings, so no model is downloaded.
-- The server starts the process again when it exits and bounds every readiness
-  probe with a timeout so a stalled or rejected probe never freezes polling. A
-  turn right after a restart waits briefly (up to 3 seconds) for readiness. When
-  readiness arrives after a persistent Claude CLI process has already started,
-  CloudBot attaches the `memory` server live through the `mcp_set_servers`
-  control request without stopping the CLI or its running subagents, waits for
-  `control_response` confirmation (retrying with cooldown on error), and gives
-  the session the short memory instructions once without waking an idle bot.
-- Bots read memory only at the start of a new topic or task that depends on past
-  work, or when the owner refers to something not in the conversation, and write
-  only when something durable is new or changed or before a restart, compaction
-  or provider switch. Handoffs (`memory_handoff_begin` and
-  `memory_handoff_accept`) are only for session boundaries and never after
-  compaction. Small talk, status checks, routine or loop ticks and facts already
-  in context skip memory. Each call passes workspace `cloudbot` and the bot's
-  own project id, never `global=true` or cross-project scopes.
+  cannot read it. The config turns off local embeddings so no model is
+  downloaded, enables `[retrieval]` `feedback_demotion = 0.25` and
+  `query_signal_weight = 0.15`, enables `[ingest] index_file_paths = true` and
+  `capture_assistant = true`, keeps `[handoff]` in offer mode
+  (`claim_on_session_start = false`, `deliver_on_session_start = true`,
+  `create_on_session_end = true`), sets `[decay] cold_threshold = 0.0` (so wiki
+  pages are never evicted automatically) and `observation_retention_days = 90`
+  (configurable), keeps `[maintenance] lint_llm_interval_secs = 0`, and enforces
+  `[auto_improve] require_approval = true` with
+  `require_approval_prefixes = ["_rules/"]`.
+- On personal instances, `[profile]` is enabled (`inject_on_session_start =
+  true`, `digest_max_bytes = 3000`, `harvest_prompts = "interactive"`,
+  `min_sessions = 2`) so general owner preferences carry across all of that
+  owner's bots. Automated turns (routines, webhooks, check-ins, bot handoffs and channel turns) are stamped
+  with `AI_MEMORY_SESSION_ORIGIN=automation` so they never pollute the owner
+  profile. On shared group instances (`CLOUDBOT_PERSON_ROLE=group`), `[profile]`
+  stays disabled.
+- The CloudBot server captures turn lifecycle events (`session-start`,
+  `user-prompt-submit`, `post-tool-use`, `PostToolUseFailure`, `stop`,
+  `pre-compact`, `post-compaction` and `session-end`) directly over loopback via
+  `POST /hook/batch` with deterministic `ingest_key` deduplication, per-chat
+  `AI_MEMORY_LINEAGE`, and `AI_MEMORY_CAPTURE_OWNER=cloudbot` so native CLI
+  hooks do not double-capture. Before sending any event, the server strips
+  provenance labels, redacts or drops prompts and replies containing secrets,
+  skips `ai-memory` self-calls and sensitive tools or paths (vault, login,
+  Bitwarden, browser and desktop access, messaging apps, `.env`, private keys,
+  `printenv`), and omits tool outputs with detected credentials or sensitive
+  numbers. Replies after sensitive tool activity are omitted too. Incoming mail
+  turns and helper turns are excluded from automatic capture.
+- Automatic capture can be turned off per bot and raw observation retention can
+  be changed (0 for off, or 7 to 3650 days, applying only to raw observations of
+  already consolidated sessions) in Account, Memory settings. That screen also
+  lets the owner inspect or forget learned profile items, edit
+  `profile/_do_not_record.md`, and run a report-only health check.
+- Weekly scheduled health checks run deterministic `POST /admin/lint`
+  (`no_llm: true`) and strictly dry-run `POST /admin/forget-sweep`
+  (`dry_run: true`) across all bots without any paid API key. They never delete
+  durable pages and notify the owner only when new actionable items appear.
+- On the first turn of a new conversation (or after `/clear`, `/new`, a fresh
+  session restart or a provider switch), CloudBot ends the previous provider
+  session inline when switching providers and fetches session-start context from
+  `GET /handoff` with `claim=0`, `briefing=true` and `lineage=<chatId>` (falling
+  back to `GET /brief` when empty), wrapping any profile digest, handoff offer
+  and project brief inside an explicit untrusted-data boundary. On the first
+  real turn after `/compact` or idle compaction, CloudBot fetches the
+  post-compaction anchor from `GET /recap?mode=anchor` (budgeted to 2,000
+  characters) fed by server-side capture and frames it the same way. Both skip
+  helper, routine, check-in, silent and reset-command turns, escape embedded
+  boundary markers, and degrade silently if the memory server is unavailable or
+  has no data yet.
 - Claude, Codex, agy (Gemini), and ACP providers (when the provider supports HTTP
-  MCP) get the memory server. `agy` registers `memory` with `agy mcp add` on
-  non-helper turns, and both `agy` and ACP normalize memory tool calls to
-  `mcp__memory__<tool>` so only the five known tools run without a card.
-- Five tools run without a card: `memory_query`, `memory_read_page`,
-  `memory_write_page`, `memory_handoff_begin` and `memory_handoff_accept`. Any
-  other tool of the server is treated like a connector tool.
+  MCP) get a per-turn proxy address for the memory server. The proxy reviews each
+  call in every permission mode. CloudBot keeps the memory service bearer on the
+  server side. `agy` registers the gated address with `agy mcp add` on non-helper
+  turns, and both `agy` and ACP normalize memory tool names.
+- Eleven everyday deterministic tools run without a card: `memory_query`,
+  `memory_read_page`, `memory_write_page`, `memory_patch_page`,
+  `memory_briefing`, `memory_recent`, `memory_feedback`,
+  `memory_handoff_begin`, `memory_handoff_list`, `memory_handoff_accept` and
+  `memory_read_session_observations`. Any mutation targeting `_rules/`, owner
+  `profile/`, or `_global` (`scope: "global"`) pages (including
+  `memory_write_pages_batch`), live `memory_forget_sweep` calls without
+  `dry_run: true`, `memory_auto_improve`, and `memory_message_send` always ask
+  for approval, including in YOLO mode. In shared groups, only an owner or
+  admin can approve a protected page change. Other bot-own memory tools run
+  under the standard bot-own tool policy unless they target a protected scope.
+  MCP writes carrying secrets, tokens, keys or sensitive numbers are refused
+  before saving.
 - Each bot uses the workspace `cloudbot` and its own id as the project. A saved
   app cannot take the name `memory`.
 - When `ai-memory` is connected, CloudBot injects a short one-shot reminder into

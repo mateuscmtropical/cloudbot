@@ -265,8 +265,7 @@ function openRemoteServers(request: TurnRequest, callGates: CodexEngineOptions['
         });
 }
 
-// The memory server runs in this container, so it is not behind the app proxy, which hands out only the addresses of
-// connected apps. Its calls are not reviewed (see classifyToolCall), so Codex approves them itself in every mode.
+// ChatService gives memory a per-turn address that reviews every call at the proxy.
 function memoryServerConfig(request: TurnRequest): string[] {
     const memory: McpServerConfig | undefined = request.mcpServers?.[AI_MEMORY_SERVER_NAME];
 
@@ -275,8 +274,13 @@ function memoryServerConfig(request: TurnRequest): string[] {
     }
 
     const prefix = `mcp_servers.${AI_MEMORY_SERVER_NAME}`;
+    const approvalMode = toolApprovalMode(request);
 
-    return [`${prefix}.url=${JSON.stringify(memory.url)}`, `${prefix}.default_tools_approval_mode="approve"`];
+    return [
+        `${prefix}.url=${JSON.stringify(memory.url)}`,
+        `${prefix}.default_tools_approval_mode="${approvalMode}"`,
+        `${prefix}.tool_timeout_sec=${String(TOOL_TIMEOUT_SECONDS)}`,
+    ];
 }
 
 function remoteServerConfig(servers: RemoteServer[], request: TurnRequest): string[] {
@@ -591,18 +595,30 @@ class CodexEngine implements AgentRunner {
                                 toolTurn.allowCall(itemId, toolName, input);
                             },
                         },
-                remoteServers: remoteServers.map(({ name, gate }) => ({
-                    name,
-                    toolCalls: () => [...items.values()].filter(isMcpToolCallItem),
-                    decidedItemIds,
-                    blockedTools: request.disallowedTools ?? [],
-                    // The proxy sends this one call, once. The review names the tool in full, the server knows its own name.
-                    allowCall: (itemId: string, toolName: string, input: unknown) => {
-                        const plainToolName = toolName.slice(`mcp__${name}__`.length);
+                remoteServers: [
+                    ...remoteServers.map(({ name, gate }) => ({
+                        name,
+                        toolCalls: () => [...items.values()].filter(isMcpToolCallItem),
+                        decidedItemIds,
+                        blockedTools: request.disallowedTools ?? [],
+                        // The proxy sends this one call, once. The review names the tool in full, the server knows its own name.
+                        allowCall: (itemId: string, toolName: string, input: unknown) => {
+                            const plainToolName = toolName.slice(`mcp__${name}__`.length);
 
-                        gate.allowCall(itemId, plainToolName, input);
-                    },
-                })),
+                            gate.allowCall(itemId, plainToolName, input);
+                        },
+                    })),
+                    ...(request.mcpServers?.[AI_MEMORY_SERVER_NAME]?.type === 'http'
+                        ? [{
+                                name: AI_MEMORY_SERVER_NAME,
+                                toolCalls: () => [...items.values()].filter(isMcpToolCallItem),
+                                decidedItemIds,
+                                blockedTools: request.disallowedTools ?? [],
+                                // Codex gates direct memory calls on the elicitation answer itself.
+                                allowCall: () => undefined,
+                            }]
+                        : []),
+                ],
             };
 
             void answerCodexRequest(message.method, message.params, context)
