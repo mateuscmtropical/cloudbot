@@ -125,8 +125,8 @@ function renderAiMemoryConfig(options: AiMemoryConfigOptions = {}): string {
         'create_on_session_end = true',
         '',
         '[decay]',
-        // Keep automatic wiki page eviction off so scheduled maintenance stays report-only for pages;
-        // raw observations of already-consolidated sessions still prune past observation_retention_days.
+        // Keep automatic wiki page eviction off so scheduled maintenance stays report-only for pages.
+        // Raw observations of already-consolidated sessions still prune past observation_retention_days.
         'cold_threshold = 0.0',
         `observation_retention_days = ${String(retentionDays)}`,
         '',
@@ -233,6 +233,9 @@ class AiMemoryService {
     private observationRetentionDays: number;
     private child: ChildProcess | undefined;
     private pollTimer: NodeJS.Timeout | undefined;
+    private lifecycleGeneration = 0;
+    private retentionUpdateChain: Promise<void> = Promise.resolve();
+    private pendingStopPromise: Promise<void> | undefined;
     private isStarted = false;
     private isListening = false;
 
@@ -319,35 +322,58 @@ class AiMemoryService {
             return;
         }
 
+        this.lifecycleGeneration += 1;
         this.isStarted = true;
         this.supervisor.start();
     }
 
     // Applies an updated observation retention setting to config.toml and restarts ai-memory if it is running.
     async setObservationRetentionDays(days: number): Promise<void> {
-        this.observationRetentionDays = days;
+        const nextUpdate = this.retentionUpdateChain.then(async () => {
+            this.observationRetentionDays = days;
 
-        const wasStarted = this.isStarted;
+            if (!this.isStarted) {
+                try {
+                    prepareFolder(this.folder, this.configPath, {
+                        isGroup: this.isGroup,
+                        observationRetentionDays: this.observationRetentionDays,
+                    });
+                } catch {
+                    // Folder preparation errors are reported on the next start.
+                }
 
-        if (!wasStarted) {
-            try {
-                prepareFolder(this.folder, this.configPath, {
-                    isGroup: this.isGroup,
-                    observationRetentionDays: this.observationRetentionDays,
-                });
-            } catch {
-                // Folder preparation errors are reported on the next start.
+                return;
             }
 
-            return;
-        }
+            const generationAtStart = this.lifecycleGeneration;
 
-        await this.stopAndWait();
-        this.start();
-        await this.waitUntilReady({ timeoutMs: READY_WAIT_MS });
+            await this.stopProcessAndWait();
+
+            // Do not restart ai-memory if an explicit stop or shutdown ran while waiting for exit.
+            if (this.lifecycleGeneration !== generationAtStart) {
+                return;
+            }
+
+            this.start();
+            await this.waitUntilReady({ timeoutMs: READY_WAIT_MS });
+        });
+
+        this.retentionUpdateChain = nextUpdate.catch(() => undefined);
+        await nextUpdate;
     }
 
     stop(): void {
+        this.lifecycleGeneration += 1;
+        this.stopCurrentProcess();
+    }
+
+    // Stops the server and waits until the child process actually exits, which ai-memory restore requires.
+    async stopAndWait(graceMs = STOP_GRACE_MS): Promise<void> {
+        this.lifecycleGeneration += 1;
+        await this.stopProcessAndWait(graceMs);
+    }
+
+    private stopCurrentProcess(): void {
         this.isStarted = false;
         this.supervisor.stop();
         this.child = undefined;
@@ -356,17 +382,20 @@ class AiMemoryService {
         this.releaseWaiters();
     }
 
-    // Stops the server and waits until the child process actually exits, which ai-memory restore requires.
-    async stopAndWait(graceMs = STOP_GRACE_MS): Promise<void> {
+    private async stopProcessAndWait(graceMs = STOP_GRACE_MS): Promise<void> {
         const runningChild = this.child;
 
-        this.stop();
+        this.stopCurrentProcess();
 
         if (runningChild === undefined || typeof runningChild.exitCode === 'number' || typeof runningChild.signalCode === 'string') {
+            if (this.pendingStopPromise !== undefined) {
+                await this.pendingStopPromise;
+            }
+
             return;
         }
 
-        await new Promise<void>((resolve) => {
+        const exitPromise = new Promise<void>((resolve) => {
             let isDone = false;
             const finish = (): void => {
                 if (isDone) {
@@ -395,7 +424,15 @@ class AiMemoryService {
             runningChild.once('exit', finish);
             runningChild.once('close', finish);
             runningChild.once('error', finish);
-        });
+        })
+            .finally(() => {
+                if (this.pendingStopPromise === exitPromise) {
+                    this.pendingStopPromise = undefined;
+                }
+            });
+
+        this.pendingStopPromise = exitPromise;
+        await exitPromise;
     }
 
     // The entry for a turn's MCP config, or undefined while the server does not answer.

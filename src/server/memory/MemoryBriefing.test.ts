@@ -193,6 +193,7 @@ describe('fetchMemoryBriefing and fetchMemoryRecapAnchor', () => {
 
     it('caps oversized streaming responses from /brief without reading unbounded bytes', async () => {
         let chunksEmitted = 0;
+        let wasCancelled = false;
         const stream = new ReadableStream<Uint8Array>({
             pull(controller) {
                 chunksEmitted += 1;
@@ -200,6 +201,9 @@ describe('fetchMemoryBriefing and fetchMemoryRecapAnchor', () => {
 
                 chunk.fill(0x41);
                 controller.enqueue(chunk);
+            },
+            cancel() {
+                wasCancelled = true;
             },
         });
         const streamingFetch = vi.fn<typeof fetch>()
@@ -215,6 +219,8 @@ describe('fetchMemoryBriefing and fetchMemoryRecapAnchor', () => {
             .toContain('[truncated]');
         expect(chunksEmitted)
             .toBeLessThanOrEqual((MAX_BRIEFING_RESPONSE_BYTES / 4_096) + 2);
+        expect(wasCancelled)
+            .toBe(true);
     });
 
     it('fetches GET /recap?mode=anchor and returns framed content only for valid anchors', async () => {

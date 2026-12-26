@@ -182,4 +182,65 @@ describe('AiMemoryProfileClient', () => {
         expect(unreachableOverview.unavailableReason)
             .toContain('Could not read the owner profile');
     });
+
+    it('parses applies_to arrays, string enabled="false", and surfaces partial /admin/profile/list failures', async () => {
+        const arrayFetch = vi.fn<typeof fetch>()
+            .mockImplementation((input) => {
+                const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+
+                if (url.endsWith('/admin/profile/status')) {
+                    return Promise.resolve(new Response(JSON.stringify({
+                        enabled: 'false',
+                        entries: 1,
+                        digest_bytes: 120,
+                        scope: { workspace: 'cloudbot', project: '_profile' },
+                    }), { status: 200 }));
+                }
+
+                if (url.endsWith('/admin/profile/list')) {
+                    return Promise.resolve(new Response(JSON.stringify({
+                        entries: [{
+                            path: 'profile/stack.md',
+                            category: 'tooling',
+                            statement: 'Prefer strict types.',
+                            applies_to: ['rust', 'typescript'],
+                        }],
+                    }), { status: 200 }));
+                }
+
+                return Promise.resolve(new Response('not found', { status: 404 }));
+            });
+
+        const client = new AiMemoryProfileClient({
+            aiMemory: { serverBaseUrl: () => 'http://127.0.0.1:9226', isReady: () => true },
+            isGroup: false,
+            fetchFunction: arrayFetch,
+        });
+        const overview = await client.readOverview();
+
+        expect(overview.enabled)
+            .toBe(false);
+        expect(overview.entries[0]?.appliesTo)
+            .toBe('rust, typescript');
+
+        const partialFailFetch = vi.fn<typeof fetch>()
+            .mockImplementation((input) => {
+                const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+
+                if (url.endsWith('/admin/profile/status')) {
+                    return Promise.resolve(new Response(JSON.stringify({ enabled: true, entries: 3 }), { status: 200 }));
+                }
+
+                return Promise.resolve(new Response('error', { status: 500 }));
+            });
+        const partialClient = new AiMemoryProfileClient({
+            aiMemory: { serverBaseUrl: () => 'http://127.0.0.1:9226', isReady: () => true },
+            isGroup: false,
+            fetchFunction: partialFailFetch,
+        });
+        const partialOverview = await partialClient.readOverview();
+
+        expect(partialOverview.unavailableReason)
+            .toContain('Could not read the owner profile');
+    });
 });

@@ -136,7 +136,9 @@ function MemorySettingsPanel({ onClose }: MemorySettingsPanelProps): ReactElemen
         setNotice(undefined);
         updateMemorySettings({ botCapture: { botId, enabled } })
             .then((updated) => {
-                applyLoadedOverview(updated);
+                setOverview(updated);
+                setIsUnavailable(false);
+                setProblem(undefined);
                 setNotice(enabled ? 'Automatic capture turned on.' : 'Automatic capture turned off.');
             })
             .catch((error: unknown) => {
@@ -151,7 +153,7 @@ function MemorySettingsPanel({ onClose }: MemorySettingsPanelProps): ReactElemen
 
     function handleSaveRetention(): void {
         const trimmedDraft = retentionDraft.trim();
-        const parsed = Number(trimmedDraft);
+        const parsed = trimmedDraft === '' ? Number.NaN : Number(trimmedDraft);
 
         if (!Number.isInteger(parsed) || (parsed !== 0 && (parsed < 7 || parsed > 3650))) {
             setProblem('Enter 0 (off) or a whole number between 7 and 3650 days.');
@@ -164,7 +166,12 @@ function MemorySettingsPanel({ onClose }: MemorySettingsPanelProps): ReactElemen
         setNotice(undefined);
         updateMemorySettings({ observationRetentionDays: parsed })
             .then((updated) => {
-                applyLoadedOverview(updated);
+                const retentionText = String(updated.observationRetentionDays);
+
+                setOverview(updated);
+                setRetentionDraft(retentionText);
+                setIsUnavailable(false);
+                setProblem(undefined);
                 setNotice(parsed === 0
                     ? 'Raw observation pruning turned off.'
                     : `Raw observation retention saved (${String(parsed)} days).`);

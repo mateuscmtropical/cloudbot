@@ -207,7 +207,11 @@ function describeProtectedMemoryMutation(call: ToolCall): ToolCallVerdict | unde
         return { decision: 'deny', reason: 'The memory page path has hidden characters, so the card cannot show it whole.' };
     }
 
-    const targetKind = mutation.kind === 'profile' ? 'owner profile page' : 'memory rule page';
+    const targetKind = mutation.kind === 'profile'
+        ? 'owner profile page'
+        : mutation.kind === 'global'
+            ? 'global memory page'
+            : 'memory rule page';
     const actionLabel = mutation.tool === 'memory_delete_page'
         ? 'Delete'
         : mutation.tool === 'memory_restore_page'

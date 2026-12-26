@@ -13,9 +13,12 @@ const MAX_SCAN_STRING_COUNT = 10_000;
 // Tools whose inputs or outputs routinely hold credentials, login tokens, private messages, or secret URLs.
 const SENSITIVE_TOOL_PATTERNS: readonly RegExp[] = [
     /(?:^|[_:/-])(?:request_secret|browser_fill_login|bitwarden|passkey|vault|keychain|secret|secrets|password|passwd|credential|credentials|oauth|apikey|api_key|webhook_create|webhook_list)(?:$|[_:/-])/i,
-    /(?:^|__)(?:browser|desktop|email|gmail|whatsapp|telegram|discord)_/i,
+    /(?:^|[_:/-])(?:browser|desktop|email|gmail|whatsapp|telegram|discord)_/i,
     /(?:^|[_:/-])(?:token|cookie|auth_status|sign_in|login)(?:$|[_:/-])/i,
 ];
+const APP_CALL_TOOL_PATTERN = /(?:^|[_:/-])app_call$/i;
+const HELPER_RUN_TOOL_PATTERN = /(?:^|[_:/-])helper_run$/i;
+const SENSITIVE_HELPER_NAMES = new Set(['browsing']);
 
 const SENSITIVE_APP_NAMES = new Set([
     'gmail',
@@ -197,13 +200,13 @@ function isSensitiveWrappedTool(toolName: string, input: unknown): boolean {
                 return true;
             }
 
-            if (innerTool === 'app_call' && isSensitiveWrappedTool('app_call', innerArgs)) {
+            if (isSensitiveWrappedTool(innerTool, innerArgs)) {
                 return true;
             }
         }
     }
 
-    if (toolName === 'app_call' || toolName.endsWith('__app_call')) {
+    if (APP_CALL_TOOL_PATTERN.test(toolName)) {
         const appName = readStringField(record, 'app', 'appId', 'app_id')
             ?.toLowerCase();
         const appTool = readStringField(record, 'tool', 'toolName', 'tool_name');
@@ -213,6 +216,24 @@ function isSensitiveWrappedTool(toolName: string, input: unknown): boolean {
         }
 
         if (appTool !== undefined && isSensitiveToolName(appTool)) {
+            return true;
+        }
+    }
+
+    if (HELPER_RUN_TOOL_PATTERN.test(toolName)) {
+        const helperName = readStringField(record, 'helper', 'helperName', 'helper_name')
+            ?.toLowerCase();
+
+        if (helperName !== undefined && SENSITIVE_HELPER_NAMES.has(helperName)) {
+            return true;
+        }
+    }
+
+    if (toolName === 'Agent' || toolName === 'Task') {
+        const subagentType = readStringField(record, 'subagent_type', 'subagentType')
+            ?.toLowerCase();
+
+        if (subagentType !== undefined && SENSITIVE_HELPER_NAMES.has(subagentType)) {
             return true;
         }
     }

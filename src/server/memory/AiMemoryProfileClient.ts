@@ -214,6 +214,42 @@ function validateDeletableProfileEntryPath(rawPath: string): string {
     return normalized;
 }
 
+function readAppliesTo(entry: Record<string, unknown>): string | undefined {
+    const rawValue = entry.applies_to;
+
+    if (typeof rawValue === 'string') {
+        const trimmed = rawValue.trim();
+
+        return trimmed === '' ? undefined : trimmed;
+    }
+
+    if (Array.isArray(rawValue)) {
+        const tags = rawValue
+            .filter((item): item is string => typeof item === 'string')
+            .map(item => item.trim())
+            .filter(item => item !== '');
+
+        return tags.length === 0 ? undefined : tags.join(', ');
+    }
+
+    return undefined;
+}
+
+function isProfileEnabledFlag(value: unknown): boolean {
+    if (value === false) {
+        return false;
+    }
+
+    if (typeof value === 'string') {
+        const normalized = value.trim()
+            .toLowerCase();
+
+        return normalized !== 'false' && normalized !== 'off';
+    }
+
+    return true;
+}
+
 function parseProfileEntries(rawList: unknown): MemoryProfileEntry[] {
     const record = readRecord(rawList);
     const items = Array.isArray(record.entries) ? record.entries : [];
@@ -231,16 +267,15 @@ function parseProfileEntries(rawList: unknown): MemoryProfileEntry[] {
             return [];
         }
 
-        const rawAppliesTo = readString(entry, 'applies_to');
+        const appliesTo = readAppliesTo(entry);
         const rawEnforcedBy = readString(entry, 'enforced_by');
-        const appliesTo = rawAppliesTo?.trim();
         const enforcedBy = rawEnforcedBy?.trim();
 
         return [{
             path,
             category,
             statement,
-            ...(appliesTo === undefined || appliesTo === '' ? {} : { appliesTo }),
+            ...(appliesTo === undefined ? {} : { appliesTo }),
             ...(enforcedBy === undefined || enforcedBy === '' ? {} : { enforcedBy }),
         }];
     });
@@ -291,7 +326,7 @@ class AiMemoryProfileClient {
             this.fetchJson(`${baseUrl}/admin/profile/list`),
         ]);
 
-        if (statusJson === undefined) {
+        if (statusJson === undefined || listJson === undefined) {
             return {
                 enabled: true,
                 isGroup: false,
@@ -307,8 +342,7 @@ class AiMemoryProfileClient {
         const scope = readScope(statusRecord);
         const entries = parseProfileEntries(listJson);
         const doNotRecord = await this.readDoNotRecord(baseUrl, scope, statusRecord);
-        const enabledValue = statusRecord.enabled;
-        const enabled = enabledValue !== false && enabledValue !== 'off';
+        const enabled = isProfileEnabledFlag(statusRecord.enabled);
         const reportedEntriesCount = readNumber(statusRecord, 'entries');
         const entriesCount = Math.max(reportedEntriesCount, entries.length);
         const digestBytes = readNumber(statusRecord, 'digest_bytes');
@@ -342,6 +376,9 @@ class AiMemoryProfileClient {
             tier: 'semantic',
         });
 
+        void response.body?.cancel()
+            .catch(() => undefined);
+
         if (!response.ok) {
             throw new MemoryProfileUnavailableError('Could not save the profile blocklist.');
         }
@@ -365,6 +402,9 @@ class AiMemoryProfileClient {
             project: scope.project,
             path: validPath,
         });
+
+        void response.body?.cancel()
+            .catch(() => undefined);
 
         if (!response.ok && response.status !== 404) {
             throw new MemoryProfileUnavailableError('Could not remove that profile item.');

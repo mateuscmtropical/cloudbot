@@ -585,6 +585,72 @@ describe('AiMemoryService', () => {
 
         service.stop();
     });
+
+    it('serializes overlapping retention updates and does not restart after an explicit stop', async () => {
+        const localChildren: FakeChild[] = [];
+        let spawnCount = 0;
+        const service = new AiMemoryService({
+            binaryPath: '/usr/local/bin/ai-memory',
+            folder,
+            spawnFunction: () => {
+                spawnCount += 1;
+                const child = createFakeChild();
+
+                localChildren.push(child);
+
+                return child as unknown as ChildProcess;
+            },
+            probe: () => Promise.resolve(true),
+            log: () => undefined,
+        });
+
+        service.start();
+        await vi.advanceTimersByTimeAsync(SETTLE_MS);
+        expect(spawnCount)
+            .toBe(1);
+
+        // Two overlapping updates serialize cleanly and leave the latest retention value running.
+        const firstUpdate = service.setObservationRetentionDays(30);
+        const secondUpdate = service.setObservationRetentionDays(60);
+
+        await vi.advanceTimersByTimeAsync(0);
+        localChildren[0]!.emit('exit', 0);
+        await vi.advanceTimersByTimeAsync(SETTLE_MS);
+        await vi.advanceTimersByTimeAsync(0);
+        localChildren[1]!.emit('exit', 0);
+        await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+        await Promise.all([firstUpdate, secondUpdate]);
+        expect(readFileSync(join(folder, 'config.toml'), 'utf8'))
+            .toContain('observation_retention_days = 60');
+        expect(spawnCount)
+            .toBe(3);
+
+        // If stopAndWait() runs while waiting for the child to exit, it waits for the exit and does not resurrect ai-memory.
+        const interruptedUpdate = service.setObservationRetentionDays(90);
+
+        await vi.advanceTimersByTimeAsync(0);
+        let didStopAndWaitFinish = false;
+        const concurrentStop = service.stopAndWait()
+            .then(() => {
+                didStopAndWaitFinish = true;
+            });
+
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(didStopAndWaitFinish)
+            .toBe(false);
+
+        localChildren[2]!.emit('exit', 0);
+        await Promise.all([interruptedUpdate, concurrentStop]);
+
+        expect(didStopAndWaitFinish)
+            .toBe(true);
+        expect(spawnCount)
+            .toBe(3);
+        expect(service.isReady())
+            .toBe(false);
+    });
 });
 
 describe('createAiMemoryService', () => {

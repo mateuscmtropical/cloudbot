@@ -174,4 +174,48 @@ describe('MemorySettingsPanel', () => {
         expect(screen.queryByRole('button', { name: 'Save blocklist' }))
             .toBeNull();
     });
+
+    it('rejects empty retention input and keeps unsaved blocklist edits when toggling capture or saving retention', async () => {
+        vi.spyOn(apiClient, 'getMemorySettings')
+            .mockResolvedValue(makeOverview());
+        const updateSpy = vi.spyOn(apiClient, 'updateMemorySettings')
+            .mockResolvedValue(makeOverview({
+                bots: [{ botId: 'bot-1', botName: 'Ana', captureEnabled: false }],
+                observationRetentionDays: 45,
+            }));
+
+        render(<MemorySettingsPanel onClose={vi.fn()} />);
+
+        await screen.findByText('Ana');
+
+        const retentionInput = screen.getByLabelText(/Raw observation retention/);
+        const blocklistInput = screen.getByLabelText<HTMLTextAreaElement>(/Do not record/);
+
+        fireEvent.change(blocklistInput, { target: { value: 'salary\nunsaved-line' } });
+        fireEvent.change(retentionInput, { target: { value: '   ' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save retention' }));
+
+        await screen.findByText(/Enter 0 \(off\) or a whole number/);
+        expect(updateSpy)
+            .not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('switch'));
+
+        await waitFor(() => {
+            expect(updateSpy)
+                .toHaveBeenCalledWith({ botCapture: { botId: 'bot-1', enabled: false } });
+        });
+        expect(blocklistInput.value)
+            .toBe('salary\nunsaved-line');
+
+        fireEvent.change(retentionInput, { target: { value: '45' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save retention' }));
+
+        await waitFor(() => {
+            expect(updateSpy)
+                .toHaveBeenCalledWith({ observationRetentionDays: 45 });
+        });
+        expect(blocklistInput.value)
+            .toBe('salary\nunsaved-line');
+    });
 });

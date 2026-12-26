@@ -1598,7 +1598,14 @@ function App(): ReactElement {
         setIsAccountOpen(false);
         setIsBotListOpen(true);
     }, []);
-    const isTopLevelAccountOpen = isAccountOpen && !isActionLogOpen && !isAppUpdateOpen && !isUsageOpen && !isPeopleOpen && !isConnectAppsOpen;
+    const isTopLevelAccountOpen = isAccountOpen
+        && !isActionLogOpen
+        && !isAppUpdateOpen
+        && !isUsageOpen
+        && !isPeopleOpen
+        && !isConnectAppsOpen
+        && !isMemorySettingsOpen
+        && !isMemoryBackupsOpen;
 
     useSwipeMenu({
         isListOpen: isBotListOpen,

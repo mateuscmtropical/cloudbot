@@ -89,7 +89,7 @@ describe('AiMemoryMaintenanceService', () => {
         const lintCalls = requests.filter(request => request.url.endsWith('/admin/lint'));
         const sweepCalls = requests.filter(request => request.url.endsWith('/admin/forget-sweep'));
 
-        expect(lintCalls.every(request => request.body.no_llm === true))
+        expect(lintCalls.every(request => request.body.no_llm === true && request.body.dry_run === true))
             .toBe(true);
         expect(sweepCalls.every(request => request.body.dry_run === true))
             .toBe(true);
@@ -175,5 +175,76 @@ describe('AiMemoryMaintenanceService', () => {
             .toContain('2 memory lint issues and 1 stale page candidate (Ana)');
         expect(notice)
             .toContain('Nothing was deleted.');
+    });
+
+    it('shares a single in-flight check across overlapping calls and retries failed notifications', async () => {
+        let releaseFetch: (() => void) | undefined;
+        let fetchCount = 0;
+        const fetchMock = vi.fn<typeof fetch>()
+            .mockImplementation((input) => {
+                fetchCount += 1;
+                const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+
+                return new Promise<Response>((resolve) => {
+                    const respond = (): void => {
+                        if (url.endsWith('/admin/lint')) {
+                            resolve(new Response(JSON.stringify({
+                                findings: [{ kind: 'empty', severity: 'warning', message: 'Empty', pages: ['a.md'] }],
+                            }), { status: 200 }));
+
+                            return;
+                        }
+
+                        resolve(new Response(JSON.stringify({ dry_run: true, candidates_evaluated: 0 }), { status: 200 }));
+                    };
+
+                    if (fetchCount === 1) {
+                        releaseFetch = respond;
+                    } else {
+                        respond();
+                    }
+                });
+            });
+
+        let shouldFailNotice = true;
+        const notices: string[] = [];
+        const service = new AiMemoryMaintenanceService({
+            aiMemory: { serverBaseUrl: () => 'http://127.0.0.1:9226', isReady: () => true },
+            listBots: () => Promise.resolve([{ id: 'bot-1', name: 'Ana' }]),
+            settings: makeStore(),
+            fetchFunction: fetchMock,
+            now: () => new Date('2026-12-25T12:00:00.000Z'),
+            onActionableReport: (_report, summary) => {
+                if (shouldFailNotice) {
+                    shouldFailNotice = false;
+                    throw new Error('push failed');
+                }
+
+                notices.push(summary);
+            },
+        });
+
+        const firstPromise = service.runCheck('scheduled');
+        const overlappingPromise = service.runCheck('manual');
+
+        // Let the blocked request resolve. The first run fails during notification so the fingerprint is not saved.
+        await Promise.resolve();
+        await Promise.resolve();
+        releaseFetch?.();
+
+        await expect(firstPromise)
+            .rejects.toThrow('push failed');
+        await expect(overlappingPromise)
+            .rejects.toThrow('push failed');
+        expect(fetchCount)
+            .toBe(2);
+
+        // Next scheduled run succeeds and delivers the notification because the fingerprint was not saved on failure.
+        const retried = await service.runCheck('scheduled');
+
+        expect(retried.hasActionableItems)
+            .toBe(true);
+        expect(notices)
+            .toHaveLength(1);
     });
 });

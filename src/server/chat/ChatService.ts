@@ -6534,10 +6534,7 @@ class ChatService {
             }
 
             const isNewSession = isFreshSession || !this.capturedSessions.has(activeSessionId);
-
-            this.capturedSessions.add(activeSessionId);
-            isFreshSession = false;
-            await captureTurn.call(this.aiMemory, {
+            const didCapture = await captureTurn.call(this.aiMemory, {
                 projectId: sharedId,
                 chatId: botId,
                 provider: turnContext.resolvedProvider,
@@ -6552,6 +6549,11 @@ class ChatService {
                 toolCalls: toolsToSend,
                 isAutomation: isAutomationCaptureSource(turnContext.source),
             }, { signal: turnContext.abortController.signal });
+
+            if (didCapture) {
+                this.capturedSessions.add(activeSessionId);
+                isFreshSession = false;
+            }
         };
 
         try {
@@ -6578,7 +6580,8 @@ class ChatService {
 
                         startedToolsById.delete(agentEvent.toolUseId);
 
-                        if (started !== undefined && pendingToolCalls.length < MAX_TOOL_EVENTS_PER_TURN) {
+                        // Allow one extra entry past the cap so MemoryCapture sees overflow and fails closed on assistant excerpts.
+                        if (started !== undefined && pendingToolCalls.length <= MAX_TOOL_EVENTS_PER_TURN) {
                             pendingToolCalls.push({
                                 toolUseId: agentEvent.toolUseId,
                                 toolName: started.toolName,

@@ -334,6 +334,10 @@ describe('createToolCallReviewer integration changes', () => {
             toolName: 'mcp__memory__memory_delete_page',
             input: { scope: 'profile', path: 'profile/style.md' },
         }, signal);
+        const globalWrite = await reviewer('bot-1', {
+            toolName: 'mcp__memory__memory_write_page',
+            input: { scope: 'global', path: 'notes/standing.md', body: '# Global' },
+        }, signal, undefined, 'yolo');
         const hiddenPath = await reviewer('bot-1', {
             toolName: 'mcp__memory__memory_write_page',
             input: { path: '_rules/safe\u202ety.md', body: '# Rule' },
@@ -347,6 +351,8 @@ describe('createToolCallReviewer integration changes', () => {
             .toMatchObject({ decision: 'ask', isElevated: true, summary: 'Change memory rule page "_rules/safety.md".' });
         expect(profileDelete)
             .toMatchObject({ decision: 'ask', isElevated: true, summary: 'Delete owner profile page "profile/style.md".' });
+        expect(globalWrite)
+            .toMatchObject({ decision: 'ask', isElevated: true, summary: 'Change global memory page "notes/standing.md".' });
         expect(hiddenPath)
             .toMatchObject({ decision: 'deny' });
         expect(oversized)

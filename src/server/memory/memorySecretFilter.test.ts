@@ -182,4 +182,35 @@ describe('memorySecretFilter', () => {
         }))
             .toBeUndefined();
     });
+
+    it('treats ACP-prefixed sensitive tools, ACP app_call, and browsing helper calls as sensitive', () => {
+        expect(sanitizeToolResultForMemory('acp__cloudbot_email_read', {}, 'private email'))
+            .toBeUndefined();
+        expect(sanitizeToolResultForMemory('acp__mcp_cloudbot_browser_read', {}, 'bank page'))
+            .toBeUndefined();
+        expect(sanitizeToolResultForMemory('acp__cloudbot-whatsapp_read', {}, 'chat'))
+            .toBeUndefined();
+        expect(sanitizeToolResultForMemory('acp__cloudbot/desktop_screenshot', {}, 'screen'))
+            .toBeUndefined();
+        expect(sanitizeToolResultForMemory('acp__cloudbot_app_call', { app: 'gmail', tool: 'read_message' }, 'inbox'))
+            .toBeUndefined();
+        expect(sanitizeToolResultForMemory('mcp__cloudbot__helper_run', { helper: 'browsing', task: 'check mail' }, 'private page'))
+            .toBeUndefined();
+        expect(sanitizeToolResultForMemory('call_mcp_tool', {
+            ServerName: 'cloudbot',
+            ToolName: 'helper_run',
+            Arguments: { helper: 'browsing', task: 'open dashboard' },
+        }, 'private dashboard'))
+            .toBeUndefined();
+        expect(sanitizeToolResultForMemory('Agent', { subagent_type: 'browsing', prompt: 'open portal' }, 'portal body'))
+            .toBeUndefined();
+        expect(sanitizeToolResultForMemory('Task', { subagent_type: 'browsing', prompt: 'open portal' }, 'portal body'))
+            .toBeUndefined();
+        expect(sanitizeToolResultForMemory('mcp__cloudbot__helper_run', { helper: 'search', task: 'docs' }, 'public docs'))
+            .toEqual({
+                includeOutput: true,
+                safeOutput: 'public docs',
+                wasRedacted: false,
+            });
+    });
 });

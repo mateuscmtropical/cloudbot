@@ -3,6 +3,7 @@ import { isAbsolute, relative, resolve } from 'node:path';
 
 import {
     AI_MEMORY_AUTOMATION_ORIGIN,
+    readAiMemoryToolName,
     toMemoryLineage,
 } from '../../shared/aiMemory.ts';
 import type { ProviderId } from '../providers/providerIds.ts';
@@ -292,9 +293,14 @@ function buildTurnHookBatch(record: TurnCaptureRecord): HookBatchItem[] {
     }
 
     const boundedTools = record.toolCalls.slice(0, MAX_TOOL_EVENTS_PER_TURN);
-    let hasSensitiveToolResult = record.toolCalls.length >= MAX_TOOL_EVENTS_PER_TURN;
+    let hasSensitiveToolResult = record.toolCalls.length > MAX_TOOL_EVENTS_PER_TURN;
 
     boundedTools.forEach((toolCall, index) => {
+        // Self-calls to ai-memory are skipped to avoid recursion, without marking the turn sensitive.
+        if (readAiMemoryToolName(toolCall.toolName, toolCall.input) !== undefined) {
+            return;
+        }
+
         const sanitized = sanitizeToolResultForMemory(
             toolCall.toolName,
             toolCall.input,

@@ -213,7 +213,7 @@ class AiMemoryMaintenanceService {
     private readonly log: (message: string) => void;
     private initialTimer: NodeJS.Timeout | undefined;
     private repeatTimer: NodeJS.Timeout | undefined;
-    private isRunning = false;
+    private runningCheck: Promise<MemoryMaintenanceReport> | undefined;
 
     constructor(options: AiMemoryMaintenanceServiceOptions) {
         this.aiMemory = options.aiMemory;
@@ -283,12 +283,8 @@ class AiMemoryMaintenanceService {
     }
 
     async runCheck(trigger: 'scheduled' | 'manual'): Promise<MemoryMaintenanceReport> {
-        if (this.isRunning) {
-            const existing = await this.readLastReport();
-
-            if (existing !== undefined) {
-                return existing;
-            }
+        if (this.runningCheck !== undefined) {
+            return this.runningCheck;
         }
 
         const serverBaseUrl = this.aiMemory.serverBaseUrl();
@@ -298,45 +294,52 @@ class AiMemoryMaintenanceService {
             throw new Error('Long-term memory is not ready yet.');
         }
 
-        this.isRunning = true;
-
-        try {
-            const ranAt = this.now()
-                .toISOString();
-            const bots = await this.listBots();
-            const botSummaryPromises = bots.map(bot => this.checkBot(baseUrl, bot));
-            const botSummaries = await Promise.all(botSummaryPromises);
-            const totalLintFindings = botSummaries.reduce((sum, item) => sum + item.lintFindings.length, 0);
-            const totalSweepCandidates = botSummaries.reduce((sum, item) => sum + countSweepCandidates(item.sweep), 0);
-            const hasActionableItems = botSummaries.some(item => item.hasActionableItems);
-            const report: MemoryMaintenanceReport = {
-                ranAt,
-                trigger,
-                dryRun: true,
-                totalLintFindings,
-                totalSweepCandidates,
-                hasActionableItems,
-                bots: botSummaries,
-            };
-
-            await this.persistReport(report);
-
-            if (trigger === 'scheduled' && report.hasActionableItems && this.onActionableReport !== undefined) {
-                const fingerprint = computeReportFingerprint(report);
-                const previousFingerprint = await this.settings?.get(LAST_FINGERPRINT_SETTING_KEY);
-
-                if (fingerprint !== previousFingerprint) {
-                    const noticeText = formatMaintenanceNotice(report);
-
-                    await this.settings?.set(LAST_FINGERPRINT_SETTING_KEY, fingerprint);
-                    await this.onActionableReport(report, noticeText);
+        const checkPromise = this.executeCheck(baseUrl, trigger)
+            .finally(() => {
+                if (this.runningCheck === checkPromise) {
+                    this.runningCheck = undefined;
                 }
-            }
+            });
 
-            return report;
-        } finally {
-            this.isRunning = false;
+        this.runningCheck = checkPromise;
+
+        return checkPromise;
+    }
+
+    private async executeCheck(baseUrl: string, trigger: 'scheduled' | 'manual'): Promise<MemoryMaintenanceReport> {
+        const ranAt = this.now()
+            .toISOString();
+        const bots = await this.listBots();
+        const botSummaryPromises = bots.map(bot => this.checkBot(baseUrl, bot));
+        const botSummaries = await Promise.all(botSummaryPromises);
+        const totalLintFindings = botSummaries.reduce((sum, item) => sum + item.lintFindings.length, 0);
+        const totalSweepCandidates = botSummaries.reduce((sum, item) => sum + countSweepCandidates(item.sweep), 0);
+        const hasActionableItems = botSummaries.some(item => item.hasActionableItems);
+        const report: MemoryMaintenanceReport = {
+            ranAt,
+            trigger,
+            dryRun: true,
+            totalLintFindings,
+            totalSweepCandidates,
+            hasActionableItems,
+            bots: botSummaries,
+        };
+
+        await this.persistReport(report);
+
+        if (trigger === 'scheduled' && report.hasActionableItems && this.onActionableReport !== undefined) {
+            const fingerprint = computeReportFingerprint(report);
+            const previousFingerprint = await this.settings?.get(LAST_FINGERPRINT_SETTING_KEY);
+
+            if (fingerprint !== previousFingerprint) {
+                const noticeText = formatMaintenanceNotice(report);
+
+                await this.onActionableReport(report, noticeText);
+                await this.settings?.set(LAST_FINGERPRINT_SETTING_KEY, fingerprint);
+            }
         }
+
+        return report;
     }
 
     private async persistReport(report: MemoryMaintenanceReport): Promise<void> {
@@ -353,12 +356,12 @@ class AiMemoryMaintenanceService {
     }
 
     private async checkBot(baseUrl: string, bot: NamedBot): Promise<BotMemoryMaintenanceSummary> {
-        // Lint runs deterministically (no_llm: true) and forget sweep is strictly dry_run: true so durable pages are never deleted.
+        // Both lint (dry_run: true, no_llm: true) and forget sweep (dry_run: true) stay strictly report-only.
         const [lintJson, sweepJson] = await Promise.all([
             this.postAdminJson(`${baseUrl}/admin/lint`, {
                 workspace: AI_MEMORY_WORKSPACE,
                 project: bot.id,
-                dry_run: false,
+                dry_run: true,
                 no_llm: true,
             }),
             this.postAdminJson(`${baseUrl}/admin/forget-sweep`, {

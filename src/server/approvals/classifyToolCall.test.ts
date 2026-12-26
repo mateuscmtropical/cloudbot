@@ -59,6 +59,12 @@ describe('ai-memory tools', () => {
             .toBe('always-ask');
         expect(classifyToolCall({ toolName: 'mcp__memory__memory_write_page', input: { scope: 'profile', path: 'style.md' } }))
             .toBe('always-ask');
+        expect(classifyToolCall({ toolName: 'mcp__memory__memory_write_page', input: { scope: 'global', path: 'notes/standing.md' } }))
+            .toBe('always-ask');
+        expect(classifyToolCall({ toolName: 'mcp__memory__memory_patch_page', input: { project: '_global', path: 'notes/standing.md' } }))
+            .toBe('always-ask');
+        expect(classifyToolCall({ toolName: 'mcp__memory__memory_write_page', input: { path: '', page_path: '_rules/override.md' } }))
+            .toBe('always-ask');
         expect(classifyToolCall({ toolName: 'mcp__memory__memory_delete_page', input: { path: 'profile/_do_not_record.md' } }))
             .toBe('always-ask');
         expect(classifyToolCall({

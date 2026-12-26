@@ -250,4 +250,82 @@ describe('MemoryCapture', () => {
         expect(await sendHookBatch({ baseUrl: 'http://127.0.0.1:9226', items, fetchFunction: failingFetch }))
             .toBe(false);
     });
+
+    it('keeps assistant excerpt capture when a turn calls ai-memory tools or runs 40 clean tools, and drops it after browsing helper', () => {
+        const withMemoryCall = buildTurnHookBatch({
+            projectId: 'bot-1',
+            chatId: 'chat-1',
+            provider: 'claude',
+            sessionId: 'sess-mem',
+            workspaceDir: '/work',
+            turnId: 'turn-mem',
+            isNewSession: false,
+            prompt: 'Save our decision.',
+            assistantText: 'Saved the rollout decision to memory.',
+            toolCalls: [{
+                toolUseId: 'tu-mem-1',
+                toolName: 'mcp__memory__memory_write_page',
+                input: { path: 'decisions/rollout.md', body: '# Rollout' },
+                output: '{"ok":true}',
+                isError: false,
+            }],
+            isAutomation: false,
+        });
+        const memStop = withMemoryCall.find(item => new URL(`http://127.0.0.1${item.url}`).searchParams.get('event') === 'stop');
+
+        expect(withMemoryCall.some(item => new URL(`http://127.0.0.1${item.url}`).searchParams.get('event') === 'post-tool-use'))
+            .toBe(false);
+        expect(memStop?.body._ai_memory_assistant)
+            .toEqual({ version: 1, excerpt: 'Saved the rollout decision to memory.' });
+
+        const exactlyForty = buildTurnHookBatch({
+            projectId: 'bot-1',
+            chatId: 'chat-1',
+            provider: 'claude',
+            sessionId: 'sess-40',
+            workspaceDir: '/work',
+            turnId: 'turn-40',
+            isNewSession: false,
+            prompt: 'Run checks.',
+            assistantText: 'All forty checks passed.',
+            toolCalls: Array.from({ length: 40 }, (_, index) => ({
+                toolUseId: `tu-${String(index)}`,
+                toolName: 'Read',
+                input: { file_path: `/work/f${String(index)}.ts` },
+                output: 'ok',
+                isError: false,
+            })),
+            isAutomation: false,
+        });
+        const fortyStop = exactlyForty.find(item => new URL(`http://127.0.0.1${item.url}`).searchParams.get('event') === 'stop');
+
+        expect(fortyStop?.body._ai_memory_assistant)
+            .toEqual({ version: 1, excerpt: 'All forty checks passed.' });
+
+        const withBrowsingHelper = buildTurnHookBatch({
+            projectId: 'bot-1',
+            chatId: 'chat-1',
+            provider: 'claude',
+            sessionId: 'sess-browse',
+            workspaceDir: '/work',
+            turnId: 'turn-browse',
+            isNewSession: false,
+            prompt: 'Check the portal.',
+            assistantText: 'Your private balance is shown.',
+            toolCalls: [{
+                toolUseId: 'tu-browse-1',
+                toolName: 'mcp__cloudbot__helper_run',
+                input: { helper: 'browsing', task: 'check portal' },
+                output: 'Private portal content',
+                isError: false,
+            }],
+            isAutomation: false,
+        });
+        const browseStop = withBrowsingHelper.find(item => new URL(`http://127.0.0.1${item.url}`).searchParams.get('event') === 'stop');
+
+        expect(withBrowsingHelper.some(item => new URL(`http://127.0.0.1${item.url}`).searchParams.get('event') === 'post-tool-use'))
+            .toBe(false);
+        expect(browseStop?.body._ai_memory_assistant)
+            .toBeUndefined();
+    });
 });

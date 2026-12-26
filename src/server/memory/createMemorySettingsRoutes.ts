@@ -10,6 +10,7 @@ import {
     MemoryProfileValidationError,
 } from './AiMemoryProfileClient.ts';
 import type { AiMemoryProfileClient } from './AiMemoryProfileClient.ts';
+import { validateObservationRetentionDays } from './MemorySettings.ts';
 import type { MemorySettings, NamedBot } from './MemorySettings.ts';
 
 interface MemorySettingsRoutesOptions {
@@ -104,6 +105,9 @@ function createMemorySettingsRoutes(options: MemorySettingsRoutesOptions): Hono 
             return context.json({ error: 'Send observationRetentionDays or botCapture to update.' }, BAD_REQUEST);
         }
 
+        let validBotCapture: { botId: string; enabled: boolean } | undefined;
+        let validRetentionDays: number | undefined;
+
         if (rawBotCapture !== undefined) {
             if (typeof rawBotCapture !== 'object' || rawBotCapture === null) {
                 return context.json({ error: 'botCapture must include botId and enabled.' }, BAD_REQUEST);
@@ -124,7 +128,7 @@ function createMemorySettingsRoutes(options: MemorySettingsRoutesOptions): Hono 
                 return context.json({ error: 'Bot not found.' }, NOT_FOUND);
             }
 
-            await options.memorySettings.setCaptureEnabled(botId, enabled);
+            validBotCapture = { botId, enabled };
         }
 
         if (rawRetention !== undefined) {
@@ -132,15 +136,25 @@ function createMemorySettingsRoutes(options: MemorySettingsRoutesOptions): Hono 
                 return context.json({ error: 'observationRetentionDays must be a whole number.' }, BAD_REQUEST);
             }
 
-            let validDays: number;
-
             try {
-                validDays = await options.memorySettings.setObservationRetentionDays(rawRetention);
+                validRetentionDays = validateObservationRetentionDays(rawRetention);
             } catch (error: unknown) {
                 return context.json({ error: readErrorText(error, 'Invalid observation retention setting.') }, BAD_REQUEST);
             }
+        }
 
-            await options.applyRetentionDays(validDays);
+        if (validBotCapture !== undefined) {
+            await options.memorySettings.setCaptureEnabled(validBotCapture.botId, validBotCapture.enabled);
+        }
+
+        if (validRetentionDays !== undefined) {
+            const persistedDays = await options.memorySettings.setObservationRetentionDays(validRetentionDays);
+
+            try {
+                await options.applyRetentionDays(persistedDays);
+            } catch (error: unknown) {
+                return context.json({ error: readErrorText(error, 'Could not apply observation retention setting.') }, SERVICE_UNAVAILABLE);
+            }
         }
 
         const overview = await readOverview(options, true);

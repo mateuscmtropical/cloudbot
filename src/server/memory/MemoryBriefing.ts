@@ -206,6 +206,7 @@ async function readBoundedResponseText(response: Response, maxBytes: number): Pr
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let totalBytes = 0;
+    let reachedEnd = false;
 
     try {
         // Streaming chunks from a ReadableStreamDefaultReader cannot use array methods.
@@ -214,6 +215,7 @@ async function readBoundedResponseText(response: Response, maxBytes: number): Pr
             const readResult = await reader.read();
 
             if (readResult.done) {
+                reachedEnd = true;
                 break;
             }
 
@@ -230,12 +232,15 @@ async function readBoundedResponseText(response: Response, maxBytes: number): Pr
             totalBytes += slice.byteLength;
 
             if (value.byteLength > remaining) {
-                await reader.cancel()
-                    .catch(() => undefined);
                 break;
             }
         }
     } finally {
+        if (!reachedEnd) {
+            await reader.cancel()
+                .catch(() => undefined);
+        }
+
         reader.releaseLock();
     }
 

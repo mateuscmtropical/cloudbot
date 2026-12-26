@@ -150,7 +150,7 @@ function isAiMemoryWriteToolCall(toolName: string, input?: unknown): boolean {
 
 interface ProtectedMemoryMutation {
     isProtected: boolean;
-    kind?: 'rules' | 'profile' | undefined;
+    kind?: 'rules' | 'profile' | 'global' | undefined;
     tool?: string | undefined;
     path?: string | undefined;
 }
@@ -173,21 +173,17 @@ function normalizeMemoryPagePath(rawPath: string): string {
     return slashed.replace(/^(?:\.\/|\/)+/, '');
 }
 
-function inspectProtectedTarget(
-    bareName: string,
-    target: Record<string, unknown>,
-): ProtectedMemoryMutation | undefined {
-    const rawScope = readStringField(target, 'scope');
-    const normalizedScope = rawScope?.trim()
-        .toLowerCase();
-    const rawPath = readStringField(target, 'path', 'page_path', 'page');
-    const normalizedPath = rawPath === undefined ? undefined : normalizeMemoryPagePath(rawPath);
+function readNonEmptyStringFields(record: Record<string, unknown>, ...keys: string[]): string[] {
+    return keys
+        .map(key => record[key])
+        .filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+        .map(value => value.trim());
+}
 
-    if (normalizedScope === 'profile') {
-        return { isProtected: true, kind: 'profile', tool: bareName, path: normalizedPath };
-    }
+function inspectProtectedPath(bareName: string, rawPath: string): ProtectedMemoryMutation | undefined {
+    const normalizedPath = normalizeMemoryPagePath(rawPath);
 
-    if (normalizedPath === undefined || normalizedPath === '') {
+    if (normalizedPath === '') {
         return undefined;
     }
 
@@ -205,8 +201,34 @@ function inspectProtectedTarget(
     return undefined;
 }
 
-// Checks whether a memory MCP call modifies a protected _rules/ or profile/ page (or uses path traversal).
-// Changes to _rules/ and owner profile pages require explicit owner approval instead of auto-running.
+function inspectProtectedTarget(
+    bareName: string,
+    target: Record<string, unknown>,
+): ProtectedMemoryMutation | undefined {
+    const rawScope = readNonEmptyStringFields(target, 'scope')[0];
+    const normalizedScope = rawScope?.toLowerCase();
+    const rawProject = readNonEmptyStringFields(target, 'project')[0];
+    const normalizedProject = rawProject?.toLowerCase();
+    const candidatePaths = readNonEmptyStringFields(target, 'path', 'page_path', 'page');
+    const firstPath = candidatePaths[0] === undefined ? undefined : normalizeMemoryPagePath(candidatePaths[0]);
+
+    if (normalizedScope === 'profile') {
+        return { isProtected: true, kind: 'profile', tool: bareName, path: firstPath };
+    }
+
+    if (normalizedScope === 'global' || normalizedProject === '_global') {
+        return { isProtected: true, kind: 'global', tool: bareName, path: firstPath };
+    }
+
+    const protectedPathMatch = candidatePaths
+        .map(candidate => inspectProtectedPath(bareName, candidate))
+        .find((result): result is ProtectedMemoryMutation => result !== undefined);
+
+    return protectedPathMatch;
+}
+
+// Checks whether a memory MCP call modifies a protected _rules/, profile/, or _global page (or uses path traversal).
+// Changes to _rules/, owner profile, and global pages require explicit owner approval instead of auto-running.
 function inspectProtectedMemoryMutation(toolName: string, input?: unknown): ProtectedMemoryMutation {
     const bareName = readAiMemoryToolName(toolName, input);
 

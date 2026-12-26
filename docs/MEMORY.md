@@ -82,14 +82,15 @@ image, memory stays off and nothing changes.
   `memory_read_page`, `memory_write_page`, `memory_patch_page`,
   `memory_briefing`, `memory_recent`, `memory_feedback`,
   `memory_handoff_begin`, `memory_handoff_list`, `memory_handoff_accept` and
-  `memory_read_session_observations`. Any mutation targeting `_rules/` or owner
-  `profile/` pages (including `memory_write_pages_batch`), live
-  `memory_forget_sweep` calls without `dry_run: true`, `memory_auto_improve`,
-  and `memory_message_send` always ask for approval, including in YOLO mode.
-  In shared groups, only an owner or admin can approve a protected page change. Any other tool of
-  the server (such as `memory_delete_page` or `memory_restore_page`) is reviewed
-  like a connector tool. MCP writes carrying secrets, tokens, keys or sensitive
-  numbers are refused before saving.
+  `memory_read_session_observations`. Any mutation targeting `_rules/`, owner
+  `profile/`, or `_global` (`scope: "global"`) pages (including
+  `memory_write_pages_batch`), live `memory_forget_sweep` calls without
+  `dry_run: true`, `memory_auto_improve`, and `memory_message_send` always ask
+  for approval, including in YOLO mode. In shared groups, only an owner or
+  admin can approve a protected page change. Other bot-own memory tools run
+  under the standard bot-own tool policy unless they target a protected scope.
+  MCP writes carrying secrets, tokens, keys or sensitive numbers are refused
+  before saving.
 - Each bot uses the workspace `cloudbot` and its own id as the project. A saved
   app cannot take the name `memory`.
 - When `ai-memory` is connected, CloudBot injects a short one-shot reminder into

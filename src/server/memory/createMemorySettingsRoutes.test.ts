@@ -212,4 +212,48 @@ describe('createMemorySettingsRoutes', () => {
         expect((await routes.request('/api/memory/maintenance/run', { method: 'POST' })).status)
             .toBe(403);
     });
+
+    it('validates both fields before mutating in PATCH and catches applyRetentionDays errors', async () => {
+        const settings = new MemorySettings(makeStore());
+        const routes = createMemorySettingsRoutes({
+            memorySettings: settings,
+            profileClient: {
+                readOverview: () => Promise.resolve(sampleProfile(false)),
+                saveDoNotRecord: () => Promise.resolve(sampleProfile(false)),
+                deleteEntry: () => Promise.resolve(sampleProfile(false)),
+            },
+            maintenance: {
+                readLastReport: () => Promise.resolve(undefined),
+                runCheck: () => Promise.resolve(sampleReport()),
+            },
+            listBots: () => Promise.resolve([{ id: 'bot-1', name: 'Ana' }]),
+            isServiceReady: () => true,
+            applyRetentionDays: () => Promise.reject(new Error('restart failed')),
+        });
+
+        const invalidCombined = await routes.request('/api/memory/settings', {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                botCapture: { botId: 'bot-1', enabled: false },
+                observationRetentionDays: 2,
+            }),
+        });
+
+        expect(invalidCombined.status)
+            .toBe(400);
+        expect(await settings.isCaptureEnabled('bot-1'))
+            .toBe(true);
+
+        const applyFailure = await routes.request('/api/memory/settings', {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ observationRetentionDays: 30 }),
+        });
+
+        expect(applyFailure.status)
+            .toBe(503);
+        expect(await applyFailure.json())
+            .toEqual({ error: 'restart failed' });
+    });
 });
