@@ -56,6 +56,10 @@ function describeRoutine(routine: BotRoutine, providers: ProviderChoiceSummary[]
         return 'Routines default';
     }
 
+    if (!providers.some(provider => provider.id === routine.provider && provider.isConnected)) {
+        return `${providerLabel(providers, routine.provider)} disconnected. Using routines default.`;
+    }
+
     const modelName = routine.model ?? 'Default model';
 
     return [providerLabel(providers, routine.provider), modelName].join(' · ');

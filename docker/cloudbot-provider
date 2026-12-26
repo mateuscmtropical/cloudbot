@@ -7,8 +7,8 @@ set -eu
 provider="${1:-}"
 action="${2:-}"
 
-if [ "$#" -ne 2 ] || { [ "$action" != "acp" ] && [ "$action" != "acp-key-zen" ] && [ "$action" != "acp-key-go" ] && [ "$action" != "login" ] && [ "$action" != "status" ] && [ "$action" != "usage" ] && [ "$action" != "agy" ] && [ "$action" != "models" ] && [ "$action" != "commands" ]; }; then
-    echo "cloudbot-provider takes a provider and acp, an API-key action, agy, commands, login, models, status or usage." >&2
+if [ "$#" -ne 2 ] || { [ "$action" != "acp" ] && [ "$action" != "acp-key-zen" ] && [ "$action" != "acp-key-go" ] && [ "$action" != "logout" ] && [ "$action" != "login" ] && [ "$action" != "status" ] && [ "$action" != "usage" ] && [ "$action" != "agy" ] && [ "$action" != "models" ] && [ "$action" != "commands" ]; }; then
+    echo "cloudbot-provider takes a provider and acp, an API-key action, agy, commands, login, logout, models, status or usage." >&2
     exit 2
 fi
 
@@ -34,6 +34,9 @@ case "$mode" in
 esac
 
 case "$provider:$action" in
+    gemini:logout) exec /usr/local/bin/agy logout ;;
+    cursor:logout) exec /usr/local/bin/cursor-agent logout ;;
+    grok:logout) exec /usr/local/bin/grok logout ;;
     gemini:acp) exec /usr/local/bin/gemini --acp ;;
     # Google ended Gemini CLI sign-ins for individuals, so a Gemini subscription signs in to the Antigravity CLI.
     gemini:login) exec /usr/local/bin/node /usr/local/lib/cloudbot/agy-login.js ;;

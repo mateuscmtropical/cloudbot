@@ -55,6 +55,15 @@ describe('UsageStrip', () => {
         vi.useRealTimers();
     });
 
+    it('asks the owner to reconnect instead of showing old plan usage', async () => {
+        vi.mocked(getBotUsage)
+            .mockResolvedValue({ provider: 'claude', label: 'Claude', isDisconnected: true, hasSource: false, windows: [] });
+        render(strip({}));
+        await pass();
+        expect(shownText())
+            .toBe('Claude disconnected. Reconnect or switch provider.');
+    });
+
     it('names the provider with its limits, colors a high one and opens the details', async () => {
         const onOpen = vi.fn();
         const { container } = render(strip({ onOpen }));

@@ -585,6 +585,10 @@ function savePermissionMode(botId: string, mode: PermissionMode): Promise<BotPro
     return requestJson<BotProviderSummary>(path, init);
 }
 
+function disconnectProvider(provider: string): Promise<{ ok: boolean }> {
+    return postJson(`${API_ROOT}/providers/disconnect`, { provider });
+}
+
 // The providers of the server and which ones the owner connected. The server checks each sign-in, so this call can take a moment.
 function listProviders(): Promise<ProviderChoiceSummary[]> {
     return requestJson<ProviderChoiceSummary[]>(`${API_ROOT}/providers`, {});
@@ -969,6 +973,7 @@ export {
     getBotUsage,
     getProviderUsage,
     listProviders,
+    disconnectProvider,
     startProviderConnect,
     switchBotProvider,
     getWorkSettings,

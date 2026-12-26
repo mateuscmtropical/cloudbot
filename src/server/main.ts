@@ -310,12 +310,11 @@ const agyModels = agentUser === undefined
 
 // The menu offers the plain Claude aliases until the CLI has answered, so nothing waits for this.
 async function offerClaudeModels(): Promise<void> {
+    const revision = providerModelCatalogs.revision('claude');
     const catalog = await claudeModels.read();
 
     if (catalog !== undefined) {
-        const revision = providerModelCatalogs.revision('claude');
-
-        providerModelCatalogs.set('claude', catalog);
+        providerModelCatalogs.setIfRevision('claude', catalog, revision);
         providerModelCatalogs.setCommands('claude', catalog.commands ?? [], revision);
     }
 }
@@ -493,7 +492,7 @@ const methodFor = async (provider: ProviderId): Promise<ProviderMethod | undefin
 
     return method;
 };
-const acpProviders = await createAcpProviders({ agentUser, vault, loopback, methodFor, dataDir, localPaths: config.localAcpPaths, modelCatalogs: providerModelCatalogs, agyModels, readAgyCommands: agentUser === undefined ? undefined : async () => readAgyCommands(await runProviderAction('gemini', 'commands', { agentUser })) });
+const acpProviders = await createAcpProviders({ agentUser, vault, loopback, methodFor, isDisconnected: provider => setup.isDisconnected(provider), dataDir, localPaths: config.localAcpPaths, modelCatalogs: providerModelCatalogs, agyModels, readAgyCommands: agentUser === undefined ? undefined : async () => readAgyCommands(await runProviderAction('gemini', 'commands', { agentUser })) });
 const engines: Partial<Record<ProviderId, ProviderEngine>> = {
     ...acpProviders.engines,
     claude: {
@@ -535,6 +534,12 @@ if (codexPath !== undefined && chatgptSignIn !== undefined && openaiKeyProxy !==
             await codexRunner.loadCommands?.();
         },
         isConnected: async () => {
+            if (setup.isDisconnected('chatgpt')) {
+                return false;
+            }
+
+            const revision = providerModelCatalogs.revision('chatgpt');
+
             if (await methodFor('chatgpt') === 'apiKey') {
                 return vault.has(OPENAI_KEY_NAME);
             }
@@ -545,7 +550,9 @@ if (codexPath !== undefined && chatgptSignIn !== undefined && openaiKeyProxy !==
 
             const isSignedIn = await signIn.isSignedIn() === true;
 
-            chatgptCheckedAt = isSignedIn ? Date.now() : 0;
+            if (providerModelCatalogs.revision('chatgpt') === revision) {
+                chatgptCheckedAt = isSignedIn ? Date.now() : 0;
+            }
 
             return isSignedIn;
         },
@@ -605,6 +612,23 @@ const peopleAdmin = hubConfig?.role === 'owner' ? new HubClient(hubConfig) : und
 // The bots use these through their provider tools, and the owner through the provider routes of the web app.
 const providerTools: ProviderToolDependencies = {
     available: ['claude', ...(chatgptSignIn === undefined ? [] : ['chatgpt' as const]), ...acpProviders.available],
+    isDisconnected: provider => setup.isDisconnected(provider),
+    disconnect: provider => providerRunner.disconnect(provider, async () => {
+        try {
+            await setup.disconnect(provider);
+        } finally {
+            acpProviders.forgetStatus(provider);
+            providerModelCatalogs.clear(provider);
+            providerUsage.clear(provider);
+            if (provider === 'chatgpt') {
+                chatgptCheckedAt = 0;
+            } else if (provider === 'claude') {
+                claudeModels.forget();
+            } else if (provider === 'gemini') {
+                agyModels?.forget();
+            }
+        }
+    }),
     connected: () => connectedProviders.read(),
     checkConnected: () => setup.connectedProviders(),
     providerFor: botId => providerChoices.forBot(botId),

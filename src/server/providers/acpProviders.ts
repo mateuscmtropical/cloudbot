@@ -14,6 +14,7 @@ import type { ProviderApiKey, ProviderApiKeyVariant, ProviderMethod, ProviderSig
 import { startKeyProxy } from '../vault/KeyProxy.ts';
 import type { KeyHeader, KeyProxy } from '../vault/KeyProxy.ts';
 import type { Vault } from '../vault/Vault.ts';
+import { runCliLogout } from './runCliLogout.ts';
 import { createCliSignIn } from './createCliSignIn.ts';
 import type { ProviderEngine } from './ProviderRunner.ts';
 import type { CliModelList } from './CliModelList.ts';
@@ -85,6 +86,7 @@ interface AcpProvidersOptions {
     vault: Vault;
     loopback: LoopbackToolServer;
     // The way each provider was connected last, read when a turn starts.
+    isDisconnected?: (provider: ProviderId) => boolean;
     methodFor: (provider: ProviderId) => Promise<ProviderMethod | undefined>;
     // A folder for the CLIs in local mode. Docker runs them as the agent user, in its own home.
     dataDir: string;
@@ -102,6 +104,7 @@ interface AcpProviders {
     signIns: ProviderSignIn[];
     apiKeys: ProviderApiKey[];
     available: ProviderId[];
+    forgetStatus: (provider: ProviderId) => void;
     close: () => Promise<void>;
 }
 
@@ -312,15 +315,15 @@ async function checkKeyAt(url: string, keyHeader: KeyHeader, key: string, badKey
 }
 
 // Asks the wrapper whether the provider keeps a sign-in. It ends with 0 when it does.
-function readWrapperStatus(launch: { spawnFunction: SpawnFunction }, provider: AcpProviderId): Promise<boolean> {
+function readWrapperStatus(launch: { spawnFunction: SpawnFunction }, provider: AcpProviderId): Promise<boolean | undefined> {
     const child = launch.spawnFunction(PROVIDER_AGENT_WRAPPER, [provider, 'status'], { stdio: 'ignore', env: { PATH: childPath() } });
 
     return new Promise((resolve) => {
         child.once('error', () => {
-            resolve(false);
+            resolve(undefined);
         });
         child.once('exit', (code) => {
-            resolve(code === 0);
+            resolve(code === 0 || code === 1 ? code === 0 : undefined);
         });
     });
 }
@@ -408,6 +411,7 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
     const isAgentMode = options.agentUser !== undefined;
     const usable = ACP_PROVIDERS.filter(spec => isAgentMode || options.localPaths[spec.id] !== undefined);
     const proxies: KeyProxy[] = [];
+    const forget = new Map<ProviderId, () => void>();
     const engines: Partial<Record<ProviderId, ProviderEngine>> = {};
     const signIns: ProviderSignIn[] = [];
     const apiKeys: ProviderApiKey[] = [];
@@ -473,12 +477,23 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
         }
 
         let checkedAt = 0;
+        let generation = 0;
+
+        forget.set(spec.id, () => {
+            generation += 1;
+            checkedAt = 0;
+        });
+
         const isSignedIn = async (): Promise<boolean | undefined> => {
+            const started = generation;
+
             if (spec.signIn?.usesAgy === true) {
                 const isAgySignedIn = launch === undefined ? false : await readWrapperStatus(launch, spec.id);
                 const method = await options.methodFor(spec.id);
 
-                await offerAgyModels(options.modelCatalogs, spec.id, method, isAgySignedIn, options.agyModels);
+                if (started === generation && isAgySignedIn !== undefined) {
+                    await offerAgyModels(options.modelCatalogs, spec.id, method, isAgySignedIn, options.agyModels);
+                }
 
                 return isAgySignedIn;
             }
@@ -496,7 +511,9 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
             const modelRevision = options.modelCatalogs?.revision(spec.id);
             const status = await signInEngine.isSignedIn('setup', checkFolder, modelRevision);
 
-            checkedAt = status === true ? Date.now() : 0;
+            if (started === generation) {
+                checkedAt = status === true ? Date.now() : 0;
+            }
 
             return status;
         };
@@ -505,7 +522,7 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
             const signInSpec = spec.signIn;
             const loginArgs = launch === undefined ? LOCAL_LOGIN_ARGS[spec.id] : [spec.id, 'login'];
 
-            signIns.push(signInSpec.isFree === true || loginArgs === undefined
+            const login: ProviderSignIn = signInSpec.isFree === true || loginArgs === undefined
                 ? {
                         id: spec.id, label: spec.label, site: signInSpec.site, optionLabel: signInSpec.optionLabel, isFree: true, isSignedIn,
                         // A free provider has nothing to sign in to, so its sign-in ends at once.
@@ -515,7 +532,27 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                         id: spec.id, label: spec.label, site: signInSpec.site, optionLabel: signInSpec.optionLabel, needsCode: signInSpec.needsCode,
                         command, args: loginArgs, environment: { PATH: childPath(), HOME: home }, isSignedIn,
                         spawnFunction: launch?.spawnFunction, signalProcess: signalLocal,
-                    }));
+                    });
+
+            const signOut = async (): Promise<void> => {
+                if (spec.id === 'copilot' || spec.id === 'kimi' || spec.id === 'mistral') {
+                    if (signInEngine === undefined) {
+                        throw new Error('Missing ACP engine.');
+                    }
+
+                    await signInEngine.signOut();
+                } else {
+                    await runCliLogout(spec.id, command, home, launch);
+                }
+
+                forget.get(spec.id)?.();
+                // A successful logout stands when the follow-up check cannot open a session.
+                if (await isSignedIn() === true) {
+                    throw new Error('The CLI still reports a sign-in.');
+                }
+            };
+
+            signIns.push({ ...login, signOut });
         }
 
         if (keySpec !== undefined && keyRunner !== undefined) {
@@ -543,6 +580,10 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                 await runner.loadCommands?.();
             },
             isConnected: async () => {
+                if (options.isDisconnected?.(spec.id) === true) {
+                    return false;
+                }
+
                 const method = await options.methodFor(spec.id);
 
                 if ((method === 'apiKey' || method === 'apiKeyZen' || method === 'apiKeyGo') && keySpec !== undefined) {
@@ -566,6 +607,7 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
         engines,
         signIns,
         apiKeys,
+        forgetStatus: provider => forget.get(provider)?.(),
         available: usable.map(spec => spec.id),
         close: async () => {
             const closing = proxies.map(proxy => proxy.close());

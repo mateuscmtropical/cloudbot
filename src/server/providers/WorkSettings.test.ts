@@ -171,6 +171,8 @@ describe('WorkSettings', () => {
 
         const summaries = await workSettings.describe('bot-1');
 
+        expect(summaries.find(summary => summary.kind === 'routines')?.disconnectedProviderLabel)
+            .toBe('Gemini');
         expect(summaries.find(summary => summary.kind === 'routines')?.provider)
             .toBeNull();
     });

@@ -12,6 +12,7 @@ type SetupMode = 'subscription' | 'apiKey';
 type SetupAction = 'choice' | 'code' | 'secret';
 
 interface SetupState {
+    disconnected?: ProviderId[];
     step: 'choice' | 'login' | 'code' | 'secret' | 'device' | 'done';
     // The Claude way being set up now.
     mode?: SetupMode;
@@ -53,6 +54,7 @@ interface ProviderSignIn {
     label: string;
     // The name of the page the owner signs in on, such as OpenAI.
     site: string;
+    signOut?: () => Promise<void>;
     start: () => DeviceSignInSession;
     // Undefined when the status could not be read.
     isSignedIn: () => Promise<boolean | undefined>;
@@ -136,6 +138,17 @@ const LOGIN_FAILURES = {
 
 class SetupAnswerError extends Error {}
 
+type ProviderDisconnectFailure = 'setupUnavailable' | 'signInInProgress' | 'connectionUnknown' | 'logoutUnavailable' | 'logoutFailed';
+
+class ProviderDisconnectError extends Error {
+    readonly reason: ProviderDisconnectFailure;
+
+    constructor(reason: ProviderDisconnectFailure) {
+        super(reason);
+        this.reason = reason;
+    }
+}
+
 class SetupConversation {
     private readonly options: SetupConversationOptions;
     private state: SetupState = { step: 'choice' };
@@ -145,6 +158,8 @@ class SetupConversation {
     // Settles when the current start ends, so a message sent during the start can wait for it.
     private started = Promise.withResolvers<undefined>();
     private closed = false;
+    // A free CLI can always open a session. Keep explicit disconnects across restarts too.
+    private readonly disconnected = new Set<ProviderId>();
     private savedStateCount = 0;
     private pending: Promise<unknown> = Promise.resolve();
 
@@ -204,9 +219,94 @@ class SetupConversation {
         return method === undefined ? undefined : apiKey?.variants?.find(variant => variant.method === method);
     }
 
+    isDisconnected(provider: ProviderId): boolean {
+        return this.disconnected.has(provider);
+    }
+
+    disconnect(provider: ProviderId): Promise<void> {
+        return this.serial(async () => {
+            if (this.closed || this.starting) {
+                throw new ProviderDisconnectError('setupUnavailable');
+            }
+
+            const deviceSignIn = this.deviceSession === undefined ? undefined : this.state.signIn;
+            const signingIn = this.session === undefined ? deviceSignIn : 'claude';
+
+            // A login for this provider could write credentials after logout.
+            if (signingIn === provider) {
+                throw new ProviderDisconnectError('signInInProgress');
+            }
+
+            if (this.disconnected.has(provider)) {
+                throw new ProviderDisconnectError('connectionUnknown');
+            }
+
+            const login = this.signInById(provider);
+            const key = provider === 'claude' ? API_KEY_NAME : this.apiKeyById(provider)?.secretName;
+            const hasKey = key !== undefined && this.options.vault.has(key);
+            const method = provider === 'claude' ? this.state.claudeMode : await this.options.settings.get(`provider.method.${provider}`);
+            const signedIn = provider === 'claude'
+                ? this.state.claudeMode === 'subscription' || (hasKey && await this.isConnected('subscription'))
+                : await login?.isSignedIn();
+
+            if (!hasKey && signedIn !== true) {
+                throw new ProviderDisconnectError('connectionUnknown');
+            }
+
+            if (provider !== 'opencode' && (signedIn === true || method === 'signIn')) {
+                const logout = provider === 'claude' ? this.options.signOut : login?.signOut;
+
+                if (logout === undefined) {
+                    throw new ProviderDisconnectError('logoutUnavailable');
+                }
+
+                try {
+                    await logout();
+                } catch {
+                    throw new ProviderDisconnectError('logoutFailed');
+                }
+            } else if (signedIn === undefined && login !== undefined && method === undefined && provider !== 'opencode') {
+                throw new ProviderDisconnectError('connectionUnknown');
+            }
+
+            if (hasKey) {
+                this.options.vault.delete(key);
+            }
+
+            this.disconnected.add(provider);
+            if (provider === 'claude') {
+                delete this.state.claudeMode;
+                delete this.state.mode;
+            }
+
+            await this.persist();
+            await this.options.settings.delete(`provider.method.${provider}`);
+            await this.options.settings.delete(`provider.defaultModel.${provider}`);
+            const otherClaude = this.isClaudeConnected();
+            const otherProvider = otherClaude ? 'claude' : await this.firstSignedInId();
+
+            if (otherProvider === undefined) {
+                if (signingIn !== undefined) {
+                    delete this.state.ready;
+                    await this.persist();
+
+                    return;
+                }
+
+                await this.retireActive();
+                this.state = { step: 'choice' };
+                await this.askMode();
+            } else if (provider === 'claude' && this.state.step === 'done') {
+                await this.retireActive();
+                this.state = { step: 'done', ready: true };
+                await this.persist();
+            }
+        });
+    }
+
     // A provider counts as connected with its sign-in or with its key in the vault.
     private async signedInIds(): Promise<ProviderId[]> {
-        const signIns = this.options.signIns ?? [];
+        const signIns = (this.options.signIns ?? []).filter(login => !this.isDisconnected(login.id));
         const checks = signIns.map(signIn => signIn.isSignedIn()
             .catch(() => undefined));
         const statuses = await Promise.all(checks);
@@ -221,7 +321,7 @@ class SetupConversation {
 
     // The first provider that is signed in, in the order of the list. The checks run together and the wait ends at the first hit, so a slow provider further down does not hold the start.
     private async firstSignedInId(): Promise<ProviderId | undefined> {
-        const signIns = this.options.signIns ?? [];
+        const signIns = (this.options.signIns ?? []).filter(login => !this.isDisconnected(login.id));
         const checks = signIns.map(signIn => signIn.isSignedIn()
             .catch(() => undefined));
         const noneYet = Promise.resolve<ProviderId | undefined>(undefined);
@@ -272,14 +372,15 @@ class SetupConversation {
                 return;
             }
 
+            this.cancelSessions();
+            await this.retireActive();
+
             if (this.state.ready !== true) {
                 await this.askMode();
 
                 return;
             }
 
-            this.cancelSessions();
-            await this.retireActive();
             this.state = { ...this.kept(), step: 'done' };
 
             if (providerId !== undefined && this.isKnownProvider(providerId)) {
@@ -422,6 +523,7 @@ class SetupConversation {
 
         if (saved !== undefined) {
             this.state = JSON.parse(saved) as SetupState;
+            this.state.disconnected?.forEach(provider => this.disconnected.add(provider));
         }
 
         if (this.isClosed()) {
@@ -841,6 +943,10 @@ class SetupConversation {
         if (body?.kind === 'codeField' || body?.kind === 'secureForm') {
             await this.options.chat.updateSetupMessage(this.state.messageId, { ...body, submitted: true });
         }
+
+        if (body?.kind === 'choice' && body.chosenId === undefined && this.isDisconnected('claude') && body.options.some(option => option.id === 'signOut')) {
+            await this.options.chat.updateSetupMessage(this.state.messageId, { kind: 'text', text: 'Claude disconnected.', providerSwitched: true });
+        }
     }
 
     // Without a provider this connects Claude, with one it connects that provider.
@@ -856,6 +962,7 @@ class SetupConversation {
 
         await (method === undefined ? this.options.connect(connection) : this.options.connect(connection, method));
         if (isFresh) {
+            this.disconnected.delete(signIn?.id ?? 'claude');
             await this.options.useProvider?.(signIn?.id ?? 'claude');
         }
 
@@ -1078,12 +1185,13 @@ class SetupConversation {
     }
 
     private async persist(): Promise<void> {
-        const serialized = JSON.stringify(this.state);
+        const disconnected = this.disconnected.size === 0 ? undefined : [...this.disconnected];
+        const serialized = JSON.stringify({ ...this.state, disconnected });
 
         await this.options.settings.set(SETUP_STATE_KEY, serialized);
         this.savedStateCount += 1;
     }
 }
 
-export { SetupConversation, SetupAnswerError, API_KEY_NAME };
+export { SetupConversation, SetupAnswerError, ProviderDisconnectError, API_KEY_NAME };
 export type { DeviceSignInLink, DeviceSignInResult, DeviceSignInSession, ProviderApiKey, ProviderApiKeyVariant, ProviderMethod, ProviderSignIn, SetupMode, SetupAction, SetupConversationOptions };

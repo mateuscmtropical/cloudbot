@@ -87,6 +87,20 @@ describe('RoutinesPanel', () => {
             .toBeGreaterThan(0);
     });
 
+    it('explains why a routine follows the default after disconnect', async () => {
+        vi.mocked(listRoutines)
+            .mockResolvedValue([{ ...GEMINI_ROUTINE, provider: 'chatgpt' }]);
+        vi.mocked(getWorkSettings)
+            .mockResolvedValue([ROUTINES_WORK]);
+        vi.mocked(listProviders)
+            .mockResolvedValue(PROVIDERS);
+
+        renderPanel();
+
+        expect(await screen.findByText('ChatGPT disconnected. Using routines default.'))
+            .toBeTruthy();
+    });
+
     it('saves a new provider and clears the model and effort', async () => {
         vi.mocked(listRoutines)
             .mockResolvedValue([DEFAULT_ROUTINE]);

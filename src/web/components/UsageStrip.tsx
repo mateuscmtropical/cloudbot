@@ -35,6 +35,10 @@ function describeMissing(usage: BotUsage): string | undefined {
         return 'The plan usage could not be read';
     }
 
+    if (usage.isDisconnected === true) {
+        return `${usage.label} disconnected. Reconnect or switch provider.`;
+    }
+
     if (usage.windows.length > 0) {
         return undefined;
     }
@@ -60,12 +64,12 @@ function contextPercentOf(contextUsage: ChatContextUsage | undefined): number | 
     return Math.max(0, roundedPercent);
 }
 
-function ContextStripItem({ percent }: { percent: number }): ReactElement {
+function UsageStripItem({ label, percent }: { label: string; percent: number }): ReactElement {
     return (
         <span className="usage-strip-limit" data-level={usageLevel(percent)}>
-            <span>
-                {'Context '}
-                <span className="usage-strip-percent">{`${String(percent)}%`}</span>
+            <span className="usage-strip-reading">
+                <span className="usage-strip-label">{`${label} `}</span>
+                <span className="usage-strip-percent">{`${percent.toFixed(0)}%`}</span>
             </span>
             <progress className="usage-bar" max={100} value={Math.min(100, percent)} aria-hidden="true" />
         </span>
@@ -76,7 +80,7 @@ function ContextStripItem({ percent }: { percent: number }): ReactElement {
 function UsageStrip({ botId, isRunning, changeCount, refreshCount = 0, contextUsage, onOpen }: UsageStripProps): ReactElement {
     const usage = useBotUsage(botId, isRunning, changeCount, refreshCount);
     const missing = describeMissing(usage);
-    const contextPercent = contextPercentOf(contextUsage);
+    const contextPercent = typeof usage !== 'string' && usage.isDisconnected === true ? undefined : contextPercentOf(contextUsage);
 
     return (
         <button type="button" className="usage-strip" title="Show the plan usage" onClick={onOpen}>
@@ -84,23 +88,28 @@ function UsageStrip({ botId, isRunning, changeCount, refreshCount = 0, contextUs
                 ? (
                         <>
                             <span className="usage-strip-note">{missing}</span>
-                            {usage !== 'loading' && contextPercent !== undefined ? <ContextStripItem percent={contextPercent} /> : null}
+                            {usage !== 'loading' && contextPercent !== undefined ? <UsageStripItem label="Context" percent={contextPercent} /> : null}
                         </>
                     )
                 : (
                         <>
-                            <span className="usage-strip-provider">{providerHeading(usage.label, usage.activeModel, usage.activeEffort)}</span>
+                            <span className="usage-strip-provider" title={providerHeading(usage.label, usage.activeModel, usage.activeEffort)}>
+                                {usage.activeModel
+                                    ? (
+                                            <>
+                                                <span className="usage-strip-brand">
+                                                    {usage.label}
+                                                    {' '}
+                                                </span>
+                                                {usage.activeModel}
+                                                {usage.activeEffort ? <span className="usage-strip-effort">{` ${usage.activeEffort}`}</span> : null}
+                                            </>
+                                        )
+                                    : providerHeading(usage.label, usage.activeModel, usage.activeEffort)}
+                            </span>
                             {pickStripLimits(usage.windows)
-                                .map(limit => (
-                                    <span key={limit.label} className="usage-strip-limit" data-level={usageLevel(limit.usedPercent)}>
-                                        <span>
-                                            {`${limit.label} `}
-                                            <span className="usage-strip-percent">{`${limit.usedPercent.toFixed(0)}%`}</span>
-                                        </span>
-                                        <progress className="usage-bar" max={100} value={Math.min(100, limit.usedPercent)} aria-hidden="true" />
-                                    </span>
-                                ))}
-                            {contextPercent === undefined ? null : <ContextStripItem percent={contextPercent} />}
+                                .map(limit => <UsageStripItem key={limit.label} label={limit.label} percent={limit.usedPercent} />)}
+                            {contextPercent === undefined ? null : <UsageStripItem label="Context" percent={contextPercent} />}
                         </>
                     )}
         </button>

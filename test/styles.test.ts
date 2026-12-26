@@ -14,13 +14,13 @@ describe('web stylesheet layout rules', () => {
             .toBe(openCount);
     });
 
-    it('keeps the usage strip on one line with compact sizing for narrow screens', () => {
+    it('uses the composer insets for a single usage row at every width', () => {
         expect(stylesheet)
-            .toMatch(/\.usage-strip\s*\{[^}]*flex-wrap:\s*nowrap;/);
+            .toMatch(/\.composer\s*\{[^}]*margin:[^;]*var\(--composer-inset\);?/);
         expect(stylesheet)
-            .toMatch(/@media\s*\(max-width:\s*420px\)\s*\{\s*\.usage-strip\s*\{[^}]*font-size:\s*0\.625rem;/);
+            .toMatch(/\.usage-strip\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*align-self:\s*stretch;[^}]*margin:\s*0\s+var\(--composer-inset\)/);
         expect(stylesheet)
-            .toMatch(/\.usage-strip-limit\s*\{[^}]*flex:\s*0\s+0\s+auto;/);
+            .toMatch(/\.usage-strip-reading\s*\{[^}]*white-space:\s*nowrap;/);
     });
 
     it('animates the bot list floating bubbles with staggered open and close delays and respects reduced motion', () => {

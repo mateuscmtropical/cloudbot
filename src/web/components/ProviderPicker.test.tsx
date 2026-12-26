@@ -3,10 +3,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { BotProviderSummary, ProviderChoiceSummary } from '../../shared/providerTypes.ts';
-import { getBotProvider, getProviderUsage, getWorkSettings, listProviders, savePermissionMode, saveProviderModel, startProviderConnect, switchBotProvider } from '../apiClient.ts';
+import { disconnectProvider, getBotProvider, getProviderUsage, getWorkSettings, listProviders, savePermissionMode, saveProviderModel, startProviderConnect, switchBotProvider } from '../apiClient.ts';
 import { ProviderPicker } from './ProviderPicker.tsx';
 
 vi.mock('../apiClient.ts', () => ({
+    disconnectProvider: vi.fn(),
     getBotProvider: vi.fn(),
     getWorkSettings: vi.fn(),
     getProviderUsage: vi.fn(),
@@ -54,7 +55,33 @@ describe('ProviderPicker', () => {
 
     afterEach(() => {
         cleanup();
+        vi.unstubAllGlobals();
         vi.resetAllMocks();
+    });
+
+    it('requires confirmation and offers reconnect for the active chat', async () => {
+        const confirm = vi.fn<() => boolean>()
+            .mockReturnValueOnce(false)
+            .mockReturnValueOnce(true);
+
+        vi.stubGlobal('confirm', confirm);
+        vi.mocked(disconnectProvider)
+            .mockResolvedValue({ ok: true });
+        renderPicker();
+        const button = await screen.findByRole('button', { name: 'Disconnect Claude' });
+
+        fireEvent.click(button);
+        expect(disconnectProvider)
+            .not.toHaveBeenCalled();
+        vi.mocked(listProviders)
+            .mockResolvedValue(PROVIDERS.map(row => ({ ...row, isConnected: false })));
+        fireEvent.click(button);
+        expect(await screen.findByRole('button', { name: 'Connect Claude' }))
+            .toBeTruthy();
+        expect(screen.getByText(/Claude is disconnected/))
+            .toBeTruthy();
+        expect(disconnectProvider)
+            .toHaveBeenCalledWith('claude');
     });
 
     it('shows the model the provider reports on the row in use', async () => {
@@ -243,6 +270,8 @@ describe('ProviderPicker', () => {
     });
 
     it('saves the effort as soon as it changes', async () => {
+        vi.mocked(listProviders)
+            .mockResolvedValue(PROVIDERS.map(row => ({ ...row, isConnected: true })));
         vi.mocked(getBotProvider)
             .mockResolvedValue(CHATGPT_SUMMARY);
         vi.mocked(saveProviderModel)
@@ -260,6 +289,8 @@ describe('ProviderPicker', () => {
     });
 
     it('drops an effort the new model does not offer', async () => {
+        vi.mocked(listProviders)
+            .mockResolvedValue(PROVIDERS.map(row => ({ ...row, isConnected: true })));
         vi.mocked(getBotProvider)
             .mockResolvedValue(CHATGPT_SUMMARY);
         vi.mocked(saveProviderModel)

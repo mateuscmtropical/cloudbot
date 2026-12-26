@@ -87,7 +87,7 @@ interface PendingRequest {
 }
 
 // A turn, a check of the sign-in, or a read of the slash commands. The last two open a session and send no prompt.
-type ProcessPurpose = 'turn' | 'check' | 'commands';
+type ProcessPurpose = 'logout' | 'turn' | 'check' | 'commands';
 
 const ACP_PROTOCOL_VERSION = 1;
 const DEFAULT_REVIEW_TIMEOUT_MS = 65 * 60 * 1000;
@@ -284,6 +284,21 @@ class AcpEngine implements AgentRunner {
         } finally {
             toolTurn?.release();
         }
+    }
+
+    async signOut(): Promise<void> {
+        const workspaceDir = this.options.launch === undefined ? this.options.homeFor('setup') : '/tmp';
+        const request = { botId: 'setup', workspaceDir, prompt: '', abortSignal: new AbortController().signal };
+        const deny = (): Promise<ToolCallDecision> => Promise.resolve({ isAllowed: false, reason: REVIEW_FAILED_REASON });
+
+        // Only a successful ACP logout reply counts. A process exit alone proves nothing.
+        for await (const event of this.runProcess(request, undefined, deny, 'logout')) {
+            if (event.type === 'turn_finished') {
+                return;
+            }
+        }
+
+        throw new Error('The CLI did not confirm logout.');
     }
 
     // Opens a session and stops before any prompt, so the setup chat can tell whether the sign-in still works.
@@ -685,6 +700,24 @@ class AcpEngine implements AgentRunner {
                 return;
             }
 
+            const capabilities = readRecord(initialized.result?.agentCapabilities);
+
+            if (purpose === 'logout') {
+                const auth = readRecord(capabilities.auth);
+
+                if (typeof auth.logout !== 'object' || auth.logout === null) {
+                    return;
+                }
+
+                const response = await call('logout', {});
+
+                if (response.error === undefined && response.result !== undefined) {
+                    push({ type: 'turn_finished' });
+                }
+
+                return;
+            }
+
             const notSignedIn = `${this.options.label} is not signed in. Ask me to connect ${this.options.label}.`;
 
             if (this.options.authMethodId !== undefined) {
@@ -702,7 +735,6 @@ class AcpEngine implements AgentRunner {
                 }
             }
 
-            const capabilities = readRecord(initialized.result?.agentCapabilities);
             const canLoad = capabilities.loadSession === true;
             const canHttpMcp = readRecord(capabilities.mcpCapabilities).http === true;
             const canImage = readRecord(capabilities.promptCapabilities).image === true;

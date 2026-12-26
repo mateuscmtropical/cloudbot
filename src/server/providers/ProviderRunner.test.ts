@@ -52,6 +52,26 @@ function makeRunner(provider: ProviderId, connected = true): { runner: ProviderR
 }
 
 describe('ProviderRunner', () => {
+    it('waits for active work before allowing logout and blocks turns during logout', async () => {
+        const { runner, claude } = makeRunner('claude');
+        const turn = runner.runTurn(makeRequest());
+
+        await turn.next();
+        expect(await runner.disconnect('claude', () => Promise.resolve()))
+            .toBe(false);
+        await turn.return(undefined);
+        const logout = Promise.withResolvers<undefined>();
+        const done = runner.disconnect('claude', () => logout.promise);
+
+        expect(await collect(runner.runTurn(makeRequest())))
+            .toMatchObject([{ type: 'turn_error' }]);
+        expect(claude.requests)
+            .toHaveLength(1);
+        logout.resolve(undefined);
+        expect(await done)
+            .toBe(true);
+    });
+
     it('runs work with its own provider there, with its own model and effort', async () => {
         const chatgpt = recordingRunner('thread-1');
         const claude = recordingRunner('claude-session');

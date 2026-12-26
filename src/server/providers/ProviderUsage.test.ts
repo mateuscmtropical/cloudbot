@@ -15,6 +15,21 @@ const CLAUDE_USAGE_TEXT = [
     '  87%  Give "general-purpose" subagents a cheaper model',
 ].join('\n');
 
+it('drops usage only for the disconnected provider', async () => {
+    const claude = vi.fn(() => Promise.resolve([]));
+    const kimi = vi.fn(() => Promise.resolve([]));
+    const usage = new ProviderUsage({ claude, kimi });
+
+    await usage.read(['claude', 'kimi']);
+    usage.clear('kimi');
+    await usage.read(['claude', 'kimi']);
+
+    expect(claude)
+        .toHaveBeenCalledTimes(1);
+    expect(kimi)
+        .toHaveBeenCalledTimes(2);
+});
+
 describe('parseClaudeUsage', () => {
     it('reads each limit line with its percent and reset text', () => {
         expect(parseClaudeUsage(CLAUDE_USAGE_TEXT))

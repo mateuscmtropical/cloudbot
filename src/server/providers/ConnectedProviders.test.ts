@@ -4,6 +4,26 @@ import { ConnectedProviders } from './ConnectedProviders.ts';
 import type { ProviderId } from './providerIds.ts';
 
 describe('ConnectedProviders', () => {
+    it('discards a cached or pending result from before disconnect', async () => {
+        let version = 0;
+        const old = Promise.withResolvers<ProviderId[]>();
+        const ask = vi.fn<() => Promise<ProviderId[]>>()
+            .mockResolvedValueOnce(['gemini'])
+            .mockReturnValueOnce(old.promise)
+            .mockResolvedValue([]);
+        const providers = new ConnectedProviders(ask, () => version);
+
+        await providers.read();
+        const pending = providers.check();
+
+        version += 1;
+        expect(providers.last())
+            .toBeUndefined();
+        old.resolve(['gemini']);
+        expect(await pending)
+            .toEqual([]);
+    });
+
     it('asks the CLIs once for reads close together and again after a sign-in changed', async () => {
         let version = 1;
         const askProviders = vi.fn((): Promise<ProviderId[]> => Promise.resolve(['claude']));

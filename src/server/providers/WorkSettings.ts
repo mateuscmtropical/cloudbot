@@ -232,6 +232,9 @@ class WorkSettings {
 
     private async describeKind(botId: string, kind: WorkKind, chat: ChatChoice, connected: ProviderId[]): Promise<WorkKindSummary> {
         const choice = await this.readWith(botId, kind, connected);
+        const key = workKey(botId, kind);
+        const storedText = choice.followsChat ? await this.options.settings.get(key) : undefined;
+        const saved = readStoredChoice(storedText);
         const options = choice.provider === 'claude' ? claudeModelOptions(choice.model, this.options.modelCatalogs?.get('claude')) : this.options.modelCatalogs?.get(choice.provider)?.models ?? [];
         // With no model of its own, work on the chat's provider runs on the chat's model.
         const usesChat = choice.provider === chat.provider;
@@ -245,6 +248,7 @@ class WorkSettings {
         return {
             kind,
             label: WORK_LABELS[kind],
+            ...(saved === undefined ? {} : { disconnectedProviderLabel: PROVIDER_LABELS[saved.provider] }),
             provider: choice.followsChat ? null : choice.provider,
             usedProvider: choice.provider,
             usedProviderLabel: PROVIDER_LABELS[choice.provider],

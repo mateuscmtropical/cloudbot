@@ -5,6 +5,7 @@ import type { PermissionMode } from '../../shared/permissionModes.ts';
 import type { BotProviderSummary, LiveRuntimeSummary, ProviderChoiceSummary, ProviderConnectResponse, SlashCommandSummary } from '../../shared/providerTypes.ts';
 import { shortModelName } from '../../shared/shortModelName.ts';
 import { EFFORT_LEVELS, isClaudeModel, isEffortLevel } from '../models/modelChoices.ts';
+import { ProviderDisconnectError } from '../setup/SetupConversation.ts';
 import type { ModelStore } from '../store/ModelStore.ts';
 import { ConnectedProviders } from './ConnectedProviders.ts';
 import type { ProviderModelCatalogs } from './ProviderModelCatalogs.ts';
@@ -89,6 +90,14 @@ const NO_MODEL_OPTIONS: ProviderErrorResponse = { error: 'This provider does not
 const INVALID_MODEL_CHOICE: ProviderErrorResponse = { error: 'Choose a model from the current provider list.' };
 const INVALID_EFFORT_CHOICE: ProviderErrorResponse = { error: 'Choose an effort offered for the selected model.' };
 const INVALID_PERMISSION_MODE: ProviderErrorResponse = { error: 'Send a JSON body with a mode: ask, auto or yolo.' };
+const DISCONNECT_FAILURES = {
+    setupUnavailable: { status: 409, message: 'Setup is unavailable. Try again in a moment.' },
+    signInInProgress: { status: 409, message: 'Finish this provider\'s sign-in before disconnecting it.' },
+    connectionUnknown: { status: 502, message: 'Could not confirm a connection to remove. Refresh the provider list and try again.' },
+    logoutUnavailable: { status: 502, message: 'This provider cannot sign out safely in the current installation.' },
+    logoutFailed: { status: 502, message: 'The provider CLI could not confirm logout. Check the server log and try again.' },
+    unexpected: { status: 502, message: 'Could not disconnect the provider. Check the server log and try again.' },
+} as const;
 
 // Only the models a provider takes are shown. The claude models belong to Claude, and gemini- models to Gemini.
 function modelFor(provider: ProviderId, chatModel: string | null): string | null {
@@ -155,6 +164,12 @@ async function saveClaudeChoice(options: ProviderRoutesOptions, botId: string, f
 async function summarize(options: ProviderRoutesOptions, botId: string): Promise<BotProviderSummary> {
     const provider = await options.providers.providerFor(botId);
 
+    if (options.providers.isDisconnected?.(provider) === true) {
+        const permissionMode = await options.permissionModes.get(botId);
+
+        return { provider, label: PROVIDER_LABELS[provider], model: null, modelOptions: [], selectedModel: null, selectedEffort: null, effortOptions: [], permissionMode };
+    }
+
     if (provider === 'claude') {
         return summarizeClaude(options, botId);
     }
@@ -202,6 +217,36 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
         return context.json(providers);
     });
 
+    routes.post('/api/providers/disconnect', async (context) => {
+        const payload: unknown = await context.req.json()
+            .catch(() => undefined);
+        const requested = (payload as { provider?: unknown } | undefined)?.provider;
+
+        if (typeof requested !== 'string' || !isProviderId(requested) || !options.providers.available.includes(requested) || options.providers.disconnect === undefined) {
+            return context.json(UNKNOWN_PROVIDER, 400);
+        }
+
+        try {
+            const disconnected = await options.providers.disconnect(requested);
+
+            if (!disconnected) {
+                console.warn(`Provider disconnect failed for ${requested}: provider busy.`);
+
+                return context.json({ error: 'This provider is busy. Stop its work or wait for it to finish and try again.' }, 409);
+            }
+
+            return context.json({ ok: true });
+        } catch (error) {
+            const reason = error instanceof ProviderDisconnectError ? error.reason : 'unexpected';
+            const failure = DISCONNECT_FAILURES[reason];
+
+            // Provider IDs and fixed reasons keep CLI output out of the logs.
+            console.warn(`Provider disconnect failed for ${requested}: ${reason}.`);
+
+            return context.json({ error: failure.message }, failure.status);
+        }
+    });
+
     // The plan usage of the connected providers, read through their CLIs. It can take several seconds.
     routes.get('/api/providers/usage', async (context) => {
         if (options.providers.usage === undefined) {
@@ -228,6 +273,11 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
 
         try {
             const provider = await options.providers.providerFor(botId);
+
+            if (options.providers.isDisconnected?.(provider) === true) {
+                return context.json({ provider, label: PROVIDER_LABELS[provider], isDisconnected: true, hasSource: false, windows: [] });
+            }
+
             const botSummary = await summarize(options, botId);
             const live = options.getLiveRuntime?.(botId);
             const useLive = live !== undefined && live.provider === provider;
@@ -344,6 +394,11 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
         }
 
         const provider = await options.providers.providerFor(botId);
+
+        if (options.providers.isDisconnected?.(provider) === true) {
+            return context.json(NOT_CONNECTED, 400);
+        }
+
         const catalog = options.modelCatalogs?.get(provider);
 
         if (provider !== 'claude' && (catalog === undefined || catalog.models.length === 0)) {

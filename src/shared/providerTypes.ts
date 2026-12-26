@@ -51,6 +51,7 @@ interface ProviderModelOptionSummary {
 
 // What one kind of work runs on, such as routines, and what the owner can choose for it.
 interface WorkKindSummary {
+    disconnectedProviderLabel?: string;
     kind: string;
     label: string;
     // The owner's choice. Null follows the chat.
@@ -85,6 +86,7 @@ interface ProviderUsageWindow {
 
 // The plan usage of one connected provider.
 interface ProviderUsageSummary {
+    isDisconnected?: boolean;
     provider: string;
     label: string;
     // Short name of the model really running now (or the saved choice before the first turn), when known.

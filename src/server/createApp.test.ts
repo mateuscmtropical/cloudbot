@@ -97,6 +97,30 @@ describe('createApp', () => {
         await Promise.all(directories.map(directory => rm(directory, { recursive: true, force: true, maxRetries: CLEANUP_RETRIES })));
     });
 
+    it('protects provider disconnect with the session and origin checks', async () => {
+        const app = createApp({ version: '1', access });
+        const path = '/api/providers/disconnect';
+        const session = await signIn(app, access);
+        const unauthenticated = await app.request(path, { method: 'POST', headers: { origin: OWN_ORIGIN } });
+        const crossSite = await app.request(path, { method: 'POST', headers: { origin: 'https://other.example', cookie: `__Host-cloudbot_session=${session}` } });
+
+        expect(unauthenticated.status)
+            .toBe(401);
+        expect(crossSite.status)
+            .toBe(403);
+    });
+
+    it('refuses provider disconnect for a group member even with a trusted hub session', async () => {
+        const app = createApp({ version: '1', access, hubRole: 'group', hubSecret: 'test-hub' });
+        const response = await app.request('/api/providers/disconnect', {
+            method: 'POST',
+            headers: { 'origin': OWN_ORIGIN, 'x-cloudbot-hub': 'test-hub', 'x-cloudbot-person': 'test', 'x-cloudbot-group-role': 'member' },
+        });
+
+        expect(response.status)
+            .toBe(403);
+    });
+
     it('answers the health route with the version and no cookie', async () => {
         const app = createApp({ version: '1.2.3', access });
         const response = await app.request('/api/health');

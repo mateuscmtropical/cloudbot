@@ -1939,6 +1939,25 @@ with a notice and never falls back to another one. The bot changes its own
 provider with `provider_use`, lists them with `provider_list` and posts the
 setup list again with `provider_connect`.
 
+The owner confirms **Disconnect** in the provider menu. The session and origin
+checks protect `POST /api/providers/disconnect`. In a group only its owner can
+disconnect. The server refuses while that provider has active turns or a
+sign-in in progress. A pending sign-in for another provider can continue.
+Setup serializes the change with sign-in answers. It deletes the provider key
+from the vault and uses the CLI for subscription logout. Claude and Codex use
+their sign-out helpers. Gemini, Cursor and Grok use the logout subcommand.
+Copilot, Kimi and Mistral use the ACP logout capability. A failed logout or
+a fresh status that still reports a sign-in returns an error. A successful
+logout counts when the fresh status is unavailable. The server logs only
+the provider ID and a fixed reason when disconnect fails.
+
+Setup remembers explicit disconnects across restarts. This also covers free
+OpenCode, which can open a session without signing in. Connecting again removes
+that flag. The server drops the provider's cached sign-in, models, commands and
+plan usage. Chats keep their provider choice and ask for reconnection or a
+switch. Work choices stay saved and follow the chat until reconnection.
+A routine with its own disconnected provider uses the routines default.
+
 `provider_usage` and the provider menu show the plan usage of the connected
 providers through `ProviderUsage`, which keeps each answer for a minute. Claude
 is read with the `get_usage` control request, which starts no turn.

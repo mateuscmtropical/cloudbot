@@ -134,7 +134,7 @@ class FakeAcpAgent extends EventEmitter {
             this.say({ id: message.id, result: {} });
         }
 
-        if (message.method === '_session/steering') {
+        if (message.method === '_session/steering' || message.method === 'logout') {
             this.options.onRequest?.(this, message);
         }
 
@@ -212,6 +212,43 @@ function askPermission(agent: FakeAcpAgent, id: number, toolCall: Record<string,
 }
 
 describe('AcpEngine', () => {
+    it('logs out over ACP without authentication or a session', async () => {
+        const { engine, agents } = makeEngine({
+            capabilities: { auth: { logout: {} } },
+            onRequest: (agent, message) => {
+                agent.say({ id: message.id, result: {} });
+            },
+        });
+
+        await engine.signOut();
+
+        expect(agents[0]?.sent.map(message => message.method))
+            .toEqual(['initialize', 'logout']);
+    });
+
+    it('never sends logout without the ACP capability', async () => {
+        const { engine, agents } = makeEngine();
+
+        await expect(engine.signOut())
+            .rejects
+            .toThrow();
+        expect(agents[0]?.sent.map(message => message.method))
+            .toEqual(['initialize']);
+    });
+
+    it('refuses a failed ACP logout without exposing CLI output', async () => {
+        const { engine } = makeEngine({
+            capabilities: { auth: { logout: {} } },
+            onRequest: (agent, message) => {
+                agent.say({ id: message.id, error: { message: 'private' } });
+            },
+        });
+
+        await expect(engine.signOut())
+            .rejects
+            .toThrow('The CLI did not confirm logout.');
+    });
+
     it('sets an advertised model and effort before the first prompt and caches the catalog', async () => {
         const modelCatalogs = new ProviderModelCatalogs();
         const sessionResult = {
