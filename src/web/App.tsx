@@ -42,7 +42,7 @@ import { PeopleHubHint } from './components/PeopleHubHint.tsx';
 import { GroupMembersPanel } from './components/GroupMembersPanel.tsx';
 import type { GroupRole, MyGroup } from '../shared/peopleTypes.ts';
 import { createDraftStore, EMPTY_DRAFT } from './draftStore.ts';
-import { AccountPanel, ActionLogPanel, AppUpdatePanel, BotProfilePanel, ConnectAppsPanel, MemoryBackupPanel, MemorySettingsPanel, PeoplePanel, UsagePanel } from './components/lazyPanels.tsx';
+import { AccountPanel, ActionLogPanel, AppUpdatePanel, BotProfilePanel, ConnectAppsPanel, MemoryBackupPanel, MemorySettingsPanel, PeoplePanel, UsagePanel, VoiceSettingsPanel } from './components/lazyPanels.tsx';
 import { getHubContext, listMyGroups } from './peopleClient.ts';
 import type { HubRole } from './peopleClient.ts';
 
@@ -306,6 +306,7 @@ function App(): ReactElement {
     const [isActionLogOpen, setIsActionLogOpen] = useState(false);
     const [isMemoryBackupsOpen, setIsMemoryBackupsOpen] = useState(false);
     const [isMemorySettingsOpen, setIsMemorySettingsOpen] = useState(false);
+    const [isVoiceSettingsOpen, setIsVoiceSettingsOpen] = useState(false);
     const [isAppUpdateOpen, setIsAppUpdateOpen] = useState(false);
     const [isUsageOpen, setIsUsageOpen] = useState(false);
     const [isBotProfileOpen, setIsBotProfileOpen] = useState(false);
@@ -344,6 +345,9 @@ function App(): ReactElement {
     });
     useBackButton(isMemorySettingsOpen, () => {
         setIsMemorySettingsOpen(false);
+    });
+    useBackButton(isVoiceSettingsOpen, () => {
+        setIsVoiceSettingsOpen(false);
     });
     useBackButton(isUsageOpen, () => {
         setIsUsageOpen(false);
@@ -1605,7 +1609,8 @@ function App(): ReactElement {
         && !isPeopleOpen
         && !isConnectAppsOpen
         && !isMemorySettingsOpen
-        && !isMemoryBackupsOpen;
+        && !isMemoryBackupsOpen
+        && !isVoiceSettingsOpen;
 
     useSwipeMenu({
         isListOpen: isBotListOpen,
@@ -1805,6 +1810,15 @@ function App(): ReactElement {
                             />
                         )
                     : null}
+                {isVoiceSettingsOpen && isAccountOpen
+                    ? (
+                            <VoiceSettingsPanel
+                                onClose={() => {
+                                    setIsVoiceSettingsOpen(false);
+                                }}
+                            />
+                        )
+                    : null}
                 {isAppUpdateOpen && isAccountOpen
                     ? (
                             <AppUpdatePanel
@@ -1824,7 +1838,7 @@ function App(): ReactElement {
                             />
                         )
                     : null}
-                {isAccountOpen && !isActionLogOpen && !isMemoryBackupsOpen && !isMemorySettingsOpen && !isAppUpdateOpen && !isUsageOpen && !isPeopleOpen && !isConnectAppsOpen
+                {isAccountOpen && !isActionLogOpen && !isMemoryBackupsOpen && !isMemorySettingsOpen && !isVoiceSettingsOpen && !isAppUpdateOpen && !isUsageOpen && !isPeopleOpen && !isConnectAppsOpen
                     ? (
                             <AccountPanel
                                 isHub={hubRole !== 'standalone'}
@@ -1843,6 +1857,9 @@ function App(): ReactElement {
                                 }}
                                 onMemorySettings={() => {
                                     setIsMemorySettingsOpen(true);
+                                }}
+                                onVoiceSettings={() => {
+                                    setIsVoiceSettingsOpen(true);
                                 }}
                                 onUsage={hubRole === 'owner' || hubRole === 'member'
                                     ? () => {
@@ -2008,6 +2025,14 @@ function App(): ReactElement {
                                     onStopBackgroundWork={handleStopBackgroundWork}
                                     onStopTask={handleStopTask}
                                     onAttach={handleAttach}
+                                    onOpenVoiceSettings={() => {
+                                        setIsBotListOpen(false);
+                                        setIsConnectAppsOpen(false);
+                                        setIsPeopleOpen(false);
+                                        setIsBotProfileOpen(false);
+                                        setIsAccountOpen(true);
+                                        setIsVoiceSettingsOpen(true);
+                                    }}
                                 />
                             </div>
                         )

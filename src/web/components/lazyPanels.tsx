@@ -49,6 +49,11 @@ const lazyPeoplePanel = lazyPanel(async () => {
 
     return panelModule.PeoplePanel;
 });
+const lazyVoiceSettingsPanel = lazyPanel(async () => {
+    const panelModule = await import('./VoiceSettingsPanel.tsx');
+
+    return panelModule.VoiceSettingsPanel;
+});
 
 const LOADING = <p className="panel-loading" role="status">Loading...</p>;
 
@@ -88,4 +93,8 @@ function PeoplePanel(props: ComponentProps<typeof lazyPeoplePanel>): ReactElemen
     return <Suspense fallback={LOADING}>{createElement(lazyPeoplePanel, props)}</Suspense>;
 }
 
-export { AccountPanel, ActionLogPanel, AppUpdatePanel, BotProfilePanel, ConnectAppsPanel, MemoryBackupPanel, MemorySettingsPanel, PeoplePanel, UsagePanel };
+function VoiceSettingsPanel(props: ComponentProps<typeof lazyVoiceSettingsPanel>): ReactElement {
+    return <Suspense fallback={LOADING}>{createElement(lazyVoiceSettingsPanel, props)}</Suspense>;
+}
+
+export { AccountPanel, ActionLogPanel, AppUpdatePanel, BotProfilePanel, ConnectAppsPanel, MemoryBackupPanel, MemorySettingsPanel, PeoplePanel, UsagePanel, VoiceSettingsPanel };

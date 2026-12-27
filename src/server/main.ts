@@ -106,6 +106,9 @@ import { AppOAuth } from './apps/AppOAuth.ts';
 import { AppOAuthTokens } from './apps/AppOAuthTokens.ts';
 import { readGoogleHubRoute } from './apps/googleEndpoints.ts';
 import { createVoiceTranscriber } from './voice/transcribeAudio.ts';
+import { VoiceCallConfig } from './voice/VoiceCallConfig.ts';
+import { VoiceCallBotBridge } from './voice/VoiceCallBotBridge.ts';
+import { attachVoiceLiveProxy } from './voice/attachVoiceLiveProxy.ts';
 import { MeetingRecorder } from './meetings/MeetingRecorder.ts';
 import { saveFiles } from './attachments/saveUpload.ts';
 import { BitwardenAccountStore } from './bitwarden/bitwardenAccount.ts';
@@ -922,6 +925,8 @@ await rm(voiceWorkDir, { recursive: true, force: true });
 
 const voicePrograms = config.voicePrograms;
 const transcribeVoice = createVoiceTranscriber({ workDir: voiceWorkDir, programs: voicePrograms });
+const voiceCallConfig = new VoiceCallConfig({ vault, settings });
+const voiceCallBotBridge = new VoiceCallBotBridge({ chat: chatService });
 const memorySettingsRoutesConfig = aiMemory === undefined || memoryProfileClient === undefined || memoryMaintenance === undefined
     ? undefined
     : {
@@ -932,7 +937,7 @@ const memorySettingsRoutesConfig = aiMemory === undefined || memoryProfileClient
             isServiceReady: () => aiMemory.isReady(),
             applyRetentionDays: (days: number) => aiMemory.setObservationRetentionDays(days),
         };
-const app = createApp({ actionLog, memoryBackups, memorySettings: memorySettingsRoutesConfig, appUpdater: peopleAdmin, transcribeVoice, push: { store: pushSubscriptionStore, publicKey: pushNotifier.publicKey }, version, publicUrl: config.publicUrl, publicBaseUrl: config.publicBaseUrl, hubConfig, agentUser, maxUploadBytes: config.maxUploadBytes, access, passkeys, hubSecret: hubConfig?.secret, hubRole: hubConfig?.role, personName: hubConfig?.personName, peopleAdmin, groupsAdmin: peopleAdmin, chatService, channelStore, botStore, ruleStore, routineStore, modelStore, providerModelCatalogs, workSettings, providers: providerTools, setupBotId: firstBot.id, limitStore, webhookStore, webhookRefusals, webhookDeliveries, watchStore, triggerStore, connectedApps, appOAuth, bitwardenVault, githubSecrets: botSecrets, whatsappStore, whatsappSecrets: botSecrets, isReady: () => setup.isDone(), screen, screenView: desktop === undefined ? 'screencast' : 'vnc' });
+const app = createApp({ actionLog, memoryBackups, memorySettings: memorySettingsRoutesConfig, appUpdater: peopleAdmin, transcribeVoice, voiceCallConfig, push: { store: pushSubscriptionStore, publicKey: pushNotifier.publicKey }, version, publicUrl: config.publicUrl, publicBaseUrl: config.publicBaseUrl, hubConfig, agentUser, maxUploadBytes: config.maxUploadBytes, access, passkeys, hubSecret: hubConfig?.secret, hubRole: hubConfig?.role, personName: hubConfig?.personName, peopleAdmin, groupsAdmin: peopleAdmin, chatService, channelStore, botStore, ruleStore, routineStore, modelStore, providerModelCatalogs, workSettings, providers: providerTools, setupBotId: firstBot.id, limitStore, webhookStore, webhookRefusals, webhookDeliveries, watchStore, triggerStore, connectedApps, appOAuth, bitwardenVault, githubSecrets: botSecrets, whatsappStore, whatsappSecrets: botSecrets, isReady: () => setup.isDone(), screen, screenView: desktop === undefined ? 'screencast' : 'vnc' });
 
 // With no session yet there is no owner, so a new setup link is printed on every start.
 // Only the hash of the code is stored, so a link lost in an earlier run is replaced, not reprinted.
@@ -976,6 +981,16 @@ if (desktop !== undefined) {
 } else if (browser !== undefined) {
     attachScreencast({ server: server as Server, access, hubSecret: hubConfig?.secret, browser, screen, publicUrl });
 }
+
+attachVoiceLiveProxy({
+    server: server as Server,
+    access,
+    hubSecret: hubConfig?.secret,
+    isGroup: isGroupInstance,
+    publicUrl,
+    config: voiceCallConfig,
+    botBridge: voiceCallBotBridge,
+});
 
 function shutdown(): void {
     clearInterval(cleanupTimer);

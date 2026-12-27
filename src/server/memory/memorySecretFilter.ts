@@ -37,7 +37,7 @@ const SENSITIVE_INPUT_PATTERNS: readonly RegExp[] = [
     /\.(?:pem|key|p12|pfx|jks|kdbx)\b/i,
     /\/proc\/(?:self|\d+)\/environ\b/i,
     /(?:^|[;&|]\s*)(?:printenv|env|export\s+-p)\b/i,
-    /\b(?:ANTHROPIC_API_KEY|OPENAI_API_KEY|GEMINI_API_KEY|GITHUB_TOKEN|GH_TOKEN|CLOUDBOT_HUB_SECRET|CLOUDBOT_TOOLS_TOKEN|CLOUDBOT_AGY_REVIEW_TOKEN|AWS_SECRET_ACCESS_KEY|DATABASE_URL)\b/,
+    /\b(?:ANTHROPIC_API_KEY|OPENAI_API_KEY|GEMINI_API_KEY|GEMINI_VOICE_API_KEY|GITHUB_TOKEN|GH_TOKEN|CLOUDBOT_HUB_SECRET|CLOUDBOT_TOOLS_TOKEN|CLOUDBOT_AGY_REVIEW_TOKEN|AWS_SECRET_ACCESS_KEY|DATABASE_URL)\b/,
 ];
 
 // High-signal secret, credential, token, header, and private key patterns.

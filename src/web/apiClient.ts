@@ -28,6 +28,7 @@ interface WorkChoiceInput {
 }
 import type { PushKeyResponse, PushSubscriptionInput, PushUnsubscribeInput } from '../shared/pushTypes.ts';
 import type { MascotLook } from '../shared/mascot.ts';
+import type { VoiceCallConfigResponse, VoiceCallSettings } from '../shared/voiceCallTypes.ts';
 import { compressImage } from './compressImage.ts';
 
 const API_ROOT = '/api';
@@ -280,6 +281,35 @@ async function transcribeVoice(audio: Blob, language: string, signal: AbortSigna
     const body = await requestJson<{ text: string }>(`${API_ROOT}/voice/transcribe?language=${encodedLanguage}`, { method: 'POST', body: formData, signal });
 
     return body.text;
+}
+
+function getVoiceCallConfig(): Promise<VoiceCallConfigResponse> {
+    return requestJson<VoiceCallConfigResponse>(`${API_ROOT}/voice/live/config`, { cache: 'no-store' });
+}
+
+function saveVoiceCallKey(apiKey: string): Promise<VoiceCallConfigResponse> {
+    const body = JSON.stringify({ apiKey });
+
+    return requestJson<VoiceCallConfigResponse>(`${API_ROOT}/voice/live/key`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+    });
+}
+
+function deleteVoiceCallKey(): Promise<VoiceCallConfigResponse> {
+    return requestJson<VoiceCallConfigResponse>(`${API_ROOT}/voice/live/key`, { method: 'DELETE' });
+}
+
+async function updateVoiceCallSettings(settings: Partial<VoiceCallSettings>): Promise<VoiceCallSettings> {
+    const body = JSON.stringify(settings);
+    const response = await requestJson<{ settings: VoiceCallSettings }>(`${API_ROOT}/voice/live/settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+    });
+
+    return response.settings;
 }
 
 function listUploads(botId: string): Promise<PendingUpload[]> {
@@ -944,6 +974,10 @@ export {
     subscribeToEvents,
     subscribeToAllBotEvents,
     transcribeVoice,
+    getVoiceCallConfig,
+    saveVoiceCallKey,
+    deleteVoiceCallKey,
+    updateVoiceCallSettings,
     uploadAttachments,
     listUploads,
     removeUpload,

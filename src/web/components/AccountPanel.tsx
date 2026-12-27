@@ -24,6 +24,7 @@ interface AccountPanelProps {
     onActionLog?: (() => void) | undefined;
     onMemoryBackups?: (() => void) | undefined;
     onMemorySettings?: (() => void) | undefined;
+    onVoiceSettings?: (() => void) | undefined;
     // Only for the owner inside a hub.
     onAppUpdate?: (() => void) | undefined;
     // For the owner and for people inside a hub. A shared group and a CloudBot on its own have none.
@@ -125,7 +126,7 @@ function NotificationsSection({ pushControls = BROWSER_PUSH_CONTROLS, groupLabel
 }
 
 // The hub keeps the password, the passkeys and the sign-in of each person, so those parts only lead to its pages.
-function AccountPanel({ onClose, onPeople, peopleTitle = 'People', onActionLog, onMemoryBackups, onMemorySettings, onAppUpdate, onUsage, personName, personRole = 'Owner', isHub = true, pushControls = BROWSER_PUSH_CONTROLS }: AccountPanelProps): ReactElement {
+function AccountPanel({ onClose, onPeople, peopleTitle = 'People', onActionLog, onMemoryBackups, onMemorySettings, onVoiceSettings, onAppUpdate, onUsage, personName, personRole = 'Owner', isHub = true, pushControls = BROWSER_PUSH_CONTROLS }: AccountPanelProps): ReactElement {
     const displayName = personName ?? 'Owner';
     const trimmedName = displayName.trim();
     const nameParts = trimmedName.split(/\s+/);
@@ -186,6 +187,19 @@ function AccountPanel({ onClose, onPeople, peopleTitle = 'People', onActionLog, 
                 </ListGroup>
 
                 <NotificationsSection pushControls={pushControls} groupLabel="Bot" />
+
+                {onVoiceSettings === undefined
+                    ? null
+                    : (
+                            <ListGroup ariaLabel="Voice">
+                                <ListRow
+                                    title="Voice call"
+                                    description="Gemini Live API key, voice, speed and language."
+                                    onClick={onVoiceSettings}
+                                    chevron
+                                />
+                            </ListGroup>
+                        )}
 
                 {onActionLog === undefined && onMemoryBackups === undefined && onMemorySettings === undefined
                     ? null

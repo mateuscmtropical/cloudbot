@@ -82,6 +82,8 @@ import { DeliveryMemory, WebhookRefusalLog } from './webhooks/webhookMemory.ts';
 import type { WhatsAppStore } from './store/WhatsAppStore.ts';
 import { createVoiceRoutes } from './voice/createVoiceRoutes.ts';
 import type { TranscribeAudio } from './voice/transcribeAudio.ts';
+import { createVoiceCallRoutes } from './voice/createVoiceCallRoutes.ts';
+import type { VoiceCallConfig } from './voice/VoiceCallConfig.ts';
 import { createWhatsAppWebhookRoutes } from './whatsapp/createWhatsAppWebhookRoutes.ts';
 import type { WhatsAppSecretReader } from './whatsapp/whatsappSecrets.ts';
 
@@ -159,6 +161,8 @@ interface AppOptions {
     push?: PushRoutesOptions;
     // Turns a recording into text for browsers without speech recognition. Without it the voice route is not served.
     transcribeVoice?: TranscribeAudio;
+    // Live voice call settings and server-side Gemini API key storage. Without it the live voice config routes are not served.
+    voiceCallConfig?: VoiceCallConfig;
     // The largest upload in bytes. Without it the default size is used.
     maxUploadBytes?: number | undefined;
     // The Linux user the agent runs as. Without it the owner's own account runs the agent.
@@ -407,6 +411,16 @@ function createApp(options: AppOptions): Hono {
         const voiceRoutes = createVoiceRoutes({ transcribe: options.transcribeVoice, maxUploadBytes: options.maxUploadBytes });
 
         app.route('/', voiceRoutes);
+    }
+
+    if (options.voiceCallConfig !== undefined) {
+        const voiceCallRoutes = createVoiceCallRoutes({
+            config: options.voiceCallConfig,
+            isGroup: options.hubRole === 'group',
+            readActing,
+        });
+
+        app.route('/', voiceCallRoutes);
     }
 
     if (options.channelStore !== undefined && options.botStore !== undefined) {
