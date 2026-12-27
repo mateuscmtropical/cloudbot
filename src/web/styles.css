@@ -2145,6 +2145,96 @@ button.list-row {
     padding: var(--space-4);
 }
 
+.popover-menu-section-heading {
+    margin: 0;
+}
+
+.provider-section-toggle {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    width: 100%;
+    padding: var(--space-1) var(--space-2);
+    border: 0;
+    border-radius: var(--space-3);
+    background: transparent;
+    color: var(--color-text);
+    text-align: left;
+    cursor: pointer;
+}
+
+.provider-section-toggle:hover {
+    background: var(--color-hover);
+}
+
+.provider-section-toggle:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.provider-section-toggle-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.provider-section-toggle-top .popover-menu-section-title {
+    padding: 0;
+}
+
+.provider-section-chevron {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--color-text-muted);
+    transition: transform 150ms ease-out;
+}
+
+.provider-section-chevron svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2;
+}
+
+.provider-section-toggle[aria-expanded='true'] .provider-section-chevron {
+    transform: rotate(90deg);
+    color: var(--color-text);
+}
+
+.provider-section-summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    color: var(--color-text);
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.35;
+}
+
+.provider-section-summary.is-warning {
+    color: var(--color-danger);
+}
+
+.provider-section-summary-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.provider-section-body {
+    display: flex;
+    flex-direction: column;
+    padding-top: var(--space-1);
+}
+
 .provider-subsection {
     display: flex;
     flex-direction: column;
@@ -2297,6 +2387,10 @@ button.list-row {
     height: 7px;
     border-radius: 50%;
     background: var(--color-accent);
+}
+
+.provider-active-dot.is-warning {
+    background: var(--color-danger);
 }
 
 .provider-group-active-text {
@@ -3746,6 +3840,7 @@ button.list-row {
     }
 
     .pull-indicator,
+    .provider-section-chevron,
     .provider-group-chevron,
     .connect-app-chevron {
         transition: none;

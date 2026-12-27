@@ -132,6 +132,7 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onPro
     const [isSavingRename, setIsSavingRename] = useState(false);
     const [addingProvider, setAddingProvider] = useState<string | undefined>(undefined);
     const [addAccountDraft, setAddAccountDraft] = useState('');
+    const [isProviderSectionOpen, setIsProviderSectionOpen] = useState(false);
     const [expandedProviders, setExpandedProviders] = useState<string[]>([]);
     const [revision, setRevision] = useState(0);
     const idPrefix = useId();
@@ -405,262 +406,300 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onPro
         ));
     }
 
+    const providerSectionPanelId = `${idPrefix}-provider-section`;
+    const sectionSummary = isDisconnected
+        ? `${current.label} · Disconnected`
+        : modelLabel === null
+            ? current.label
+            : `${current.label} · ${modelLabel}`;
+
     return (
         <div className="provider-picker" role="group" aria-label="Model and provider">
-            <PopoverMenuSection title="Provider">
-                {listState === 'loading' && providers.length === 0 ? <p className="provider-note">Loading...</p> : null}
-                {listState === 'failed' && providers.length === 0 ? <p className="provider-note">The providers could not be loaded.</p> : null}
-                {problem === undefined ? null : <p className="provider-problem" role="alert">{problem}</p>}
-                {isDisconnected
+            <section className="popover-menu-section" aria-label="Provider">
+                <h3 className="popover-menu-section-heading">
+                    <button
+                        type="button"
+                        className="provider-section-toggle"
+                        aria-expanded={isProviderSectionOpen}
+                        aria-controls={providerSectionPanelId}
+                        onClick={() => {
+                            setIsProviderSectionOpen(isSectionOpen => !isSectionOpen);
+                        }}
+                    >
+                        <span className="provider-section-toggle-top">
+                            <span className="popover-menu-section-title">Provider</span>
+                            <span className="provider-section-chevron" aria-hidden="true">
+                                <ChevronIcon />
+                            </span>
+                        </span>
+                        {isProviderSectionOpen
+                            ? null
+                            : (
+                                    <span className={isDisconnected ? 'provider-section-summary is-warning' : 'provider-section-summary'}>
+                                        <span className={isDisconnected ? 'provider-active-dot is-warning' : 'provider-active-dot'} aria-hidden="true" />
+                                        <span className="provider-section-summary-text">{sectionSummary}</span>
+                                    </span>
+                                )}
+                    </button>
+                </h3>
+                {isProviderSectionOpen
                     ? (
-                            <p className="provider-note is-warning" role="status">
-                                {current.label}
-                                {' '}
-                                is disconnected. Reconnect it or choose another provider for this chat.
-                            </p>
-                        )
-                    : null}
-                {connectedGroups.length === 0
-                    ? null
-                    : (
-                            <div className="provider-subsection" role="group" aria-label="Connected providers">
-                                <span className="provider-subhead">Connected</span>
-                                <div className="provider-groups">
-                                    {connectedGroups.map((group) => {
-                                        const isAddingHere = addingProvider === group.baseProvider;
-                                        const isExpanded = expandedProviders.includes(group.baseProvider);
-                                        const accountCountLabel = group.accounts.length === 1 ? '1 account' : `${String(group.accounts.length)} accounts`;
-                                        const activeAccount = group.accounts.find(account => account.id === current.provider);
-                                        const activeAccountName = activeAccount === undefined ? undefined : (activeAccount.accountLabel ?? 'Default');
-                                        const activeSummary = activeAccountName === undefined
-                                            ? undefined
-                                            : modelLabel === null
-                                                ? activeAccountName
-                                                : `${activeAccountName} · ${modelLabel}`;
-                                        const panelId = `${idPrefix}-provider-${group.baseProvider}`;
-                                        const groupClassName = activeAccount === undefined ? 'provider-group' : 'provider-group is-active';
+                            <div id={providerSectionPanelId} className="provider-section-body">
+                                {listState === 'loading' && providers.length === 0 ? <p className="provider-note">Loading...</p> : null}
+                                {listState === 'failed' && providers.length === 0 ? <p className="provider-note">The providers could not be loaded.</p> : null}
+                                {isDisconnected
+                                    ? (
+                                            <p className="provider-note is-warning" role="status">
+                                                {current.label}
+                                                {' '}
+                                                is disconnected. Reconnect it or choose another provider for this chat.
+                                            </p>
+                                        )
+                                    : null}
+                                {connectedGroups.length === 0
+                                    ? null
+                                    : (
+                                            <div className="provider-subsection" role="group" aria-label="Connected providers">
+                                                <span className="provider-subhead">Connected</span>
+                                                <div className="provider-groups">
+                                                    {connectedGroups.map((group) => {
+                                                        const isAddingHere = addingProvider === group.baseProvider;
+                                                        const isExpanded = expandedProviders.includes(group.baseProvider);
+                                                        const accountCountLabel = group.accounts.length === 1 ? '1 account' : `${String(group.accounts.length)} accounts`;
+                                                        const activeAccount = group.accounts.find(account => account.id === current.provider);
+                                                        const activeAccountName = activeAccount === undefined ? undefined : (activeAccount.accountLabel ?? 'Default');
+                                                        const activeSummary = activeAccountName === undefined
+                                                            ? undefined
+                                                            : modelLabel === null
+                                                                ? activeAccountName
+                                                                : `${activeAccountName} · ${modelLabel}`;
+                                                        const panelId = `${idPrefix}-provider-${group.baseProvider}`;
+                                                        const groupClassName = activeAccount === undefined ? 'provider-group' : 'provider-group is-active';
 
-                                        return (
-                                            <div className={groupClassName} key={group.baseProvider}>
-                                                <div className="provider-group-header">
-                                                    <button
-                                                        type="button"
-                                                        className="provider-group-toggle"
-                                                        aria-expanded={isExpanded}
-                                                        aria-controls={panelId}
-                                                        onClick={() => {
-                                                            toggleProviderGroup(group.baseProvider);
-                                                        }}
-                                                    >
-                                                        <span className="provider-group-top-row">
-                                                            <span className="provider-group-chevron" aria-hidden="true">
-                                                                <ChevronIcon />
-                                                            </span>
-                                                            <span className="provider-group-title">{group.brandLabel}</span>
-                                                        </span>
-                                                        <span className="provider-group-meta">
-                                                            <span className="provider-group-count">{accountCountLabel}</span>
-                                                            {activeSummary === undefined
-                                                                ? null
-                                                                : (
-                                                                        <span className="provider-group-active">
-                                                                            <span className="provider-active-dot" aria-hidden="true" />
-                                                                            <span className="sr-only">{'Active: '}</span>
-                                                                            <span className="provider-group-active-text">{activeSummary}</span>
-                                                                        </span>
-                                                                    )}
-                                                        </span>
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        className="provider-add-account-btn"
-                                                        aria-label={`Add account for ${group.brandLabel}`}
-                                                        aria-expanded={isAddingHere}
-                                                        onClick={() => {
-                                                            toggleAddAccount(group.baseProvider);
-                                                        }}
-                                                    >
-                                                        <PlusIcon />
-                                                        <span>Account</span>
-                                                    </button>
-                                                </div>
-                                                {isAddingHere
-                                                    ? (
-                                                            <form
-                                                                className="provider-inline-form"
-                                                                onSubmit={(event) => {
-                                                                    handleAddAccountSubmit(event, group.baseProvider);
-                                                                }}
-                                                            >
-                                                                <input
-                                                                    type="text"
-                                                                    className="provider-inline-input"
-                                                                    aria-label={`New ${group.brandLabel} account name`}
-                                                                    placeholder="Account name (e.g. Work)"
-                                                                    maxLength={MAX_ACCOUNT_LABEL_LENGTH}
-                                                                    value={addAccountDraft}
-                                                                    onChange={(event) => {
-                                                                        setAddAccountDraft(event.currentTarget.value);
-                                                                    }}
-                                                                />
-                                                                <div className="provider-inline-actions">
-                                                                    <button type="submit" className="provider-connect-btn">Connect</button>
+                                                        return (
+                                                            <div className={groupClassName} key={group.baseProvider}>
+                                                                <div className="provider-group-header">
                                                                     <button
                                                                         type="button"
-                                                                        className="provider-quiet-btn"
+                                                                        className="provider-group-toggle"
+                                                                        aria-expanded={isExpanded}
+                                                                        aria-controls={panelId}
                                                                         onClick={() => {
-                                                                            setAddingProvider(undefined);
-                                                                            setAddAccountDraft('');
+                                                                            toggleProviderGroup(group.baseProvider);
                                                                         }}
                                                                     >
-                                                                        Cancel
+                                                                        <span className="provider-group-top-row">
+                                                                            <span className="provider-group-chevron" aria-hidden="true">
+                                                                                <ChevronIcon />
+                                                                            </span>
+                                                                            <span className="provider-group-title">{group.brandLabel}</span>
+                                                                        </span>
+                                                                        <span className="provider-group-meta">
+                                                                            <span className="provider-group-count">{accountCountLabel}</span>
+                                                                            {activeSummary === undefined
+                                                                                ? null
+                                                                                : (
+                                                                                        <span className="provider-group-active">
+                                                                                            <span className="provider-active-dot" aria-hidden="true" />
+                                                                                            <span className="sr-only">{'Active: '}</span>
+                                                                                            <span className="provider-group-active-text">{activeSummary}</span>
+                                                                                        </span>
+                                                                                    )}
+                                                                        </span>
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        className="provider-add-account-btn"
+                                                                        aria-label={`Add account for ${group.brandLabel}`}
+                                                                        aria-expanded={isAddingHere}
+                                                                        onClick={() => {
+                                                                            toggleAddAccount(group.baseProvider);
+                                                                        }}
+                                                                    >
+                                                                        <PlusIcon />
+                                                                        <span>Account</span>
                                                                     </button>
                                                                 </div>
-                                                            </form>
-                                                        )
-                                                    : null}
-                                                {isExpanded
-                                                    ? (
-                                                            <div id={panelId} className="provider-account-list">
-                                                                {group.accounts.map((provider) => {
-                                                                    const isCurrent = provider.id === current.provider;
-                                                                    const isManaging = managingId === provider.id;
-                                                                    const isRenaming = renamingId === provider.id;
-                                                                    const accountDisplayName = provider.accountLabel ?? 'Default';
-                                                                    const rowAccessibleName = isCurrent && modelLabel !== null ? `${provider.label} ${modelLabel}` : provider.label;
+                                                                {isAddingHere
+                                                                    ? (
+                                                                            <form
+                                                                                className="provider-inline-form"
+                                                                                onSubmit={(event) => {
+                                                                                    handleAddAccountSubmit(event, group.baseProvider);
+                                                                                }}
+                                                                            >
+                                                                                <input
+                                                                                    type="text"
+                                                                                    className="provider-inline-input"
+                                                                                    aria-label={`New ${group.brandLabel} account name`}
+                                                                                    placeholder="Account name (e.g. Work)"
+                                                                                    maxLength={MAX_ACCOUNT_LABEL_LENGTH}
+                                                                                    value={addAccountDraft}
+                                                                                    onChange={(event) => {
+                                                                                        setAddAccountDraft(event.currentTarget.value);
+                                                                                    }}
+                                                                                />
+                                                                                <div className="provider-inline-actions">
+                                                                                    <button type="submit" className="provider-connect-btn">Connect</button>
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        className="provider-quiet-btn"
+                                                                                        onClick={() => {
+                                                                                            setAddingProvider(undefined);
+                                                                                            setAddAccountDraft('');
+                                                                                        }}
+                                                                                    >
+                                                                                        Cancel
+                                                                                    </button>
+                                                                                </div>
+                                                                            </form>
+                                                                        )
+                                                                    : null}
+                                                                {isExpanded
+                                                                    ? (
+                                                                            <div id={panelId} className="provider-account-list">
+                                                                                {group.accounts.map((provider) => {
+                                                                                    const isCurrent = provider.id === current.provider;
+                                                                                    const isManaging = managingId === provider.id;
+                                                                                    const isRenaming = renamingId === provider.id;
+                                                                                    const accountDisplayName = provider.accountLabel ?? 'Default';
+                                                                                    const rowAccessibleName = isCurrent && modelLabel !== null ? `${provider.label} ${modelLabel}` : provider.label;
 
-                                                                    return (
-                                                                        <div className="provider-account" key={provider.id}>
-                                                                            <div className="provider-connected">
-                                                                                <button
-                                                                                    type="button"
-                                                                                    className="provider-row"
-                                                                                    aria-label={rowAccessibleName}
-                                                                                    aria-pressed={isCurrent}
-                                                                                    onClick={() => {
-                                                                                        handleSwitch(provider);
-                                                                                    }}
-                                                                                >
-                                                                                    <span className="provider-radio" aria-hidden="true" />
-                                                                                    <span className="provider-row-name">{accountDisplayName}</span>
-                                                                                    {isCurrent && modelLabel !== null ? <span className="provider-row-model">{modelLabel}</span> : null}
-                                                                                </button>
-                                                                                <button
-                                                                                    type="button"
-                                                                                    className="provider-manage-btn"
-                                                                                    aria-label={`Manage ${provider.label}`}
-                                                                                    aria-expanded={isManaging}
-                                                                                    onClick={() => {
-                                                                                        toggleManage(provider.id);
-                                                                                    }}
-                                                                                >
-                                                                                    <MoreIcon />
-                                                                                </button>
-                                                                            </div>
-                                                                            {isManaging
-                                                                                ? (
-                                                                                        <div className="provider-account-tray">
-                                                                                            {isRenaming
+                                                                                    return (
+                                                                                        <div className="provider-account" key={provider.id}>
+                                                                                            <div className="provider-connected">
+                                                                                                <button
+                                                                                                    type="button"
+                                                                                                    className="provider-row"
+                                                                                                    aria-label={rowAccessibleName}
+                                                                                                    aria-pressed={isCurrent}
+                                                                                                    onClick={() => {
+                                                                                                        handleSwitch(provider);
+                                                                                                    }}
+                                                                                                >
+                                                                                                    <span className="provider-radio" aria-hidden="true" />
+                                                                                                    <span className="provider-row-name">{accountDisplayName}</span>
+                                                                                                    {isCurrent && modelLabel !== null ? <span className="provider-row-model">{modelLabel}</span> : null}
+                                                                                                </button>
+                                                                                                <button
+                                                                                                    type="button"
+                                                                                                    className="provider-manage-btn"
+                                                                                                    aria-label={`Manage ${provider.label}`}
+                                                                                                    aria-expanded={isManaging}
+                                                                                                    onClick={() => {
+                                                                                                        toggleManage(provider.id);
+                                                                                                    }}
+                                                                                                >
+                                                                                                    <MoreIcon />
+                                                                                                </button>
+                                                                                            </div>
+                                                                                            {isManaging
                                                                                                 ? (
-                                                                                                        <form
-                                                                                                            className="provider-inline-form is-tray"
-                                                                                                            onSubmit={(event) => {
-                                                                                                                void handleRenameSubmit(event, provider);
-                                                                                                            }}
-                                                                                                        >
-                                                                                                            <input
-                                                                                                                type="text"
-                                                                                                                className="provider-inline-input"
-                                                                                                                aria-label={`Account name for ${provider.label}`}
-                                                                                                                placeholder="Account name"
-                                                                                                                maxLength={MAX_ACCOUNT_LABEL_LENGTH}
-                                                                                                                value={renameDraft}
-                                                                                                                onChange={(event) => {
-                                                                                                                    setRenameDraft(event.currentTarget.value);
-                                                                                                                }}
-                                                                                                            />
-                                                                                                            <div className="provider-inline-actions">
-                                                                                                                <button type="submit" className="provider-connect-btn" disabled={isSavingRename}>
-                                                                                                                    {isSavingRename ? 'Saving...' : 'Save'}
-                                                                                                                </button>
-                                                                                                                <button
-                                                                                                                    type="button"
-                                                                                                                    className="provider-quiet-btn"
-                                                                                                                    onClick={() => {
-                                                                                                                        setRenamingId(undefined);
-                                                                                                                        setRenameDraft('');
-                                                                                                                    }}
-                                                                                                                >
-                                                                                                                    Cancel
-                                                                                                                </button>
-                                                                                                            </div>
-                                                                                                        </form>
-                                                                                                    )
-                                                                                                : (
-                                                                                                        <div className="provider-account-actions">
-                                                                                                            <button
-                                                                                                                type="button"
-                                                                                                                className="provider-quiet-btn"
-                                                                                                                aria-label={`Rename ${provider.label}`}
-                                                                                                                onClick={() => {
-                                                                                                                    openRename(provider);
-                                                                                                                }}
-                                                                                                            >
-                                                                                                                Rename
-                                                                                                            </button>
-                                                                                                            <button
-                                                                                                                type="button"
-                                                                                                                className="provider-disconnect-btn"
-                                                                                                                aria-label={`Disconnect ${provider.label}`}
-                                                                                                                disabled={disconnecting !== undefined}
-                                                                                                                onClick={() => {
-                                                                                                                    void handleDisconnect(provider);
-                                                                                                                }}
-                                                                                                            >
-                                                                                                                {disconnecting === provider.id ? 'Disconnecting...' : 'Disconnect'}
-                                                                                                            </button>
+                                                                                                        <div className="provider-account-tray">
+                                                                                                            {isRenaming
+                                                                                                                ? (
+                                                                                                                        <form
+                                                                                                                            className="provider-inline-form is-tray"
+                                                                                                                            onSubmit={(event) => {
+                                                                                                                                void handleRenameSubmit(event, provider);
+                                                                                                                            }}
+                                                                                                                        >
+                                                                                                                            <input
+                                                                                                                                type="text"
+                                                                                                                                className="provider-inline-input"
+                                                                                                                                aria-label={`Account name for ${provider.label}`}
+                                                                                                                                placeholder="Account name"
+                                                                                                                                maxLength={MAX_ACCOUNT_LABEL_LENGTH}
+                                                                                                                                value={renameDraft}
+                                                                                                                                onChange={(event) => {
+                                                                                                                                    setRenameDraft(event.currentTarget.value);
+                                                                                                                                }}
+                                                                                                                            />
+                                                                                                                            <div className="provider-inline-actions">
+                                                                                                                                <button type="submit" className="provider-connect-btn" disabled={isSavingRename}>
+                                                                                                                                    {isSavingRename ? 'Saving...' : 'Save'}
+                                                                                                                                </button>
+                                                                                                                                <button
+                                                                                                                                    type="button"
+                                                                                                                                    className="provider-quiet-btn"
+                                                                                                                                    onClick={() => {
+                                                                                                                                        setRenamingId(undefined);
+                                                                                                                                        setRenameDraft('');
+                                                                                                                                    }}
+                                                                                                                                >
+                                                                                                                                    Cancel
+                                                                                                                                </button>
+                                                                                                                            </div>
+                                                                                                                        </form>
+                                                                                                                    )
+                                                                                                                : (
+                                                                                                                        <div className="provider-account-actions">
+                                                                                                                            <button
+                                                                                                                                type="button"
+                                                                                                                                className="provider-quiet-btn"
+                                                                                                                                aria-label={`Rename ${provider.label}`}
+                                                                                                                                onClick={() => {
+                                                                                                                                    openRename(provider);
+                                                                                                                                }}
+                                                                                                                            >
+                                                                                                                                Rename
+                                                                                                                            </button>
+                                                                                                                            <button
+                                                                                                                                type="button"
+                                                                                                                                className="provider-disconnect-btn"
+                                                                                                                                aria-label={`Disconnect ${provider.label}`}
+                                                                                                                                disabled={disconnecting !== undefined}
+                                                                                                                                onClick={() => {
+                                                                                                                                    void handleDisconnect(provider);
+                                                                                                                                }}
+                                                                                                                            >
+                                                                                                                                {disconnecting === provider.id ? 'Disconnecting...' : 'Disconnect'}
+                                                                                                                            </button>
+                                                                                                                        </div>
+                                                                                                                    )}
                                                                                                         </div>
-                                                                                                    )}
+                                                                                                    )
+                                                                                                : null}
                                                                                         </div>
-                                                                                    )
-                                                                                : null}
-                                                                        </div>
-                                                                    );
-                                                                })}
+                                                                                    );
+                                                                                })}
+                                                                            </div>
+                                                                        )
+                                                                    : null}
                                                             </div>
-                                                        )
-                                                    : null}
+                                                        );
+                                                    })}
+                                                </div>
                                             </div>
-                                        );
-                                    })}
-                                </div>
+                                        )}
+                                {notConnected.length === 0
+                                    ? null
+                                    : (
+                                            <div className="provider-subsection" role="group" aria-label="Available to connect">
+                                                <span className="provider-subhead">Available to connect</span>
+                                                <div className="provider-available-list">
+                                                    {notConnected.map(provider => (
+                                                        <div key={provider.id} className="provider-available-row">
+                                                            <span className="provider-row-name">{provider.label}</span>
+                                                            <button
+                                                                type="button"
+                                                                className="provider-connect-btn"
+                                                                aria-label={`Connect ${provider.label}`}
+                                                                onClick={() => {
+                                                                    handleConnect(provider.id);
+                                                                }}
+                                                            >
+                                                                Connect
+                                                            </button>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
                             </div>
-                        )}
-                {notConnected.length === 0
-                    ? null
-                    : (
-                            <div className="provider-subsection" role="group" aria-label="Available to connect">
-                                <span className="provider-subhead">Available to connect</span>
-                                <div className="provider-available-list">
-                                    {notConnected.map(provider => (
-                                        <div key={provider.id} className="provider-available-row">
-                                            <span className="provider-row-name">{provider.label}</span>
-                                            <button
-                                                type="button"
-                                                className="provider-connect-btn"
-                                                aria-label={`Connect ${provider.label}`}
-                                                onClick={() => {
-                                                    handleConnect(provider.id);
-                                                }}
-                                            >
-                                                Connect
-                                            </button>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
-            </PopoverMenuSection>
+                        )
+                    : null}
+            </section>
             {isDisconnected || current.modelOptions.length === 0
                 ? null
                 : (
@@ -734,6 +773,7 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onPro
                 </Field>
                 <p className={current.permissionMode === 'yolo' ? 'provider-note is-warning' : 'provider-note'}>{PERMISSION_NOTES[current.permissionMode]}</p>
             </PopoverMenuSection>
+            {problem === undefined ? null : <p className="provider-problem" role="alert">{problem}</p>}
         </div>
     );
 }
