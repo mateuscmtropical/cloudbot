@@ -2187,17 +2187,17 @@ button.list-row {
 }
 
 .provider-group-header {
+    position: relative;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-1);
+    align-items: flex-start;
 }
 
 .provider-group-toggle {
     display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    flex: 1;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    width: 100%;
     min-width: 0;
     min-height: 36px;
     padding: var(--space-1);
@@ -2216,6 +2216,16 @@ button.list-row {
 .provider-group-toggle:focus-visible {
     outline: 2px solid var(--color-accent);
     outline-offset: 2px;
+}
+
+.provider-group-top-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: 28px;
+    /* Reserves space for the top-right "+ Account" button with clear breathing room. */
+    padding-right: 96px;
 }
 
 .provider-group-chevron {
@@ -2243,29 +2253,29 @@ button.list-row {
     color: var(--color-text);
 }
 
-.provider-group-heading {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-    flex: 1;
-}
-
-.provider-group-title-row {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2);
-    min-width: 0;
-}
-
 .provider-group-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
     font-size: 0.875rem;
     font-weight: 600;
     color: var(--color-text);
+    text-overflow: ellipsis;
     white-space: nowrap;
 }
 
+.provider-group-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    min-width: 0;
+    padding-left: 22px;
+    padding-right: var(--space-1);
+}
+
 .provider-group-count {
+    flex: none;
     color: var(--color-text-muted);
     font-size: 0.75rem;
     white-space: nowrap;
@@ -2313,15 +2323,18 @@ button.list-row {
 }
 
 .provider-add-account-btn {
+    position: absolute;
+    top: var(--space-1);
+    right: var(--space-1);
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1);
+    gap: 3px;
     flex: none;
     min-height: 28px;
     padding: 0 var(--space-2);
     border: 1px solid var(--color-surface-border);
     border-radius: var(--radius-control);
-    background: transparent;
+    background: var(--color-surface);
     color: var(--color-text-muted);
     font-size: 0.75rem;
     font-weight: 600;

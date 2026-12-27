@@ -452,14 +452,14 @@ function ProviderPicker({ botId, isOpen, changeCount = 0, onOpenSetupChat, onPro
                                                             toggleProviderGroup(group.baseProvider);
                                                         }}
                                                     >
-                                                        <span className="provider-group-chevron" aria-hidden="true">
-                                                            <ChevronIcon />
-                                                        </span>
-                                                        <span className="provider-group-heading">
-                                                            <span className="provider-group-title-row">
-                                                                <span className="provider-group-title">{group.brandLabel}</span>
-                                                                <span className="provider-group-count">{accountCountLabel}</span>
+                                                        <span className="provider-group-top-row">
+                                                            <span className="provider-group-chevron" aria-hidden="true">
+                                                                <ChevronIcon />
                                                             </span>
+                                                            <span className="provider-group-title">{group.brandLabel}</span>
+                                                        </span>
+                                                        <span className="provider-group-meta">
+                                                            <span className="provider-group-count">{accountCountLabel}</span>
                                                             {activeSummary === undefined
                                                                 ? null
                                                                 : (
