@@ -21,17 +21,20 @@ import { Composer } from './Composer.tsx';
 import { DraftBubble } from './DraftBubble.tsx';
 import type { DraftAttachment } from './Composer.tsx';
 import { MessageItem } from './MessageItem.tsx';
-import { PopoverMenu, PopoverMenuSection } from './PopoverMenu.tsx';
+import { PopoverMenu, PopoverMenuItem, PopoverMenuSection } from './PopoverMenu.tsx';
 import { ProviderPicker } from './ProviderPicker.tsx';
 import { RoundButton } from './RoundButton.tsx';
 import { RenameField } from './RenameField.tsx';
 import { ThinkingBubble } from './ThinkingBubble.tsx';
 import { UsageStrip } from './UsageStrip.tsx';
+import { VoiceCallBar } from './VoiceCallBar.tsx';
+import { VoiceCallSheet, VoiceKeyModal } from './VoiceCallSheet.tsx';
 import { WebhookUrlNotice } from './WebhookUrlNotice.tsx';
 import { PersonCredentialsNotice } from './PersonCredentialsNotice.tsx';
-import { BackIcon, MoreIcon } from './icons.tsx';
+import { BackIcon, MoreIcon, PhoneIcon, SettingsIcon } from './icons.tsx';
 import type { MessageActions } from './MessageItem.tsx';
 import { useBackButton } from '../useBackButton.ts';
+import { useVoiceCall } from '../useVoiceCall.ts';
 
 // Within this many pixels of the top, the view asks for the page of older messages.
 const LOAD_OLDER_THRESHOLD_PX = 40;
@@ -108,6 +111,8 @@ interface ConversationViewProps {
     mentionNames?: string[] | undefined;
     // Reads the skills and CLI commands a message can start with, as /name.
     loadCommands?: (() => Promise<SlashCommandSummary[]>) | undefined;
+    // Opens the Voice call settings panel under Account.
+    onOpenVoiceSettings?: (() => void) | undefined;
 }
 
 // A message kept in place while older messages are added, and where it sat in the viewport.
@@ -180,6 +185,7 @@ function ConversationView({
     onHidePersonCredentials,
     mentionNames,
     loadCommands,
+    onOpenVoiceSettings,
 }: ConversationViewProps): ReactElement {
     const messageListRef = useRef<HTMLDivElement>(null);
     const previousBotIdRef = useRef<string | undefined>(undefined);
@@ -240,6 +246,16 @@ function ConversationView({
         setIsScreenWatched(true);
     }
     const botId = chatId ?? bot?.id;
+    const voiceCall = useVoiceCall({ botId, botName });
+    const handleVoiceCallAction = useCallback(() => {
+        if (voiceCall.isCallActive) {
+            voiceCall.setExpanded(true);
+
+            return;
+        }
+
+        void voiceCall.startCall();
+    }, [voiceCall]);
 
     // Older messages are added above the ones on screen. The anchor message is kept at the same
     // place on screen, so growth below it in the same render cannot move the view. Without an anchor,
@@ -533,9 +549,29 @@ function ConversationView({
                                             onClose={close}
                                         />
                                     )}
-                            {canReadAloud()
-                                ? (
-                                        <PopoverMenuSection title="Voice">
+                            <PopoverMenuSection title="Voice">
+                                {bot === undefined
+                                    ? null
+                                    : (
+                                            <PopoverMenuItem
+                                                label={voiceCall.isCallActive ? 'Open voice call' : 'Start voice call'}
+                                                icon={<PhoneIcon />}
+                                                close={close}
+                                                onSelect={handleVoiceCallAction}
+                                            />
+                                        )}
+                                {onOpenVoiceSettings === undefined
+                                    ? null
+                                    : (
+                                            <PopoverMenuItem
+                                                label="Voice call settings"
+                                                icon={<SettingsIcon />}
+                                                close={close}
+                                                onSelect={onOpenVoiceSettings}
+                                            />
+                                        )}
+                                {canReadAloud()
+                                    ? (
                                             <label className="auto-read-option">
                                                 <input
                                                     type="checkbox"
@@ -546,15 +582,33 @@ function ConversationView({
                                                 />
                                                 <span>Read replies aloud</span>
                                             </label>
-                                        </PopoverMenuSection>
-                                    )
-                                : null}
+                                        )
+                                    : null}
+                            </PopoverMenuSection>
                         </>
                     )}
                 </PopoverMenu>
             </header>
             {/* Notices and the Screen panel sit below the pill, so their title and Close stay clear of it. Empty when none show. */}
             <div className="conversation-top">
+                {bot !== undefined && voiceCall.isCallActive
+                    ? <VoiceCallBar bot={bot} call={voiceCall} />
+                    : null}
+                {voiceCall.errorText === undefined
+                    ? null
+                    : (
+                            <div className="voice-call-error-notice" role="alert">
+                                <span>{voiceCall.errorText}</span>
+                                <button
+                                    type="button"
+                                    className="voice-call-error-dismiss"
+                                    aria-label="Dismiss voice call error"
+                                    onClick={voiceCall.clearError}
+                                >
+                                    ×
+                                </button>
+                            </div>
+                        )}
                 {threadBar}
                 {onHideWebhookUrl === undefined
                     ? null
@@ -633,7 +687,23 @@ function ConversationView({
                 onSend={onSend}
                 onStop={onStop}
                 onAttach={onAttach}
+                onStartVoiceCall={bot === undefined ? undefined : handleVoiceCallAction}
+                isVoiceCallActive={voiceCall.isCallActive}
             />
+            {bot !== undefined && voiceCall.isCallActive && voiceCall.isExpanded
+                ? <VoiceCallSheet bot={bot} call={voiceCall} />
+                : null}
+            {voiceCall.isKeySetupOpen
+                ? (
+                        <VoiceKeyModal
+                            canManageKey={voiceCall.canManageKey}
+                            isSaving={voiceCall.isSavingKey}
+                            errorText={voiceCall.keySetupError}
+                            onSubmit={voiceCall.submitApiKeyAndCall}
+                            onClose={voiceCall.closeKeySetup}
+                        />
+                    )
+                : null}
             {bot === undefined || onOpenSetupChat === undefined
                 ? null
                 : (

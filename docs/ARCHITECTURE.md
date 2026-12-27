@@ -2203,3 +2203,14 @@ After a successful exit, the caller must use `getClaudeAuthStatus` to confirm
 sign-in. It returns only login state and the authentication method. These
 helpers do not read credential files or persist terminal output or codes.
 The setup conversation calls these helpers and exposes only fixed status messages.
+
+## Live voice calls
+
+Live voice calls use Google's Gemini Live API (`models/gemini-live-1` over `BidiGenerateContent` `v1beta`) through a server-side WebSocket proxy at `/api/voice/live` (`src/server/voice/`).
+
+- The Google AI Studio API key stays in `Vault` under `GEMINI_VOICE_API_KEY`, with automatic read fallback to `GEMINI_API_KEY`. It never goes to the browser, the agent user or server logs. `VoiceCallConfig` validates new keys before saving them through `PUT /api/voice/live/key`, which only the owner can call in a shared group.
+- `attachSessionSocket` in `src/server/desktop/attachVncProxy.ts` dispatches upgrade paths per HTTP server, so `/api/voice/live` coexists with `/api/desktop/vnc` and `/api/desktop/screencast` behind the same origin, session cookie and hub trust checks.
+- The browser captures microphone audio with a static `'self'` AudioWorklet (`/voice-call-worklet.js`, keeping the strict Content Security Policy intact), streams 16 kHz PCM16 binary frames to the server and plays back 24 kHz PCM16 binary frames with overlap-add speed control (`0.75x` to `2x`) and immediate barge-in interruption.
+- Because Gemini Live fixes `speechConfig` at session setup, switching voice (`Kore`, `Aoede`, `Leda` and others) or language mid-call opens a fresh upstream socket using `sessionResumption`. If Google rejects the resumed handle after a config change, `GeminiLiveSession` retries cleanly and replays only the spoken turns from the current call.
+- CloudBot never sends `MEMORY.md`, long-term memory or chat history to Google automatically. When the owner asks for memory, files or bot actions by voice, Gemini Live calls `ask_bot` or `check_bot_status` on the server (`VoiceCallBotBridge`), which forwards the request through `ChatService.sendOwnerMessage`. Existing rules, permission modes and `ApprovalGate` cards still apply and can never be approved by voice.
+

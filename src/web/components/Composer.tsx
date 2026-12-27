@@ -11,7 +11,7 @@ import { AttachmentTray } from './AttachmentTray.tsx';
 import { ComposerHighlight } from './ComposerHighlight.tsx';
 import { PillField } from './PillField.tsx';
 import { PopoverMenu, PopoverMenuItem } from './PopoverMenu.tsx';
-import { CameraIcon, FolderIcon, ImageIcon, MicIcon, PlusIcon, SendArrowIcon, WaveformIcon } from './icons.tsx';
+import { CameraIcon, FolderIcon, ImageIcon, MicIcon, PhoneIcon, PlusIcon, SendArrowIcon, WaveformIcon } from './icons.tsx';
 
 interface DraftAttachment {
     id: string;
@@ -42,6 +42,9 @@ interface ComposerProps {
     mentionNames?: string[] | undefined;
     // Reads the skills and commands the person can write as /name. It is read again each time the person starts the first one.
     loadCommands?: (() => Promise<SlashCommandSummary[]>) | undefined;
+    // Starts or focuses a live voice call with this bot. Omitted where voice calls are not offered.
+    onStartVoiceCall?: (() => void) | undefined;
+    isVoiceCallActive?: boolean | undefined;
 }
 
 const NO_HISTORY: string[] = [];
@@ -71,7 +74,7 @@ function readIsTouchKeyboard(): boolean {
     return typeof window.matchMedia === 'function' && window.matchMedia(TOUCH_KEYBOARD_QUERY).matches;
 }
 
-function Composer({ botName, draftKey, isRunning, attachments, isUploading, onSend, onStop, onAttach, onRemoveAttachment, onTypingChange, sentHistory = NO_HISTORY, canAttach = true, mentionNames = NO_NAMES, loadCommands }: ComposerProps): ReactElement {
+function Composer({ botName, draftKey, isRunning, attachments, isUploading, onSend, onStop, onAttach, onRemoveAttachment, onTypingChange, sentHistory = NO_HISTORY, canAttach = true, mentionNames = NO_NAMES, loadCommands, onStartVoiceCall, isVoiceCallActive = false }: ComposerProps): ReactElement {
     const [draft, setDraft] = useState(() => loadComposerDraft(draftKey));
     const [loadedDraftKey, setLoadedDraftKey] = useState(draftKey);
     const [isTouchKeyboard] = useState(readIsTouchKeyboard);
@@ -600,7 +603,7 @@ function Composer({ botName, draftKey, isRunning, attachments, isUploading, onSe
                             onKeyDown={handleKeyDown}
                         />
                     </div>
-                    {!hasMessageContent
+                    {!hasMessageContent && onStartVoiceCall === undefined
                         ? null
                         : (
                                 <button
@@ -624,18 +627,32 @@ function Composer({ botName, draftKey, isRunning, attachments, isUploading, onSe
                             </button>
                         )
                     : !hasMessageContent
-                            ? (
-                                    <button
-                                        type="button"
-                                        className={voice.isListening ? 'send-button is-listening' : 'send-button'}
-                                        aria-label="Voice input"
-                                        aria-pressed={voice.isListening}
-                                        disabled={voice.isTranscribing}
-                                        onClick={voice.toggle}
-                                    >
-                                        <WaveformIcon />
-                                    </button>
-                                )
+                            ? onStartVoiceCall !== undefined
+                                ? (
+                                        <button
+                                            type="button"
+                                            className={isVoiceCallActive ? 'send-button is-voice-call-active' : 'send-button'}
+                                            aria-label={isVoiceCallActive ? 'Open voice call' : 'Start voice call'}
+                                            onClick={() => {
+                                                stopListening();
+                                                onStartVoiceCall();
+                                            }}
+                                        >
+                                            {isVoiceCallActive ? <WaveformIcon /> : <PhoneIcon />}
+                                        </button>
+                                    )
+                                : (
+                                        <button
+                                            type="button"
+                                            className={voice.isListening ? 'send-button is-listening' : 'send-button'}
+                                            aria-label="Voice input"
+                                            aria-pressed={voice.isListening}
+                                            disabled={voice.isTranscribing}
+                                            onClick={voice.toggle}
+                                        >
+                                            <WaveformIcon />
+                                        </button>
+                                    )
                             : (
                                     <button type="button" className="send-button" aria-label="Send" disabled={!canSend} onClick={sendDraft}>
                                         <SendArrowIcon />
