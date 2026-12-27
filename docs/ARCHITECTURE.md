@@ -900,7 +900,8 @@ The proxy forwards only three kinds of address: git smart HTTP for `github.com`,
 constants, so a request path cannot pick another host. It replaces any `Authorization` header with the
 token, as Basic auth for git and as Bearer for the API. Redirects are not followed.
 
-Reads pass without a card: clones, fetches, GET requests and GraphQL queries. A push (`POST` to
+Reads pass without a card: clones, fetches, GET requests and GraphQL queries. So does the lone flush
+packet git posts to `git-receive-pack` before a push over 1 MiB, which changes nothing. A push (`POST` to
 `git-receive-pack`), a REST `POST`, `PUT`, `PATCH` or `DELETE`, and a GraphQL mutation wait for the
 owner in the chat. The card names the change. A push lists each ref as "create", "update" (with the old
 and new short hashes, since a force push cannot be told apart) or "delete", read from the ref commands at
