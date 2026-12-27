@@ -231,7 +231,29 @@ print_owner_access() {
     echo "On a new install, open it now to choose the owner password. The first person to open it becomes the owner."
 }
 
+# Temporary: shows why the CI install fails as annotations, readable without the job log.
+ci_report() {
+    local code=$?
+    if [ "$code" -eq 0 ]; then
+        return
+    fi
+    annotate() {
+        local body
+        body="$(tail -n 25 | sed -E 's/(password: ).*/\1[redacted]/; s/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+        printf '::error title=%s::%s\n' "$1" "$body" >&2
+    }
+    sleep 1
+    annotate install-stderr < /tmp/cloudbot-install.err
+    compose ps -a 2>&1 | annotate containers
+    compose logs --no-color hub 2>&1 | annotate hub
+    compose logs --no-color docker-guard docker-proxy caddy 2>&1 | annotate support
+}
+
 main() {
+    if [ "$SKIP_CLONE" = "1" ]; then
+        exec 2> >(tee /tmp/cloudbot-install.err >&2)
+        trap ci_report EXIT
+    fi
     require_root
     check_os
     install_base_packages
