@@ -246,6 +246,7 @@ ci_report() {
     annotate install-stderr < /tmp/cloudbot-install.err
     compose ps -a 2>&1 | annotate containers
     compose logs --no-color hub 2>&1 | annotate hub
+    { ss -H -ltnup '( sport = :443 or sport = :80 )'; docker ps --format '{{.Names}} {{.Ports}}'; } 2>&1 | annotate ports
     compose logs --no-color docker-guard docker-proxy caddy 2>&1 | annotate support
 }
 

@@ -651,7 +651,8 @@ function App(): ReactElement {
         address.searchParams.delete('message');
         address.searchParams.delete('apps');
         address.searchParams.delete('app');
-        window.history.replaceState(null, '', address);
+        // Keep history.state intact so back-button layers stored there are not wiped out.
+        window.history.replaceState(window.history.state, '', address);
     }, [selectedBotId, selectedChannelId]);
 
     useEffect(() => {
