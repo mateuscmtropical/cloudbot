@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { CSSProperties, ReactElement, SyntheticEvent } from 'react';
 
 import { MAX_ACCOUNT_LABEL_LENGTH, buildAccountAppName } from '../../shared/connectedApps.ts';
@@ -26,7 +26,7 @@ import { Field } from './Field.tsx';
 import { ListGroup } from './ListGroup.tsx';
 import { ListRow } from './ListRow.tsx';
 import { PanelHeader } from './PanelHeader.tsx';
-import { FilterIcon, PlusIcon, SearchIcon } from './icons.tsx';
+import { ChevronIcon, FilterIcon, PlusIcon, SearchIcon } from './icons.tsx';
 import { PillField } from './PillField.tsx';
 
 interface ConnectAppsPanelProps {
@@ -253,6 +253,8 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
     const [renamingAppId, setRenamingAppId] = useState<string | undefined>(undefined);
     const [renameDraft, setRenameDraft] = useState('');
     const [isSavingRename, setIsSavingRename] = useState(false);
+    const [expandedCatalogApps, setExpandedCatalogApps] = useState<string[]>([]);
+    const idPrefix = useId();
     // The name of the app whose sign-in window is open, and what the window held back from this one.
     const [signInLabel, setSignInLabel] = useState<string | undefined>(undefined);
     const [returnNotice, setReturnNotice] = useState<string | undefined>(undefined);
@@ -587,6 +589,14 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
         setSearchQuery('');
     }
 
+    function toggleCatalogApp(serverName: string): void {
+        setExpandedCatalogApps(currentExpanded => (
+            currentExpanded.includes(serverName)
+                ? currentExpanded.filter(item => item !== serverName)
+                : [...currentExpanded, serverName]
+        ));
+    }
+
     return (
         <section aria-label="Connect apps" className="connect-apps-panel">
             <PanelHeader className="connect-apps-header" closeLabel="Close connect apps" onClose={onClose} title="Connect apps">
@@ -694,14 +704,30 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
                                             const isAddingHere = addingCatalogServer === catalogApp.serverName;
 
                                             if (showsAccountList) {
+                                                const isExpanded = expandedCatalogApps.includes(catalogApp.serverName);
+                                                const panelId = `${idPrefix}-app-${catalogApp.serverName}`;
+
                                                 return (
                                                     <div key={catalogApp.serverName} className="connect-app-card is-connected">
                                                         <div className="connect-app-card-head">
-                                                            <AppIcon app={catalogApp} />
-                                                            <div className="connect-app-card-copy">
-                                                                <span className="connect-app-card-title">{catalogApp.displayName}</span>
-                                                                <span className={needsAttention ? 'connect-app-card-description is-attention' : 'connect-app-card-description'}>{description}</span>
-                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                className="connect-app-card-toggle"
+                                                                aria-expanded={isExpanded}
+                                                                aria-controls={panelId}
+                                                                onClick={() => {
+                                                                    toggleCatalogApp(catalogApp.serverName);
+                                                                }}
+                                                            >
+                                                                <span className="connect-app-chevron" aria-hidden="true">
+                                                                    <ChevronIcon />
+                                                                </span>
+                                                                <AppIcon app={catalogApp} />
+                                                                <span className="connect-app-card-copy">
+                                                                    <span className="connect-app-card-title">{catalogApp.displayName}</span>
+                                                                    <span className={needsAttention ? 'connect-app-card-description is-attention' : 'connect-app-card-description'}>{description}</span>
+                                                                </span>
+                                                            </button>
                                                             <button
                                                                 type="button"
                                                                 className="connect-app-add-btn"
@@ -759,89 +785,93 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
                                                                     </form>
                                                                 )
                                                             : null}
-                                                        <div className="connect-app-accounts">
-                                                            {cardConnections.map((connection, index) => {
-                                                                const accountTitle = connection.accountLabel ?? 'Default';
-                                                                const isRenaming = renamingAppId === connection.id;
-                                                                const isRemoving = removingIds.includes(connection.id);
-                                                                const removeLabel = removeAriaLabel(catalogApp.displayName, connection, cardConnections.length, index);
+                                                        {isExpanded
+                                                            ? (
+                                                                    <div id={panelId} className="connect-app-accounts">
+                                                                        {cardConnections.map((connection, index) => {
+                                                                            const accountTitle = connection.accountLabel ?? 'Default';
+                                                                            const isRenaming = renamingAppId === connection.id;
+                                                                            const isRemoving = removingIds.includes(connection.id);
+                                                                            const removeLabel = removeAriaLabel(catalogApp.displayName, connection, cardConnections.length, index);
 
-                                                                return (
-                                                                    <div key={connection.id} className="connect-app-account-row">
-                                                                        {isRenaming
-                                                                            ? (
-                                                                                    <form
-                                                                                        className="connect-app-inline-form"
-                                                                                        onSubmit={(event) => {
-                                                                                            void handleRenameSubmit(event, connection);
-                                                                                        }}
-                                                                                    >
-                                                                                        <input
-                                                                                            type="text"
-                                                                                            className="connect-app-inline-input"
-                                                                                            aria-label={`Rename ${catalogApp.displayName} account`}
-                                                                                            placeholder="Account name"
-                                                                                            maxLength={MAX_ACCOUNT_LABEL_LENGTH}
-                                                                                            value={renameDraft}
-                                                                                            onChange={(event) => {
-                                                                                                setRenameDraft(event.currentTarget.value);
-                                                                                            }}
-                                                                                        />
-                                                                                        <div className="connect-app-inline-actions">
-                                                                                            <button type="submit" className="connect-app-connect-btn" disabled={isSavingRename}>
-                                                                                                {isSavingRename ? 'Saving...' : 'Save'}
-                                                                                            </button>
-                                                                                            <button
-                                                                                                type="button"
-                                                                                                className="connect-app-quiet-btn"
-                                                                                                onClick={() => {
-                                                                                                    setRenamingAppId(undefined);
-                                                                                                    setRenameDraft('');
-                                                                                                }}
-                                                                                            >
-                                                                                                Cancel
-                                                                                            </button>
-                                                                                        </div>
-                                                                                    </form>
-                                                                                )
-                                                                            : (
-                                                                                    <>
-                                                                                        <div className="connect-app-account-copy">
-                                                                                            <span className="connect-app-account-name">{accountTitle}</span>
-                                                                                            {connection.status === 'connected'
-                                                                                                ? null
-                                                                                                : <span className="connect-app-account-status is-attention">{getStatusLabel(connection.status)}</span>}
-                                                                                        </div>
-                                                                                        <div className="connect-app-account-actions">
-                                                                                            <button
-                                                                                                type="button"
-                                                                                                className="connect-app-quiet-btn"
-                                                                                                aria-label={`Rename ${catalogApp.displayName} ${accountTitle}`}
-                                                                                                onClick={() => {
-                                                                                                    setRenamingAppId(connection.id);
-                                                                                                    setRenameDraft(connection.accountLabel ?? '');
-                                                                                                }}
-                                                                                            >
-                                                                                                Rename
-                                                                                            </button>
-                                                                                            <button
-                                                                                                type="button"
-                                                                                                className="connect-app-remove-btn"
-                                                                                                disabled={isRemoving}
-                                                                                                aria-label={removeLabel}
-                                                                                                onClick={() => {
-                                                                                                    handleRemove([connection.id]);
-                                                                                                }}
-                                                                                            >
-                                                                                                Remove
-                                                                                            </button>
-                                                                                        </div>
-                                                                                    </>
-                                                                                )}
+                                                                            return (
+                                                                                <div key={connection.id} className="connect-app-account-row">
+                                                                                    {isRenaming
+                                                                                        ? (
+                                                                                                <form
+                                                                                                    className="connect-app-inline-form"
+                                                                                                    onSubmit={(event) => {
+                                                                                                        void handleRenameSubmit(event, connection);
+                                                                                                    }}
+                                                                                                >
+                                                                                                    <input
+                                                                                                        type="text"
+                                                                                                        className="connect-app-inline-input"
+                                                                                                        aria-label={`Rename ${catalogApp.displayName} account`}
+                                                                                                        placeholder="Account name"
+                                                                                                        maxLength={MAX_ACCOUNT_LABEL_LENGTH}
+                                                                                                        value={renameDraft}
+                                                                                                        onChange={(event) => {
+                                                                                                            setRenameDraft(event.currentTarget.value);
+                                                                                                        }}
+                                                                                                    />
+                                                                                                    <div className="connect-app-inline-actions">
+                                                                                                        <button type="submit" className="connect-app-connect-btn" disabled={isSavingRename}>
+                                                                                                            {isSavingRename ? 'Saving...' : 'Save'}
+                                                                                                        </button>
+                                                                                                        <button
+                                                                                                            type="button"
+                                                                                                            className="connect-app-quiet-btn"
+                                                                                                            onClick={() => {
+                                                                                                                setRenamingAppId(undefined);
+                                                                                                                setRenameDraft('');
+                                                                                                            }}
+                                                                                                        >
+                                                                                                            Cancel
+                                                                                                        </button>
+                                                                                                    </div>
+                                                                                                </form>
+                                                                                            )
+                                                                                        : (
+                                                                                                <>
+                                                                                                    <div className="connect-app-account-copy">
+                                                                                                        <span className="connect-app-account-name">{accountTitle}</span>
+                                                                                                        {connection.status === 'connected'
+                                                                                                            ? null
+                                                                                                            : <span className="connect-app-account-status is-attention">{getStatusLabel(connection.status)}</span>}
+                                                                                                    </div>
+                                                                                                    <div className="connect-app-account-actions">
+                                                                                                        <button
+                                                                                                            type="button"
+                                                                                                            className="connect-app-quiet-btn"
+                                                                                                            aria-label={`Rename ${catalogApp.displayName} ${accountTitle}`}
+                                                                                                            onClick={() => {
+                                                                                                                setRenamingAppId(connection.id);
+                                                                                                                setRenameDraft(connection.accountLabel ?? '');
+                                                                                                            }}
+                                                                                                        >
+                                                                                                            Rename
+                                                                                                        </button>
+                                                                                                        <button
+                                                                                                            type="button"
+                                                                                                            className="connect-app-remove-btn"
+                                                                                                            disabled={isRemoving}
+                                                                                                            aria-label={removeLabel}
+                                                                                                            onClick={() => {
+                                                                                                                handleRemove([connection.id]);
+                                                                                                            }}
+                                                                                                        >
+                                                                                                            Remove
+                                                                                                        </button>
+                                                                                                    </div>
+                                                                                                </>
+                                                                                            )}
+                                                                                </div>
+                                                                            );
+                                                                        })}
                                                                     </div>
-                                                                );
-                                                            })}
-                                                        </div>
+                                                                )
+                                                            : null}
                                                     </div>
                                                 );
                                             }

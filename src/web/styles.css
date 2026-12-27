@@ -772,13 +772,64 @@ svg {
 
 .connect-app-card-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-3);
+    gap: var(--space-2);
     min-width: 0;
 }
 
-.connect-app-card-head .connect-app-card-copy {
+.connect-app-card-toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex: 1 1 200px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--space-2);
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.connect-app-card-head .connect-app-add-btn {
+    margin-left: auto;
+}
+
+.connect-app-card-toggle:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.connect-app-card-toggle .connect-app-card-copy {
     flex: 1;
+}
+
+.connect-app-chevron {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    color: var(--color-text-muted);
+    transition: transform 150ms ease-out;
+}
+
+.connect-app-chevron svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2;
+}
+
+.connect-app-card-toggle[aria-expanded='true'] .connect-app-chevron {
+    transform: rotate(90deg);
+    color: var(--color-text);
 }
 
 .connect-app-add-btn {
@@ -1126,6 +1177,14 @@ svg {
     .connect-app-card.is-connected .connect-app-card-description {
         display: block;
         font-size: 0.8125rem;
+    }
+
+    .connect-app-card-head {
+        flex-wrap: nowrap;
+    }
+
+    .connect-app-card-toggle {
+        flex: 1 1 auto;
     }
 }
 
@@ -2123,15 +2182,76 @@ button.list-row {
     background: var(--color-surface);
 }
 
+.provider-group.is-active {
+    border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-surface-border));
+}
+
 .provider-group-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: var(--space-1);
+}
+
+.provider-group-toggle {
+    display: flex;
+    align-items: center;
     gap: var(--space-2);
-    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+    flex: 1;
+    min-width: 0;
+    min-height: 36px;
+    padding: var(--space-1);
+    border: 0;
+    border-radius: var(--space-2);
+    background: transparent;
+    color: var(--color-text);
+    text-align: left;
+    cursor: pointer;
+}
+
+.provider-group-toggle:hover {
+    background: var(--color-hover);
+}
+
+.provider-group-toggle:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.provider-group-chevron {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--color-text-muted);
+    transition: transform 150ms ease-out;
+}
+
+.provider-group-chevron svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2;
+}
+
+.provider-group-toggle[aria-expanded='true'] .provider-group-chevron {
+    transform: rotate(90deg);
+    color: var(--color-text);
 }
 
 .provider-group-heading {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+}
+
+.provider-group-title-row {
     display: flex;
     align-items: baseline;
     gap: var(--space-2);
@@ -2142,11 +2262,54 @@ button.list-row {
     font-size: 0.875rem;
     font-weight: 600;
     color: var(--color-text);
+    white-space: nowrap;
 }
 
 .provider-group-count {
     color: var(--color-text-muted);
     font-size: 0.75rem;
+    white-space: nowrap;
+}
+
+.provider-group-active {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    color: color-mix(in srgb, var(--color-accent) 42%, var(--color-text));
+    font-size: 0.75rem;
+    font-weight: 500;
+}
+
+.provider-active-dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--color-accent);
+}
+
+.provider-group-active-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+}
+
+.provider-account-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-top: var(--space-1);
+    border-top: 1px solid var(--color-surface-border);
 }
 
 .provider-add-account-btn {
@@ -2179,12 +2342,6 @@ button.list-row {
 .provider-add-account-btn:hover {
     background: var(--color-hover);
     color: var(--color-text);
-}
-
-.provider-account-list {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
 }
 
 .provider-account {
@@ -3575,7 +3732,9 @@ button.list-row {
         animation: none;
     }
 
-    .pull-indicator {
+    .pull-indicator,
+    .provider-group-chevron,
+    .connect-app-chevron {
         transition: none;
     }
 

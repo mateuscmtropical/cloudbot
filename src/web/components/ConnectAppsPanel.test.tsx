@@ -51,6 +51,16 @@ function createSignInWindow(): FakeSignInWindow {
     return { location: { href: '' }, closed: true, close: vi.fn() };
 }
 
+async function expandConnectedApp(displayName: string): Promise<HTMLElement> {
+    const toggle = await screen.findByRole('button', { name: new RegExp(`^${displayName}\\b`) });
+
+    if (toggle.getAttribute('aria-expanded') !== 'true') {
+        fireEvent.click(toggle);
+    }
+
+    return toggle;
+}
+
 const openWindow = vi.fn<() => Window | null>();
 const NOTION_SIGN_IN = { status: 'redirect', authorizationUrl: 'https://mcp.notion.com/authorize?state=s1' } as const;
 
@@ -548,6 +558,7 @@ describe('ConnectAppsPanel', () => {
             .toBeTruthy();
         expect(screen.queryByText('Finish signing in to Notion in the other window.'))
             .toBeNull();
+        await expandConnectedApp('Notion');
         expect(await screen.findByRole('button', { name: 'Remove Notion' }))
             .toBeTruthy();
     });
@@ -692,6 +703,7 @@ describe('ConnectAppsPanel', () => {
         expect(screen.getByRole('button', { name: 'Connect Google Drive' }))
             .toBeTruthy();
 
+        await expandConnectedApp('Gmail');
         fireEvent.click(screen.getByRole('button', { name: 'Remove Gmail' }));
 
         expect(await screen.findByRole('button', { name: 'Connect Gmail' }))
@@ -832,6 +844,7 @@ describe('ConnectAppsPanel', () => {
             .mockResolvedValue(undefined);
 
         render(<ConnectAppsPanel selectedBotId="bot-1" onClose={() => {}} />);
+        await expandConnectedApp('GitHub');
         fireEvent.click(await screen.findByRole('button', { name: 'Remove GitHub' }));
 
         expect(await screen.findByRole('button', { name: 'Connect GitHub' }))
@@ -981,6 +994,7 @@ describe('ConnectAppsPanel', () => {
             .toBeTruthy();
         expect(screen.getByText('Could not connect.'))
             .toBeTruthy();
+        await expandConnectedApp('Linear');
         expect(screen.getByRole('button', { name: 'Remove Linear' }))
             .toBeTruthy();
         expect(screen.getByRole('button', { name: 'Connect Notion' }))
@@ -1002,6 +1016,7 @@ describe('ConnectAppsPanel', () => {
             .mockResolvedValue(undefined);
 
         render(<ConnectAppsPanel selectedBotId="bot-1" onClose={() => {}} />);
+        await expandConnectedApp('Linear');
         fireEvent.click(await screen.findByRole('button', { name: 'Remove Linear' }));
 
         await waitFor(() => {
@@ -1067,6 +1082,25 @@ describe('ConnectAppsPanel', () => {
 
         expect(await screen.findByText('2 accounts'))
             .toBeTruthy();
+
+        // Connected multi-account card starts collapsed and "+ Account" does not expand it.
+        const colabToggle = screen.getByRole('button', { name: /Google Colab 2 accounts/ });
+
+        expect(colabToggle.getAttribute('aria-expanded'))
+            .toBe('false');
+        expect(screen.queryByRole('button', { name: 'Remove Google Colab (Personal)' }))
+            .toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Add account for Google Colab' }));
+        expect(colabToggle.getAttribute('aria-expanded'))
+            .toBe('false');
+        expect(screen.getByLabelText('New Google Colab account name'))
+            .toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+        fireEvent.click(colabToggle);
+        expect(colabToggle.getAttribute('aria-expanded'))
+            .toBe('true');
         expect(screen.getByRole('button', { name: 'Remove Google Colab (Personal)' }).className)
             .toContain('connect-app-remove-btn');
         expect(screen.getByRole('button', { name: 'Remove Google Colab (Work)' }))
