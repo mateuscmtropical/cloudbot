@@ -22,7 +22,7 @@ import type { AcpToolCall } from './reviewAcpCall.ts';
 import { childPath } from '../childEnvironment.ts';
 import { readCliCommands, readCommandName } from '../providers/cliCommands.ts';
 import type { ProviderModelCatalog, ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
-import type { ProviderId } from '../providers/providerIds.ts';
+import type { ProviderAccountId } from '../providers/providerAccounts.ts';
 
 interface AcpEngineOptions {
     // The name the chat shows, such as Gemini.
@@ -43,8 +43,8 @@ interface AcpEngineOptions {
     // How the agent takes a message while its prompt runs, for one that does not say so when it starts. Unset and not said means
     // that it takes none, so the messages wait and run together in the next turn.
     midTurnMethod?: AcpMidTurnMethod | undefined;
-    // The provider whose catalog this agent reports after creating or loading a session.
-    provider?: ProviderId | undefined;
+    // The provider account whose catalog this agent reports after creating or loading a session.
+    provider?: ProviderAccountId | undefined;
     modelCatalogs?: ProviderModelCatalogs | undefined;
     // Some agents need an authenticate call with their cached sign-in before a session, such as cursor_login.
     authMethodId?: string | undefined;

@@ -1,10 +1,10 @@
-import type { ProviderId } from './providerIds.ts';
+import type { ProviderAccountId } from './providerAccounts.ts';
 
 // A check of the sign-ins can take a minute, since each provider is asked through its own CLI. The answer is kept this long.
 const CONNECTED_FRESH_MS = 20_000;
 
 interface ConnectedCheck {
-    connected: ProviderId[];
+    connected: ProviderAccountId[];
     checkedAt: number;
     // The sign-ins changed since this check when this number is behind.
     version: number;
@@ -16,24 +16,24 @@ class ConnectedProviders {
     private runningCheck: Promise<ConnectedCheck> | undefined;
 
     constructor(
-        private readonly askProviders: () => Promise<ProviderId[]>,
+        private readonly askProviders: () => Promise<ProviderAccountId[]>,
         private readonly readVersion: () => number = () => 0,
     ) {}
 
     // The providers the last finished check saw, or undefined before the first one.
-    last(): ProviderId[] | undefined {
+    last(): ProviderAccountId[] | undefined {
         return this.lastCheck?.version === this.readVersion() ? this.lastCheck.connected : undefined;
     }
 
     // Asks the providers now. A check already running is shared.
-    check(): Promise<ProviderId[]> {
+    check(): Promise<ProviderAccountId[]> {
         return this.startCheck()
             .then(check => check.version === this.readVersion() ? check.connected : this.check());
     }
 
     // The last answer is used at once, and an old one is checked again in the background. Only the first call, and the first
     // after a sign-in changed, waits for the CLIs. A check that was running during the change does not count.
-    async read(): Promise<ProviderId[]> {
+    async read(): Promise<ProviderAccountId[]> {
         const version = this.readVersion();
 
         if (this.lastCheck === undefined || this.lastCheck.version !== version) {

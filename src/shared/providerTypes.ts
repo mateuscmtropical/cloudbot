@@ -1,8 +1,14 @@
 import type { PermissionMode } from './permissionModes.ts';
 
-// One AI provider the server can run, and whether the owner connected it.
+// One AI provider account the server can run, and whether the owner connected it.
 interface ProviderChoiceSummary {
     id: string;
+    // The base provider id (such as "claude" or "gemini"). Defaults to id for primary accounts.
+    baseProvider?: string | undefined;
+    // The owner-chosen account label (such as "Personal" or "Work"), when set.
+    accountLabel?: string | undefined;
+    // True for an additional account created alongside the provider's primary connection.
+    isAdditionalAccount?: boolean | undefined;
     label: string;
     isConnected: boolean;
 }
@@ -17,9 +23,11 @@ interface LiveRuntimeSummary {
     note: string;
 }
 
-// The provider a bot runs on.
+// The provider account a bot runs on.
 interface BotProviderSummary {
     provider: string;
+    baseProvider?: string | undefined;
+    accountLabel?: string | undefined;
     label: string;
     // The model of the chat, or null for the default model of the provider.
     model: string | null;
@@ -84,10 +92,12 @@ interface ProviderUsageWindow {
     resetsText: string | null;
 }
 
-// The plan usage of one connected provider.
+// The plan usage of one connected provider account.
 interface ProviderUsageSummary {
     isDisconnected?: boolean;
     provider: string;
+    baseProvider?: string | undefined;
+    accountLabel?: string | undefined;
     label: string;
     // Short name of the model really running now (or the saved choice before the first turn), when known.
     activeModel?: string | null | undefined;
@@ -101,6 +111,7 @@ interface ProviderUsageSummary {
 // The bot where the owner connects a provider. Its chat shows the sign-in.
 interface ProviderConnectResponse {
     botId: string;
+    accountId?: string | undefined;
 }
 
 export type { BotProviderSummary, LiveRuntimeSummary, ProviderChoiceSummary, ProviderConnectResponse, ProviderModelOptionSummary, ProviderUsageSummary, ProviderUsageWindow, SlashCommandSummary, WorkKindSummary };

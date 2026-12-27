@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { BotProviderSummary, ProviderChoiceSummary } from '../../shared/providerTypes.ts';
-import { disconnectProvider, getBotProvider, getProviderUsage, getWorkSettings, listProviders, savePermissionMode, saveProviderModel, startProviderConnect, switchBotProvider } from '../apiClient.ts';
+import { disconnectProvider, getBotProvider, getProviderUsage, getWorkSettings, listProviders, renameProviderAccount, savePermissionMode, saveProviderModel, startProviderConnect, switchBotProvider } from '../apiClient.ts';
 import { ProviderPicker } from './ProviderPicker.tsx';
 
 vi.mock('../apiClient.ts', () => ({
@@ -12,6 +12,7 @@ vi.mock('../apiClient.ts', () => ({
     getWorkSettings: vi.fn(),
     getProviderUsage: vi.fn(),
     listProviders: vi.fn(),
+    renameProviderAccount: vi.fn(),
     startProviderConnect: vi.fn(),
     switchBotProvider: vi.fn(),
     saveProviderModel: vi.fn(),
@@ -59,7 +60,7 @@ describe('ProviderPicker', () => {
         vi.resetAllMocks();
     });
 
-    it('requires confirmation and offers reconnect for the active chat', async () => {
+    it('requires confirmation inside the manage tray and offers reconnect for the active chat', async () => {
         const confirm = vi.fn<() => boolean>()
             .mockReturnValueOnce(false)
             .mockReturnValueOnce(true);
@@ -68,7 +69,11 @@ describe('ProviderPicker', () => {
         vi.mocked(disconnectProvider)
             .mockResolvedValue({ ok: true });
         renderPicker();
+        fireEvent.click(await screen.findByRole('button', { name: 'Manage Claude' }));
         const button = await screen.findByRole('button', { name: 'Disconnect Claude' });
+
+        expect(button.className)
+            .toContain('provider-disconnect-btn');
 
         fireEvent.click(button);
         expect(disconnectProvider)
@@ -89,7 +94,7 @@ describe('ProviderPicker', () => {
 
         const current = await screen.findByRole('button', { pressed: true });
 
-        expect(current.textContent)
+        expect(current.getAttribute('aria-label'))
             .toContain('Claude');
         expect(current.textContent)
             .toContain('sonnet');
@@ -236,22 +241,98 @@ describe('ProviderPicker', () => {
             .toBeTruthy();
     });
 
-    it('connects from anywhere on the row of a provider', async () => {
+    it('renders available providers with an outlined Connect button and no radio circle', async () => {
         vi.mocked(startProviderConnect)
             .mockResolvedValue({ botId: 'setup-bot' });
 
         renderPicker();
 
-        const row = await screen.findByRole('button', { name: 'Connect ChatGPT' });
+        const availableGroup = await screen.findByRole('group', { name: 'Available to connect' });
+        const connectButton = within(availableGroup)
+            .getByRole('button', { name: 'Connect ChatGPT' });
 
-        expect(row.className)
-            .toBe('provider-row');
+        expect(connectButton.className)
+            .toContain('provider-connect-btn');
+        expect(availableGroup.querySelector('.provider-radio'))
+            .toBeNull();
 
-        fireEvent.click(within(row)
-            .getByText('ChatGPT'));
+        fireEvent.click(connectButton);
 
         expect(startProviderConnect)
             .toHaveBeenCalledWith('chatgpt');
+    });
+
+    it('groups multiple accounts under one provider, switches, renames, adds and disconnects one account', async () => {
+        const multiProviders: ProviderChoiceSummary[] = [
+            { id: 'claude', baseProvider: 'claude', accountLabel: 'Personal', label: 'Claude (Personal)', isConnected: true },
+            { id: 'claude--work', baseProvider: 'claude', accountLabel: 'Work', isAdditionalAccount: true, label: 'Claude (Work)', isConnected: true },
+            { id: 'chatgpt', baseProvider: 'chatgpt', label: 'ChatGPT', isConnected: false },
+        ];
+        const confirm = vi.fn<() => boolean>()
+            .mockReturnValue(true);
+
+        vi.stubGlobal('confirm', confirm);
+        vi.mocked(listProviders)
+            .mockResolvedValue(multiProviders);
+        vi.mocked(getBotProvider)
+            .mockResolvedValue({ ...CLAUDE_SUMMARY, accountLabel: 'Personal', label: 'Claude (Personal)' });
+        vi.mocked(switchBotProvider)
+            .mockResolvedValue({ ...CLAUDE_SUMMARY, provider: 'claude--work', baseProvider: 'claude', accountLabel: 'Work', label: 'Claude (Work)', model: null });
+        vi.mocked(renameProviderAccount)
+            .mockResolvedValue({ id: 'claude--work', baseProvider: 'claude', accountLabel: 'Team', isAdditionalAccount: true, label: 'Claude (Team)', isConnected: true });
+        vi.mocked(startProviderConnect)
+            .mockResolvedValue({ botId: 'setup-bot', accountId: 'claude--lab' });
+        vi.mocked(disconnectProvider)
+            .mockResolvedValue({ ok: true });
+
+        const onOpenSetupChat = vi.fn();
+
+        renderPicker(onOpenSetupChat);
+
+        expect(await screen.findByText('2 accounts'))
+            .toBeTruthy();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Claude (Work)' }));
+        await waitFor(() => {
+            expect(switchBotProvider)
+                .toHaveBeenCalledWith('bot-1', 'claude--work');
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: 'Manage Claude (Work)' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Rename Claude (Work)' }));
+        fireEvent.change(screen.getByLabelText('Account name for Claude (Work)'), { target: { value: 'Team' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => {
+            expect(renameProviderAccount)
+                .toHaveBeenCalledWith('claude--work', 'Team');
+        });
+        expect(await screen.findByRole('button', { name: 'Claude (Team)' }))
+            .toBeTruthy();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Add account for Claude' }));
+        fireEvent.change(screen.getByLabelText('New Claude account name'), { target: { value: 'Lab' } });
+        fireEvent.click(within(screen.getByRole('group', { name: 'Connected providers' }))
+            .getByRole('button', { name: 'Connect' }));
+
+        await waitFor(() => {
+            expect(startProviderConnect)
+                .toHaveBeenCalledWith('claude', { addAccount: true, accountLabel: 'Lab' });
+        });
+        expect(onOpenSetupChat)
+            .toHaveBeenCalledWith('setup-bot');
+
+        vi.mocked(listProviders)
+            .mockResolvedValue([multiProviders[0]!, multiProviders[2]!]);
+        fireEvent.click(screen.getByRole('button', { name: 'Disconnect Claude (Team)' }));
+        await waitFor(() => {
+            expect(disconnectProvider)
+                .toHaveBeenCalledWith('claude--work');
+        });
+        expect(screen.queryByRole('button', { name: 'Claude (Team)' }))
+            .toBeNull();
+        expect(screen.getByRole('button', { name: 'Claude (Personal)' }))
+            .toBeTruthy();
     });
 
     it('marks the old provider again when the change is refused', async () => {

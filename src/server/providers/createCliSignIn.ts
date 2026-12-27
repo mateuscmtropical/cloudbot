@@ -3,10 +3,10 @@ import type { ChildProcess } from 'node:child_process';
 
 import type { SignalAction, SpawnFunction } from '../agent/ClaudeCliEngine.ts';
 import type { DeviceSignInLink, DeviceSignInResult, DeviceSignInSession, ProviderSignIn } from '../setup/SetupConversation.ts';
-import type { ProviderId } from './providerIds.ts';
+import type { ProviderAccountId } from './providerAccounts.ts';
 
 interface CliSignInOptions {
-    id: Exclude<ProviderId, 'claude'>;
+    id: ProviderAccountId;
     label: string;
     site: string;
     // The command and arguments that start the sign-in, such as the provider wrapper with `login`.

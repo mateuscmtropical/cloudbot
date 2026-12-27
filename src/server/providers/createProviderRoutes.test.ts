@@ -545,6 +545,104 @@ describe('provider routes', () => {
         expect(dependencies.offerProviders)
             .toHaveBeenCalledWith('claude');
     });
+
+    it('supports listing, adding, switching, renaming and disconnecting multiple accounts of one provider', async () => {
+        const { request, dependencies } = createTestApp(['claude']);
+        const headers = { 'Content-Type': 'application/json' };
+        let currentConnected = ['claude', 'claude--work'];
+        let workLabel = 'Work';
+
+        dependencies.connected = () => Promise.resolve(currentConnected);
+        dependencies.listAccounts = () => Promise.resolve([
+            { id: 'claude', baseProvider: 'claude', label: 'Claude (Personal)', accountLabel: 'Personal', isAdditionalAccount: false },
+            { id: 'claude--work', baseProvider: 'claude', label: `Claude (${workLabel})`, accountLabel: workLabel, isAdditionalAccount: true },
+            { id: 'chatgpt', baseProvider: 'chatgpt', label: 'ChatGPT', isAdditionalAccount: false },
+        ]);
+        dependencies.renameAccount = (accountId, label) => {
+            if (accountId !== 'claude--work') {
+                return Promise.resolve(undefined);
+            }
+
+            workLabel = label;
+
+            return Promise.resolve({
+                id: 'claude--work',
+                baseProvider: 'claude',
+                label: `Claude (${label})`,
+                accountLabel: label,
+                isAdditionalAccount: true,
+            });
+        };
+        dependencies.offerProviders = vi.fn(() => Promise.resolve('claude--lab'));
+        dependencies.disconnect = vi.fn((accountId) => {
+            currentConnected = currentConnected.filter(id => id !== accountId);
+
+            return Promise.resolve(true);
+        });
+
+        const listRes = await request('/api/providers');
+        const listed = await listRes.json() as ProviderChoiceSummary[];
+
+        expect(listed)
+            .toEqual([
+                { id: 'claude', accountLabel: 'Personal', label: 'Claude (Personal)', isConnected: true },
+                { id: 'claude--work', baseProvider: 'claude', accountLabel: 'Work', isAdditionalAccount: true, label: 'Claude (Work)', isConnected: true },
+                { id: 'chatgpt', label: 'ChatGPT', isConnected: false },
+            ]);
+
+        const addRes = await request('/api/providers/connect', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ provider: 'claude', addAccount: true, accountLabel: 'Lab' }),
+        });
+
+        expect(addRes.status)
+            .toBe(200);
+        expect(await addRes.json())
+            .toEqual({ botId: 'setup-bot', accountId: 'claude--lab' });
+        expect(dependencies.offerProviders)
+            .toHaveBeenCalledWith('claude', { accountLabel: 'Lab', addAccount: true });
+
+        const switchRes = await request('/api/bots/bot-1/provider', putJson({ provider: 'claude--work' }));
+
+        expect(switchRes.status)
+            .toBe(200);
+        expect(dependencies.setProvider)
+            .toHaveBeenCalledWith('bot-1', 'claude--work');
+
+        const renameRes = await request('/api/providers/accounts/claude--work', {
+            method: 'PATCH',
+            headers,
+            body: JSON.stringify({ label: 'Team' }),
+        });
+
+        expect(renameRes.status)
+            .toBe(200);
+        expect(await renameRes.json())
+            .toEqual({ id: 'claude--work', baseProvider: 'claude', accountLabel: 'Team', isAdditionalAccount: true, label: 'Claude (Team)', isConnected: true });
+
+        const emptyExtraRename = await request('/api/providers/accounts/claude--work', {
+            method: 'PATCH',
+            headers,
+            body: JSON.stringify({ label: '   ' }),
+        });
+
+        expect(emptyExtraRename.status)
+            .toBe(400);
+
+        const disconnectRes = await request('/api/providers/disconnect', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ provider: 'claude--work' }),
+        });
+
+        expect(disconnectRes.status)
+            .toBe(200);
+        expect(dependencies.disconnect)
+            .toHaveBeenCalledWith('claude--work');
+        expect(currentConnected)
+            .toEqual(['claude']);
+    });
 });
 
 describe('modelFor', () => {

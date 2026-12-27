@@ -1,5 +1,6 @@
+import { normalizeAccountLabel } from '../../shared/connectedApps.ts';
 import type { ConnectedAppSummary } from '../../shared/connectedApps.ts';
-import { findGoogleApp } from '../../shared/googleApps.ts';
+import { findGoogleApp, findGoogleAppByBaseName } from '../../shared/googleApps.ts';
 import type { BotSecrets } from '../secrets/BotSecrets.ts';
 import type { ConnectedAppRecord, ConnectedAppStore } from '../store/ConnectedAppStore.ts';
 import type { McpServerConfig } from '../agent/AgentRunner.ts';
@@ -25,11 +26,15 @@ interface ConnectInput {
     url: string;
     // The name of a secret the bot saved with request_secret. It holds the token of the server.
     tokenSecret: string | undefined;
+    // Optional base catalog app name (such as "google-colab") for multi-account catalog apps.
+    catalogName?: string | undefined;
+    // Optional human-readable account label chosen by the owner (such as "Personal" or "Work").
+    accountLabel?: string | undefined;
 }
 
 // What the bot is told. A refusal explains what to fix, and never names an address of this machine.
 type ConnectOutcome
-    = | { outcome: 'connected'; name: string; toolCount: number }
+    = | { outcome: 'connected'; name: string; toolCount: number; accountLabel?: string | undefined }
         | { outcome: 'needs_token'; name: string; origin: string }
         | { outcome: 'refused'; problem: string }
         | { outcome: 'failed'; problem: string };
@@ -125,12 +130,23 @@ class ConnectedApps {
     }
 
     // The access token of a Google app the owner connected, for the server's own checks of Google's API.
-    // Both the name and the address must be Google's, so a custom app that borrows the name never gets a Google token.
+    // Both the identity and the address must be Google's, so a custom app that borrows the name never gets a Google token.
+    // Accepts either an exact connected account name (such as "google-drive-work") or a base Google app name (such as
+    // "google-drive"), preferring the exact name and falling back to the first connected account for that Google app.
     // Undefined when the app is not connected or its sign-in ended.
     async googleAccessToken(serverName: string): Promise<string | undefined> {
-        const record = await this.deps.store.findByName(serverName);
+        const direct = await this.deps.store.findByName(serverName);
+        let record = direct?.status === 'connected' ? direct : undefined;
 
-        if (record?.status !== 'connected' || record.secretName === null || record.secretBotId === null || findGoogleApp(record.name, record.url) === undefined) {
+        if (record === undefined && findGoogleAppByBaseName(serverName) !== undefined) {
+            const allRecords = await this.deps.store.list();
+
+            record = allRecords.find(candidate => candidate.status === 'connected'
+                && findGoogleApp(candidate.name, candidate.url, candidate.catalogName)?.serverName === serverName);
+        }
+
+        if (record?.status !== 'connected' || record.secretName === null || record.secretBotId === null
+            || findGoogleApp(record.name, record.url, record.catalogName) === undefined) {
             return undefined;
         }
 
@@ -147,6 +163,13 @@ class ConnectedApps {
         const records = await this.deps.store.list();
 
         return records.map(toSummary);
+    }
+
+    async renameAccount(id: string, accountLabel: string | undefined): Promise<ConnectedAppSummary | undefined> {
+        const normalized = normalizeAccountLabel(accountLabel) ?? null;
+        const updated = await this.deps.store.renameAccount(id, normalized);
+
+        return updated === undefined ? undefined : toSummary(updated);
     }
 
     async remove(id: string): Promise<boolean> {
@@ -307,11 +330,17 @@ class ConnectedApps {
         tokenSecret: string | undefined,
     ): Promise<ConnectOutcome> {
         const isWithToken = tokenSecret !== undefined;
+        const normalizedCatalogName = input.catalogName !== undefined && NAME_PATTERN.test(input.catalogName) ? input.catalogName : undefined;
+        const inferredGoogle = findGoogleApp(input.name, url.href, normalizedCatalogName);
+        const catalogName = normalizedCatalogName ?? inferredGoogle?.serverName;
+        const accountLabel = normalizeAccountLabel(input.accountLabel);
         const base = {
             name: input.name,
             url: url.href,
             secretName: isWithToken ? tokenSecret : undefined,
             secretBotId: isWithToken ? botId : undefined,
+            ...(catalogName === undefined ? {} : { catalogName }),
+            ...(accountLabel === undefined ? {} : { accountLabel }),
         };
 
         if (probe.status === 'connected') {
@@ -319,7 +348,7 @@ class ConnectedApps {
 
             this.registerRoute(record);
 
-            return { outcome: 'connected', name: input.name, toolCount: probe.toolCount };
+            return { outcome: 'connected', name: input.name, toolCount: probe.toolCount, ...(record.accountLabel === null ? {} : { accountLabel: record.accountLabel }) };
         }
 
         if (probe.status === 'needs_token') {
@@ -398,6 +427,8 @@ function toSummary(record: ConnectedAppRecord): ConnectedAppSummary {
         url: record.url,
         status: record.status,
         toolCount: record.toolCount,
+        ...(record.catalogName === null ? {} : { catalogName: record.catalogName }),
+        ...(record.accountLabel === null ? {} : { accountLabel: record.accountLabel }),
         ...(record.problem === null ? {} : { problem: record.problem }),
     };
 }

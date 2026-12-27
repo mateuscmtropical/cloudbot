@@ -21,6 +21,8 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- You can now connect multiple accounts of the same AI provider (Claude, ChatGPT, Gemini and ACP providers) and of the same connected app (such as multiple Google Colab, Google Drive or Gmail accounts). Each extra AI provider account keeps its own name, isolated credentials, separate plan usage and independent disconnect without changing existing connections or rotating accounts automatically. Connected apps keep separate vault tokens per account, display each account under its app card with individual rename and remove controls, and show the account name in `app_list` and the bot prompt so the bot knows which account it is using.
+- Redesigned the Provider options sheet for mobile and desktop. Connected providers are grouped by provider with nested accounts, an inline Add account control and a per-account manage tray that holds Rename and a red outlined Disconnect button. Providers not yet connected sit in a separate Available to connect section with outlined Connect buttons and no radio circles.
 - The provider menu now asks for confirmation before disconnecting a provider for every bot. It shows which chats need a connection and which work settings follow the chat.
 - Copilot disconnects through ACP. An unfinished sign-in for another provider can continue during disconnect. After the CLI confirms logout, CloudBot removes the saved key and records the disconnect even when a fresh status check is unavailable.
 - The usage line spans the plus and voice buttons at every screen width. It has larger text and bars.

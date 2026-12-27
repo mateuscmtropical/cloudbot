@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 
 import { WORK_KINDS } from './WorkSettings.ts';
 import type { WorkChange, WorkKind, WorkSettings } from './WorkSettings.ts';
-import { isProviderId } from './providerIds.ts';
+import { isProviderAccountId } from './providerAccounts.ts';
 
 interface WorkSettingsRoutesOptions {
     workSettings: Pick<WorkSettings, 'describe' | 'save'>;
@@ -35,7 +35,7 @@ function readChange(payload: unknown): WorkChange | undefined {
         return undefined;
     }
 
-    if (providerText !== null && !isProviderId(providerText)) {
+    if (providerText !== null && !isProviderAccountId(providerText)) {
         return undefined;
     }
 

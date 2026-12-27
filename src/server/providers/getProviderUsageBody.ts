@@ -11,6 +11,8 @@ type UsageBodyProvider = 'copilot' | 'gemini' | 'kimi';
 interface ProviderUsageBodyOptions {
     // Runs the wrapper as this user, who holds the sign-in. The server never reads that sign-in.
     agentUser: string;
+    // Optional additional account slug, forwarded via CLOUDBOT_PROVIDER_ACCOUNT to docker/cloudbot-provider.
+    accountSlug?: string | undefined;
     // Tests inject a fake here. Production spawns the wrapper.
     spawnFunction?: SpawnFunction | undefined;
     timeoutMs?: number | undefined;
@@ -26,7 +28,11 @@ const BODY_MAX_LENGTH = 262_144;
 // is missing or stale or the call fails.
 function runProviderAction(provider: UsageBodyProvider, action: ProviderReadAction, options: ProviderUsageBodyOptions): Promise<string> {
     const launch = wrapperAgentLaunch(options.agentUser, PROVIDER_AGENT_WRAPPER, options.spawnFunction ?? spawn);
-    const child = launch.spawnFunction(PROVIDER_AGENT_WRAPPER, [provider, action], { stdio: ['ignore', 'pipe', 'ignore'], env: { PATH: childPath() } });
+    const environment: Record<string, string> = {
+        PATH: childPath(),
+        ...(options.accountSlug === undefined ? {} : { CLOUDBOT_PROVIDER_ACCOUNT: options.accountSlug }),
+    };
+    const child = launch.spawnFunction(PROVIDER_AGENT_WRAPPER, [provider, action], { stdio: ['ignore', 'pipe', 'ignore'], env: environment });
 
     return new Promise((resolve, reject) => {
         let output = '';

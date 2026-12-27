@@ -49,7 +49,7 @@ describe('ChatService provider switch after a usage limit', () => {
     let opened: OpenedDatabase;
     let botStore: BotStore;
     let messageStore: MessageStore;
-    let currentProvider: ProviderId;
+    let currentProvider: string;
     let providerTools: ProviderToolDependencies;
 
     function createService(connected: ProviderId[]): ChatService {
@@ -57,7 +57,7 @@ describe('ChatService provider switch after a usage limit', () => {
             available: ['claude', 'chatgpt', 'gemini'],
             connected: () => Promise.resolve(connected),
             providerFor: () => Promise.resolve(currentProvider),
-            setProvider: vi.fn((_botId: string, provider: ProviderId) => {
+            setProvider: vi.fn((_botId: string, provider: string) => {
                 currentProvider = provider;
 
                 return Promise.resolve();

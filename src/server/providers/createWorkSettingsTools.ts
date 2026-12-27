@@ -5,8 +5,8 @@ import type { CloudbotTool } from '../agent/createProfileToolServer.ts';
 import { PROFILE_SERVER_NAME } from '../agent/createProfileToolServer.ts';
 import { WORK_KINDS } from './WorkSettings.ts';
 import type { WorkSettings } from './WorkSettings.ts';
-import { PROVIDER_IDS, PROVIDER_LABELS } from './providerIds.ts';
-import type { ProviderId } from './providerIds.ts';
+import { fallbackProviderAccountLabel, isProviderAccountId } from './providerAccounts.ts';
+import type { ProviderAccountId } from './providerAccounts.ts';
 
 interface WorkToolResult {
     [key: string]: unknown;
@@ -16,7 +16,8 @@ interface WorkToolResult {
 
 interface WorkToolDependencies {
     workSettings: Pick<WorkSettings, 'describe' | 'save'>;
-    connected: () => Promise<ProviderId[]>;
+    connected: () => Promise<ProviderAccountId[]>;
+    labelFor?: ((provider: ProviderAccountId) => string) | undefined;
     // The chat's own provider and model, as the provider picker shows them.
     describeChat: () => Promise<string>;
 }
@@ -61,7 +62,8 @@ function createWorkSettingsTools(dependencies: WorkToolDependencies, botId: stri
         'Choose the provider, model and effort of one kind of work (search, browsing, documents, routines, checkins or webhooks), when the owner asks for it. A null provider makes the work follow the chat. A null model or effort uses the provider default. The provider must be connected. To change the chat itself, use provider_use and models_set.',
         {
             kind: z.enum(WORK_KINDS),
-            provider: z.enum(PROVIDER_IDS)
+            provider: z.string()
+                .refine(isProviderAccountId, 'Choose a valid provider account id.')
                 .nullable(),
             model: z.string()
                 .nullable()
@@ -75,7 +77,9 @@ function createWorkSettingsTools(dependencies: WorkToolDependencies, botId: stri
                 const connected = await dependencies.connected();
 
                 if (!connected.includes(provider)) {
-                    return textResult(`${PROVIDER_LABELS[provider]} is not connected. Call provider_connect so the owner can sign in first.`, true);
+                    const label = dependencies.labelFor?.(provider) ?? fallbackProviderAccountLabel(provider);
+
+                    return textResult(`${label} is not connected. Call provider_connect so the owner can sign in first.`, true);
                 }
             }
 

@@ -12,6 +12,9 @@ import { ClaudeCliEngine } from './agent/ClaudeCliEngine.ts';
 import { CodexEngine } from './agent/CodexEngine.ts';
 import { join } from 'node:path';
 import { ProviderChoices } from './providers/ProviderChoices.ts';
+import { ProviderAccountManager } from './providers/ProviderAccountManager.ts';
+import { baseProviderOf, isPrimaryProviderAccount } from './providers/providerAccounts.ts';
+import type { ProviderAccountId } from './providers/providerAccounts.ts';
 import type { ProviderToolDependencies } from './providers/createProviderTools.ts';
 import { ProviderCommands } from './providers/ProviderCommands.ts';
 import { ProviderRunner } from './providers/ProviderRunner.ts';
@@ -91,6 +94,7 @@ import { ActionLog } from './logs/ActionLog.ts';
 import { openDatabase } from './store/openDatabase.ts';
 import { databasePath } from './store/resolveDataDir.ts';
 import { PasskeyStore } from './store/PasskeyStore.ts';
+import { ProviderAccountStore } from './store/ProviderAccountStore.ts';
 import { SettingsStore } from './store/SettingsStore.ts';
 import { checkApiKey } from './setup/checkApiKey.ts';
 import { SetupConversation, API_KEY_NAME } from './setup/SetupConversation.ts';
@@ -245,6 +249,10 @@ const providerUsage = new ProviderUsage({
                 gemini: async () => parseAgyUsage(await getProviderUsageBody('gemini', { agentUser })),
                 kimi: async () => parseKimiUsage(await getProviderUsageBody('kimi', { agentUser })),
             }),
+}, {
+    sourceFor: accountId => accountManager.usageSourceFor(accountId),
+    labelFor: accountId => accountManager.labelFor(accountId),
+    accountLabelFor: accountId => accountManager.accountLabelFor(accountId),
 });
 const providerChoices = new ProviderChoices(settings);
 // The image sets CLOUDBOT_DESKTOP_COMMAND, and its desktop starts Chromium. Without it, local runs start an installed
@@ -321,7 +329,7 @@ async function offerClaudeModels(): Promise<void> {
 // The provider list is built below. It is read only when an owner saves a choice.
 // One kept answer about the sign-ins for the pages, the turns and the tools, since asking each CLI can take a minute.
 const connectedProviders = new ConnectedProviders(() => setup.connectedProviders(), () => setup.connectionVersion());
-const workSettings = new WorkSettings({ settings, modelStore, modelCatalogs: providerModelCatalogs, providerFor: botId => providerChoices.forBot(botId), available: () => providerTools.available, connected: () => connectedProviders.read() });
+const workSettings = new WorkSettings({ settings, modelStore, modelCatalogs: providerModelCatalogs, providerFor: botId => providerChoices.forBot(botId), available: () => providerTools.available, connected: () => connectedProviders.read(), labelFor: accountId => accountManager.labelFor(accountId) });
 const limitStore = new LimitStore(opened.db);
 const webhookStore = new WebhookStore(opened.db);
 // One log for the whole process, so the bot and the owner see the same refused calls. It is kept in memory only.
@@ -483,8 +491,8 @@ const templateGallery = new TemplateGallery({ repo: readGalleryRepo(config.galle
 // How long a ChatGPT sign-in check is trusted, so a turn does not start an extra app server each time.
 const CHATGPT_STATUS_CACHE_MS = 5 * 60 * 1000;
 let chatgptCheckedAt = 0;
-// The way each provider was connected last, a sign-in or an API key. A turn uses that way.
-const methodFor = async (provider: ProviderId): Promise<ProviderMethod | undefined> => {
+// The way each provider account was connected last, a sign-in or an API key. A turn uses that way.
+const methodFor = async (provider: ProviderAccountId): Promise<ProviderMethod | undefined> => {
     const saved = await settings.get(`provider.method.${provider}`);
     const method = saved === 'apiKey' || saved === 'apiKeyZen' || saved === 'apiKeyGo' || saved === 'signIn' ? saved : undefined;
 
@@ -559,8 +567,44 @@ if (codexPath !== undefined && chatgptSignIn !== undefined && openaiKeyProxy !==
     };
 }
 
-const providerCommands = new ProviderCommands({ engines, modelCatalogs: providerModelCatalogs });
-const providerRunner = new ProviderRunner({ engines, providerFor: botId => providerChoices.forBot(botId), providerChoiceFor: (botId, provider) => modelStore.getProviderChoice(botId, provider), modelCatalogs: providerModelCatalogs, noteDefaultModel: (provider, model) => workSettings.noteDefaultModel(provider, model) });
+const availableBaseProviders: ProviderId[] = ['claude', ...(chatgptSignIn === undefined ? [] : ['chatgpt' as const]), ...acpProviders.available];
+const providerAccountStore = new ProviderAccountStore(opened.db);
+const baseEnvironment = filterOwnerEnvironment(serverEnvironment);
+const accountManager: ProviderAccountManager = new ProviderAccountManager({
+    store: providerAccountStore,
+    vault,
+    dataDir,
+    agentUser,
+    nodeEnv: config.nodeEnv,
+    claudePath,
+    codexPath,
+    baseEnvironment,
+    loopback,
+    appProxy,
+    modelCatalogs: providerModelCatalogs,
+    acpProviders,
+    availableBaseProviders,
+    methodFor,
+    isDisconnected: accountId => setup.isDisconnected(accountId),
+});
+
+await accountManager.start();
+
+const providerCommands = new ProviderCommands({
+    engines,
+    engineFor: accountId => accountManager.engineFor(accountId) ?? engines[accountId as ProviderId],
+    modelCatalogs: providerModelCatalogs,
+});
+const providerRunner = new ProviderRunner({
+    engines,
+    engineFor: accountId => accountManager.engineFor(accountId) ?? engines[accountId as ProviderId],
+    labelFor: accountId => accountManager.labelFor(accountId),
+    closeAll: () => accountManager.close(),
+    providerFor: botId => providerChoices.forBot(botId),
+    providerChoiceFor: (botId, provider) => modelStore.getProviderChoice(botId, provider),
+    modelCatalogs: providerModelCatalogs,
+    noteDefaultModel: (provider, model) => workSettings.noteDefaultModel(provider, model),
+});
 
 // The token is used only for the Telegram API site the owner saved it for.
 function readTelegramToken(botId: string): string | undefined {
@@ -611,13 +655,22 @@ const whatsappSetup = new WhatsAppSetup({
 const peopleAdmin = hubConfig?.role === 'owner' ? new HubClient(hubConfig) : undefined;
 // The bots use these through their provider tools, and the owner through the provider routes of the web app.
 const providerTools: ProviderToolDependencies = {
-    available: ['claude', ...(chatgptSignIn === undefined ? [] : ['chatgpt' as const]), ...acpProviders.available],
-    isDisconnected: provider => setup.isDisconnected(provider),
+    available: availableBaseProviders,
+    listAccounts: () => accountManager.listAccounts(),
+    labelFor: accountId => accountManager.labelFor(accountId),
+    accountLabelFor: accountId => accountManager.accountLabelFor(accountId),
+    renameAccount: (accountId, label) => accountManager.renameAccount(accountId, label),
+    isDisconnected: provider => setup.isDisconnected(provider) || (!isPrimaryProviderAccount(provider) && !accountManager.hasAccount(provider)),
     disconnect: provider => providerRunner.disconnect(provider, async () => {
         try {
             await setup.disconnect(provider);
         } finally {
-            acpProviders.forgetStatus(provider);
+            if (isPrimaryProviderAccount(provider)) {
+                acpProviders.forgetStatus(provider as ProviderId);
+            } else {
+                accountManager.forgetStatus(provider);
+            }
+
             providerModelCatalogs.clear(provider);
             providerUsage.clear(provider);
             if (provider === 'chatgpt') {
@@ -633,7 +686,19 @@ const providerTools: ProviderToolDependencies = {
     checkConnected: () => setup.connectedProviders(),
     providerFor: botId => providerChoices.forBot(botId),
     setProvider: (botId, provider) => providerChoices.setForBot(botId, provider),
-    offerProviders: provider => setup.offerProviders(provider),
+    offerProviders: async (provider, connectOptions) => {
+        if (provider !== undefined && (connectOptions?.addAccount === true || connectOptions?.accountLabel !== undefined)) {
+            const target = await accountManager.prepareNewAccount(provider, connectOptions.accountLabel);
+
+            await setup.offerProviders(provider, target);
+
+            return target.id;
+        }
+
+        await setup.offerProviders(provider);
+
+        return undefined;
+    },
     connectionVersion: () => setup.connectionVersion(),
     usage: async () => {
         const connected = await connectedProviders.read();
@@ -727,10 +792,18 @@ if (firstBot === undefined) {
     throw new Error('The default bot is missing.');
 }
 
-const setup = new SetupConversation({
+const setup: SetupConversation = new SetupConversation({
     botId: firstBot.id, chat: chatService, messages: messageStore, settings, vault,
     startLogin: () => startClaudeLogin(authOptions),
     authStatus: () => getClaudeAuthStatus(authOptions),
+    startLoginFor: accountId => accountManager.startClaudeLoginFor(accountId),
+    authStatusFor: accountId => accountManager.claudeAuthStatusFor(accountId),
+    ...(!agentUser && process.platform === 'darwin' ? {} : { signOutFor: (accountId: ProviderAccountId) => accountManager.signOutClaudeFor(accountId) }),
+    signInFor: accountId => accountManager.signInFor(accountId),
+    apiKeyFor: accountId => accountManager.apiKeyFor(accountId),
+    extraAccounts: () => accountManager.listPersistedExtras(),
+    onAccountConnected: account => accountManager.onAccountConnected(account),
+    onAccountDisconnected: accountId => accountManager.onAccountDisconnected(accountId),
     checkKey: checkApiKey,
     // Local sign-out is refused on macOS, so setup does not offer it there.
     ...(!agentUser && process.platform === 'darwin' ? {} : { signOut: () => signOutClaude(authOptions) }),
@@ -748,17 +821,22 @@ const setup = new SetupConversation({
         ...acpProviders.apiKeys,
     ],
     connect: async (mode, method) => {
-        const provider: ProviderId = mode === 'subscription' || mode === 'apiKey' ? 'claude' : mode;
+        const accountId: ProviderAccountId = mode === 'subscription' || mode === 'apiKey' ? 'claude' : mode;
+        const baseProvider = baseProviderOf(accountId) ?? 'claude';
 
         // The first provider the owner connects is the default of every bot without its own choice.
         if (await settings.get('provider.default') === undefined) {
-            await providerChoices.setDefault(provider);
+            await providerChoices.setDefault(accountId);
         }
 
-        if (provider !== 'claude') {
+        if (accountId !== 'claude') {
             if (method !== undefined) {
-                await settings.set(`provider.method.${provider}`, method);
-                providerModelCatalogs.useMethod(provider, method);
+                await settings.set(`provider.method.${accountId}`, method);
+                providerModelCatalogs.useMethod(accountId, method);
+            }
+
+            if (baseProvider === 'claude') {
+                accountManager.forgetStatus(accountId);
             }
 
             return;

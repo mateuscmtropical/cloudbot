@@ -134,4 +134,69 @@ describe('app routes', () => {
         expect(response.status)
             .toBe(404);
     });
+
+    it('passes catalogName and accountLabel through connect and renames connected app accounts', async () => {
+        const sentMessages: SentChatMessage[] = [];
+        const renamedCalls: Array<{ id: string; label: string | undefined }> = [];
+        const routes = createAppRoutes({
+            connectedApps: {
+                list: () => Promise.resolve([APP]),
+                remove: () => Promise.resolve(false),
+                renameAccount: (id, label) => {
+                    renamedCalls.push({ id, label });
+
+                    return Promise.resolve(id === 'app-1'
+                        ? { ...APP, catalogName: 'linear', ...(label === undefined ? {} : { accountLabel: label }) }
+                        : undefined);
+                },
+            },
+            chatService: {
+                sendMessage: (botId, text) => {
+                    sentMessages.push({ botId, text });
+
+                    return Promise.resolve(createChatMessage(text));
+                },
+            },
+        });
+
+        const connectRes = await postJson(routes, '/api/apps/connect', {
+            botId: 'bot-1',
+            name: 'linear-work',
+            url: 'https://mcp.linear.app/mcp',
+            catalogName: 'linear',
+            accountLabel: 'Work',
+        });
+
+        expect(connectRes.status)
+            .toBe(201);
+        expect(sentMessages[0]?.text)
+            .toContain('catalogName "linear"');
+        expect(sentMessages[0]?.text)
+            .toContain('accountLabel "Work"');
+
+        const renameRes = await routes.request('/api/apps/app-1', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accountLabel: 'Work' }),
+        });
+
+        expect(renameRes.status)
+            .toBe(200);
+        expect(await renameRes.json())
+            .toEqual({ ...APP, catalogName: 'linear', accountLabel: 'Work' });
+
+        const missingRes = await routes.request('/api/apps/missing', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accountLabel: null }),
+        });
+
+        expect(missingRes.status)
+            .toBe(404);
+        expect(renamedCalls)
+            .toEqual([
+                { id: 'app-1', label: 'Work' },
+                { id: 'missing', label: undefined },
+            ]);
+    });
 });

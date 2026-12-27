@@ -111,6 +111,16 @@ describe('memorySecretFilter', () => {
             .toBeUndefined();
         expect(sanitizeToolResultForMemory('mcp__cloudbot__app_call', { app: 'gmail', tool: 'read_message', input: { id: '1' } }, 'Inbox text'))
             .toBeUndefined();
+        expect(sanitizeToolResultForMemory('mcp__cloudbot__app_call', { app: 'google-gmail-work', tool: 'read_message', input: { id: '2' } }, 'Work inbox text'))
+            .toBeUndefined();
+        expect(isSensitiveToolName('mcp__google-gmail-work__get_message'))
+            .toBe(true);
+        expect(sanitizeToolResultForMemory('mcp__google-gmail-work__get_message', { id: '2' }, 'Work inbox text'))
+            .toBeUndefined();
+        expect(sanitizeToolResultForMemory('call_mcp_tool', { ServerName: 'google-gmail-work', ToolName: 'get_message', Arguments: { id: '2' } }, 'Work inbox text'))
+            .toBeUndefined();
+        expect(isSensitiveToolName('mcp__google-drive-work__list_files'))
+            .toBe(false);
     });
 
     it('omits tool output when a normal tool prints a secret or sensitive header', () => {

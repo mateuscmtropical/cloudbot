@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '../../shared/chatTypes.ts';
 import type { ConnectedAppSummary } from '../../shared/connectedApps.ts';
 import { GOOGLE_APPS, GOOGLE_GUIDE_URL } from '../../shared/googleApps.ts';
-import { forgetGithubToken, getBitwardenStatus, getGithubTokenStatus, listConnectedApps, removeConnectedApp, requestGithubToken, startAppConnection, startAppSignIn } from '../apiClient.ts';
+import { forgetGithubToken, getBitwardenStatus, getGithubTokenStatus, listConnectedApps, removeConnectedApp, renameConnectedApp, requestGithubToken, startAppConnection, startAppSignIn } from '../apiClient.ts';
 import { APP_CATALOG, APP_CATEGORIES } from '../appCatalog.ts';
 import { APP_SIGN_IN_CHANNEL } from '../appReturn.ts';
 import { APP_LOGOS } from '../appLogos.ts';
@@ -14,6 +14,7 @@ import { ConnectAppsPanel } from './ConnectAppsPanel.tsx';
 vi.mock('../apiClient.ts', () => ({
     listConnectedApps: vi.fn(),
     removeConnectedApp: vi.fn(),
+    renameConnectedApp: vi.fn(),
     startAppConnection: vi.fn(),
     startAppSignIn: vi.fn(),
     getBitwardenStatus: vi.fn(),
@@ -1031,5 +1032,85 @@ describe('ConnectAppsPanel', () => {
 
         expect(onClose)
             .toHaveBeenCalledTimes(1);
+    });
+
+    it('groups multiple Google Colab accounts in one card, adds a named account, renames and removes only one', async () => {
+        const colabPersonal: ConnectedAppSummary = {
+            id: 'colab-1',
+            name: 'google-colab',
+            catalogName: 'google-colab',
+            accountLabel: 'Personal',
+            url: 'https://colaboratory.googleapis.com/mcp',
+            status: 'connected',
+            toolCount: 6,
+        };
+        const colabWork: ConnectedAppSummary = {
+            id: 'colab-2',
+            name: 'google-colab-work',
+            catalogName: 'google-colab',
+            accountLabel: 'Work',
+            url: 'https://colaboratory.googleapis.com/mcp',
+            status: 'connected',
+            toolCount: 6,
+        };
+
+        vi.mocked(listConnectedApps)
+            .mockResolvedValue([colabPersonal, colabWork]);
+        vi.mocked(renameConnectedApp)
+            .mockResolvedValue({ ...colabWork, accountLabel: 'Client' });
+        vi.mocked(removeConnectedApp)
+            .mockResolvedValue(undefined);
+        vi.mocked(startAppSignIn)
+            .mockResolvedValue({ status: 'redirect', authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=s2' });
+
+        render(<ConnectAppsPanel selectedBotId="bot-1" onClose={() => {}} />);
+
+        expect(await screen.findByText('2 accounts'))
+            .toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Remove Google Colab (Personal)' }).className)
+            .toContain('connect-app-remove-btn');
+        expect(screen.getByRole('button', { name: 'Remove Google Colab (Work)' }))
+            .toBeTruthy();
+        expect(screen.queryByRole('button', { name: /Remove colaboratory/ }))
+            .toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Rename Google Colab Work' }));
+        fireEvent.change(screen.getByLabelText('Rename Google Colab account'), { target: { value: 'Client' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => {
+            expect(renameConnectedApp)
+                .toHaveBeenCalledWith('colab-2', 'Client');
+        });
+        expect(await screen.findByRole('button', { name: 'Remove Google Colab (Client)' }))
+            .toBeTruthy();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Add account for Google Colab' }));
+        fireEvent.change(screen.getByLabelText('New Google Colab account name'), { target: { value: 'Lab' } });
+        const form = screen.getByLabelText('New Google Colab account name')
+            .closest('form');
+        const submitButton = form?.querySelector('button[type="submit"]');
+
+        expect(submitButton)
+            .toBeTruthy();
+        fireEvent.click(submitButton as HTMLElement);
+
+        await waitFor(() => {
+            expect(startAppSignIn)
+                .toHaveBeenCalledWith('bot-1', 'google-colab-lab', 'https://colaboratory.googleapis.com/mcp', {
+                    catalogName: 'google-colab',
+                    accountLabel: 'Lab',
+                });
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: 'Remove Google Colab (Client)' }));
+        await waitFor(() => {
+            expect(removeConnectedApp)
+                .toHaveBeenCalledWith('colab-2');
+        });
+        expect(screen.queryByRole('button', { name: 'Remove Google Colab (Client)' }))
+            .toBeNull();
+        expect(screen.getByRole('button', { name: 'Remove Google Colab (Personal)' }))
+            .toBeTruthy();
     });
 });

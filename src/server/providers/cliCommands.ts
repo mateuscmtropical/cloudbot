@@ -1,3 +1,5 @@
+import { baseProviderOf } from './providerAccounts.ts';
+import type { ProviderAccountId } from './providerAccounts.ts';
 import type { ProviderId } from './providerIds.ts';
 
 interface CliCommand {
@@ -62,8 +64,10 @@ function readRecord(value: unknown): Record<string, unknown> {
 }
 
 // The commands a CLI reported, as Claude and the ACP agents send them. Rows that are not usable in the chat are left out.
-function readCliCommands(value: unknown, provider: ProviderId): CliCommand[] {
+// An additional account such as "gemini--work" hides the same commands as its base provider.
+function readCliCommands(value: unknown, providerAccount: ProviderAccountId): CliCommand[] {
     const rows: unknown[] = Array.isArray(value) ? value : [];
+    const provider: ProviderId = baseProviderOf(providerAccount) ?? 'claude';
     const isHidden = (name: string): boolean => BLOCKED_COMMANDS.has(name)
         || (provider !== 'claude' && BLOCKED_OUTSIDE_CLAUDE.has(name))
         || UNUSABLE_COMMANDS[provider]?.has(name) === true;

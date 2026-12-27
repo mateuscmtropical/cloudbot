@@ -786,7 +786,8 @@ offers a catalog of known app addresses (`src/web/appCatalog.ts`) with category 
 for the sign-in page of the server. When the server has none, the panel falls back to `POST /api/apps/connect`,
 which sends the request to the selected bot as a normal chat message, so it uses the same `app_connect` approval,
 address check and secure token form as a request typed in chat. Both paths save into the same list.
-The panel lists and removes connections through `GET /api/apps` and `DELETE /api/apps/:id`.
+The panel lists, renames and removes connections through `GET /api/apps`, `PATCH /api/apps/:id` and `DELETE /api/apps/:id`.
+Each connected app row can carry an optional `catalog_name` and `account_label`, so several accounts of the same catalog app (such as two Google Colab or Google Drive accounts) group under one card while each keeps its own MCP server name, isolated vault token secret and independent removal. Google OAuth starts with `prompt=select_account consent` so the owner can pick a different Google account, and `buildSystemPrompt` plus `app_list` include each account label so the bot knows which account it is using.
 
 ### Sign-in through the server's own page
 
@@ -1931,13 +1932,18 @@ sign-in or by key, and a turn uses that method.
 
 ## AI providers
 
-`ProviderRunner` runs each turn on the engine of the provider the bot uses.
+`ProviderRunner` runs each turn on the engine of the provider account the bot uses.
 `ProviderChoices` keeps that choice per bot. A bot with no choice uses the
-provider connected last. A session id is tagged with its provider, so a bot that
-switches starts a new session. A provider that is not connected ends the turn
-with a notice and never falls back to another one. The bot changes its own
+provider connected last. A session id is tagged with its provider account, so a bot that
+switches starts a new session. A provider account that is not connected ends the turn
+with a notice and never falls back to another one or rotates accounts automatically. The bot changes its own
 provider with `provider_use`, lists them with `provider_list` and posts the
 setup list again with `provider_connect`.
+
+Multiple accounts of one AI provider are managed by `ProviderAccountManager` and stored in `provider_accounts`.
+The primary account keeps the base provider id (such as `claude` or `gemini`), its existing credential folders and its existing vault key name so upgraded servers need no re-login.
+Each additional account gets an id of the form `<provider>--<slug>`, its own display label (editable through `PATCH /api/providers/accounts/:id`), an isolated vault key (`<BASE_KEY>__<SLUG>`), its own `KeyProxy`, its own usage source and an isolated CLI credential folder (`CLAUDE_CONFIG_DIR` for Claude, `CLOUDBOT_PROVIDER_ACCOUNT` inside `docker/cloudbot-codex` and `docker/cloudbot-provider` for Codex and ACP providers).
+Disconnecting one account signs out and removes only that account's credentials and usage cache.
 
 The owner confirms **Disconnect** in the provider menu. The session and origin
 checks protect `POST /api/providers/disconnect`. In a group only its owner can

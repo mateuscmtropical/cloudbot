@@ -762,6 +762,199 @@ svg {
     grid-column: 1 / -1;
     justify-self: end;
 }
+
+.connect-app-card.is-connected {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-3);
+}
+
+.connect-app-card-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.connect-app-card-head .connect-app-card-copy {
+    flex: 1;
+}
+
+.connect-app-add-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    flex: none;
+    min-height: 30px;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-text);
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.connect-app-add-btn svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2;
+}
+
+.connect-app-add-btn:hover {
+    background: var(--color-hover);
+}
+
+.connect-app-add-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.connect-app-accounts {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--color-surface-border);
+}
+
+.connect-app-account-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.connect-app-account-copy {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+}
+
+.connect-app-account-name {
+    overflow: hidden;
+    font-size: 0.875rem;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.connect-app-account-status.is-attention {
+    color: var(--color-warning);
+    font-size: 0.75rem;
+}
+
+.connect-app-account-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex: none;
+}
+
+.connect-app-connect-btn,
+.choice-button.is-compact.connect-app-connect-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 32px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--color-accent);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-accent);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.connect-app-connect-btn:hover:not(:disabled),
+.choice-button.is-compact.connect-app-connect-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+
+.connect-app-remove-btn,
+.choice-button.is-compact.connect-app-remove-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 32px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--color-danger);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-danger);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.connect-app-remove-btn:hover:not(:disabled),
+.choice-button.is-compact.connect-app-remove-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-danger) 14%, transparent);
+}
+
+.connect-app-quiet-btn {
+    min-height: 32px;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-text-muted);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.connect-app-quiet-btn:hover {
+    background: var(--color-hover);
+    color: var(--color-text);
+}
+
+.connect-app-inline-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    width: 100%;
+}
+
+.connect-app-inline-input {
+    width: 100%;
+    min-width: 0;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--radius-control);
+    background: var(--color-surface-control);
+    color: var(--color-text);
+    font-size: 0.875rem;
+}
+
+.connect-app-inline-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+}
+
+.connect-app-connect-btn:focus-visible,
+.connect-app-remove-btn:focus-visible,
+.connect-app-add-btn:focus-visible,
+.connect-app-quiet-btn:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
 .connect-app-icon {
     display: grid;
     place-items: center;
@@ -872,6 +1065,7 @@ svg {
 
     .connect-app-grid {
         grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-auto-flow: dense;
         gap: var(--space-2);
         padding: 0;
     }
@@ -916,6 +1110,21 @@ svg {
         justify-self: stretch;
         min-height: 40px;
         padding: 0 var(--space-1);
+        font-size: 0.8125rem;
+    }
+
+    .connect-app-card.is-connected {
+        grid-column: 1 / -1;
+        padding: var(--space-3);
+        text-align: left;
+    }
+
+    .connect-app-card.is-connected .connect-app-card-title {
+        font-size: 0.9375rem;
+    }
+
+    .connect-app-card.is-connected .connect-app-card-description {
+        display: block;
         font-size: 0.8125rem;
     }
 }
@@ -1877,22 +2086,290 @@ button.list-row {
     padding: var(--space-4);
 }
 
+.provider-subsection {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.provider-subsection + .provider-subsection {
+    margin-top: var(--space-3);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--color-surface-border);
+}
+
+.provider-subhead {
+    padding: var(--space-1) var(--space-2) 0;
+    color: var(--color-text-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+}
+
+.provider-groups {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.provider-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-2);
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--space-3);
+    background: var(--color-surface);
+}
+
+.provider-group-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+}
+
+.provider-group-heading {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.provider-group-title {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--color-text);
+}
+
+.provider-group-count {
+    color: var(--color-text-muted);
+    font-size: 0.75rem;
+}
+
+.provider-add-account-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    flex: none;
+    min-height: 28px;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-text-muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.provider-add-account-btn svg {
+    width: 13px;
+    height: 13px;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2;
+}
+
+.provider-add-account-btn:hover {
+    background: var(--color-hover);
+    color: var(--color-text);
+}
+
+.provider-account-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.provider-account {
+    display: flex;
+    flex-direction: column;
+}
+
 .provider-connected {
     display: flex;
     align-items: center;
+    gap: var(--space-1);
 }
 
 .provider-connected .provider-row {
     min-width: 0;
 }
 
-.provider-disconnect {
-    min-height: 40px;
-    padding-inline: var(--space-2);
+.provider-manage-btn {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 34px;
+    height: 34px;
+    padding: 0;
     border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-text-muted);
+    cursor: pointer;
+}
+
+.provider-manage-btn svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+    stroke: none;
+}
+
+.provider-manage-btn:hover,
+.provider-manage-btn[aria-expanded='true'] {
+    background: var(--color-hover);
+    color: var(--color-text);
+}
+
+.provider-account-tray {
+    padding: var(--space-2);
+    margin: var(--space-1) var(--space-1) var(--space-1) var(--space-1);
+    border-radius: var(--space-2);
+    background: var(--color-surface-raised);
+}
+
+.provider-account-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+}
+
+.provider-inline-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border-radius: var(--space-2);
+    background: var(--color-surface-raised);
+}
+
+.provider-inline-form.is-tray {
+    padding: 0;
+    background: transparent;
+}
+
+.provider-inline-input {
+    width: 100%;
+    min-width: 0;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--radius-control);
+    background: var(--color-surface-control);
+    color: var(--color-text);
+    font-size: 0.8125rem;
+}
+
+.provider-inline-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-2);
+}
+
+.provider-connect-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    min-height: 32px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--color-accent);
+    border-radius: var(--radius-control);
     background: transparent;
     color: var(--color-accent);
     font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.provider-connect-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+
+.provider-disconnect-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    min-height: 32px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--color-danger);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-danger);
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.provider-disconnect-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-danger) 14%, transparent);
+}
+
+.provider-disconnect-btn:disabled,
+.provider-connect-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.provider-quiet-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 32px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-text-muted);
+    font-size: 0.75rem;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.provider-quiet-btn:hover {
+    background: var(--color-hover);
+    color: var(--color-text);
+}
+
+.provider-connect-btn:focus-visible,
+.provider-disconnect-btn:focus-visible,
+.provider-quiet-btn:focus-visible,
+.provider-add-account-btn:focus-visible,
+.provider-manage-btn:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.provider-available-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.provider-available-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: 44px;
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--space-3);
+    color: var(--color-text);
+    font-size: 0.875rem;
 }
 
 .provider-row {
@@ -1908,6 +2385,7 @@ button.list-row {
     color: var(--color-text);
     font-size: 0.875rem;
     text-align: left;
+    cursor: pointer;
 }
 
 .provider-row:hover,
@@ -1919,16 +2397,13 @@ button.list-row {
     font-weight: 600;
 }
 
-.provider-row-connect {
-    flex: none;
-    color: var(--color-accent);
-    font-size: 0.75rem;
-    font-weight: 600;
-}
-
 /* The name keeps its width, so a long model name is the one that shortens. */
 .provider-row-name {
-    flex: 1 0 auto;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .provider-row-model {

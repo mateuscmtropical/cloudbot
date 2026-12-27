@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 
-import { APP_OAUTH_CALLBACK_PATH } from '../../shared/connectedApps.ts';
+import { APP_OAUTH_CALLBACK_PATH, normalizeAccountLabel } from '../../shared/connectedApps.ts';
 import type { AppSignInStart } from '../../shared/connectedApps.ts';
 import type { ConnectedApps } from './ConnectedApps.ts';
 import { oauthSecretName, requestGrant } from './AppOAuthTokens.ts';
@@ -54,11 +54,18 @@ interface GithubSignInDeps {
     saveToken: (botId: string, token: string) => Promise<boolean>;
 }
 
+interface AppSignInAccountOptions {
+    catalogName?: string | undefined;
+    accountLabel?: string | undefined;
+}
+
 // What a sign-in needs before it starts.
 interface SignInPlan {
     botId: string;
     appName: string;
     serverUrl: string;
+    catalogName?: string | undefined;
+    accountLabel?: string | undefined;
     redirectUri: string;
     client: RegisteredClient;
     endpoints: OAuthEndpoints;
@@ -103,7 +110,7 @@ class AppOAuth {
     }
 
     // Looks for the server's sign-in page. The address is checked first, with the same rules as connecting.
-    async start(botId: string, appName: string, serverUrl: string, redirectUri: string): Promise<AppSignInStart> {
+    async start(botId: string, appName: string, serverUrl: string, redirectUri: string, account?: AppSignInAccountOptions): Promise<AppSignInStart> {
         let address: URL;
 
         try {
@@ -121,10 +128,12 @@ class AppOAuth {
             return this.startGithub(botId, redirectUri);
         }
 
-        const googleApp = findGoogleApp(appName, address.href);
+        const catalogName = account?.catalogName;
+        const accountLabel = normalizeAccountLabel(account?.accountLabel);
+        const googleApp = findGoogleApp(appName, address.href, catalogName);
 
         if (googleApp !== undefined) {
-            return this.startGoogle(botId, googleApp, redirectUri);
+            return this.startGoogle(botId, appName, googleApp, redirectUri, accountLabel);
         }
 
         const endpoints = await discoverOAuth(address.href, this.deps.fetchFunction);
@@ -139,7 +148,7 @@ class AppOAuth {
             return { status: 'failed', problem: FAILED_START };
         }
 
-        return this.beginSignIn({ botId, appName, serverUrl: address.href, redirectUri, client, endpoints, provider: 'other', statePrefix: '' });
+        return this.beginSignIn({ botId, appName, serverUrl: address.href, catalogName, accountLabel, redirectUri, client, endpoints, provider: 'other', statePrefix: '' });
     }
 
     private startGithub(botId: string, ownRedirectUri: string): AppSignInStart {
@@ -163,7 +172,7 @@ class AppOAuth {
     }
 
     // Google has fixed endpoints and no registration, so the client of the server is used.
-    private startGoogle(botId: string, app: GoogleApp, ownRedirectUri: string): AppSignInStart {
+    private startGoogle(botId: string, appName: string, app: GoogleApp, ownRedirectUri: string, accountLabel: string | undefined): AppSignInStart {
         const client = this.deps.googleClient;
 
         if (client === undefined) {
@@ -172,7 +181,7 @@ class AppOAuth {
 
         const endpoints = googleEndpoints(app.scopes);
 
-        return this.beginSignIn({ botId, appName: app.serverName, serverUrl: app.url, client, endpoints, provider: 'google', ...this.sharedRedirect(ownRedirectUri) });
+        return this.beginSignIn({ botId, appName, serverUrl: app.url, catalogName: app.serverName, accountLabel, client, endpoints, provider: 'google', ...this.sharedRedirect(ownRedirectUri) });
     }
 
     private beginSignIn(plan: SignInPlan): AppSignInStart {
@@ -194,9 +203,10 @@ class AppOAuth {
         authorizationUrl.searchParams.set('code_challenge_method', 'S256');
 
         // Google does not document the resource parameter, and it hands out a refresh token only on request.
+        // Asking for account selection lets the owner choose which Google account to connect when using several accounts.
         if (plan.provider === 'google') {
             authorizationUrl.searchParams.set('access_type', 'offline');
-            authorizationUrl.searchParams.set('prompt', 'consent');
+            authorizationUrl.searchParams.set('prompt', 'select_account consent');
         } else if (plan.provider === 'other') {
             authorizationUrl.searchParams.set('resource', plan.serverUrl);
         }
@@ -274,7 +284,13 @@ class AppOAuth {
         try {
             this.deps.tokens.store(signIn.botId, secretName, site, { grant, clientId: signIn.client.clientId, clientSecret: signIn.client.clientSecret, tokenEndpoint: signIn.endpoints.tokenEndpoint });
 
-            const connection = await this.deps.connectedApps.connect(signIn.botId, { name: signIn.appName, url: signIn.serverUrl, tokenSecret: secretName });
+            const connection = await this.deps.connectedApps.connect(signIn.botId, {
+                name: signIn.appName,
+                url: signIn.serverUrl,
+                tokenSecret: secretName,
+                ...(signIn.catalogName === undefined ? {} : { catalogName: signIn.catalogName }),
+                ...(signIn.accountLabel === undefined ? {} : { accountLabel: signIn.accountLabel }),
+            });
 
             if (connection.outcome === 'connected') {
                 return true;
@@ -322,4 +338,4 @@ class AppOAuth {
 }
 
 export { AppOAuth };
-export type { AppOAuthDeps, AppSignInFinish, AppSignInReturn };
+export type { AppOAuthDeps, AppSignInAccountOptions, AppSignInFinish, AppSignInReturn };

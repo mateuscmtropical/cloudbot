@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 
 import type { BotRoutine } from '../../shared/routineTypes.ts';
 import type { WorkChange, WorkSettings } from '../providers/WorkSettings.ts';
-import { isProviderId } from '../providers/providerIds.ts';
+import { isProviderAccountId } from '../providers/providerAccounts.ts';
 import type { RoutineRecord, RoutineStore } from '../store/RoutineStore.ts';
 
 interface RoutineErrorResponse {
@@ -60,7 +60,7 @@ function readWorkChange(payload: unknown): WorkChange | undefined {
         return undefined;
     }
 
-    if (providerText !== null && !isProviderId(providerText)) {
+    if (providerText !== null && !isProviderAccountId(providerText)) {
         return undefined;
     }
 

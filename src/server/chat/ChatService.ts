@@ -62,8 +62,8 @@ import type { HelperPlan } from '../agent/createHelperRunTool.ts';
 import { WORK_SETTINGS_LIST_TOOL_FULL_NAME, WORK_SETTINGS_SET_TOOL_FULL_NAME, createWorkSettingsTools } from '../providers/createWorkSettingsTools.ts';
 import type { WorkChoice, WorkKind, WorkSettings } from '../providers/WorkSettings.ts';
 import { PROVIDER_TOOL_FULL_NAMES, createProviderTools } from '../providers/createProviderTools.ts';
-import { PROVIDER_LABELS, isProviderId } from '../providers/providerIds.ts';
-import type { ProviderId } from '../providers/providerIds.ts';
+import { baseProviderOf, fallbackProviderAccountLabel, isProviderAccountId } from '../providers/providerAccounts.ts';
+import type { ProviderAccountId } from '../providers/providerAccounts.ts';
 import { KEEP_WAITING_CHOICE_ID, buildProviderSwitchCard } from '../providers/providerSwitchCard.ts';
 import type { ProviderToolDependencies } from '../providers/createProviderTools.ts';
 import type { ProviderCommands } from '../providers/ProviderCommands.ts';
@@ -160,7 +160,7 @@ import type { RoutineStore } from '../store/RoutineStore.ts';
 import type { TaskStore } from '../store/TaskStore.ts';
 import type { ModelStore } from '../store/ModelStore.ts';
 import type { WebhookStore } from '../store/WebhookStore.ts';
-import { chooseTurnEffort, chooseTurnModel, isClaudeModel } from '../models/modelChoices.ts';
+import { chooseTurnEffort, chooseTurnModel, isClaudeModel, isEffortLevel } from '../models/modelChoices.ts';
 import type { LiveTurnRuntimeInfo } from '../providers/createProviderRoutes.ts';
 import type { SettingsStore } from '../store/SettingsStore.ts';
 import type { MessageStore } from '../store/MessageStore.ts';
@@ -289,7 +289,7 @@ function isAutomationCaptureSource(source: TurnSource): boolean {
     return AUTOMATION_CAPTURE_SOURCES.has(source);
 }
 
-function parseTaggedSession(sessionId: string | null | undefined): { provider: ProviderId; sessionId: string } | undefined {
+function parseTaggedSession(sessionId: string | null | undefined): { provider: ProviderAccountId; sessionId: string } | undefined {
     if (sessionId === undefined || sessionId === null || sessionId.trim() === '') {
         return undefined;
     }
@@ -300,7 +300,7 @@ function parseTaggedSession(sessionId: string | null | undefined): { provider: P
         const prefix = sessionId.slice(0, separator);
         const rawSessionId = sessionId.slice(separator + 1);
 
-        if (isProviderId(prefix) && rawSessionId.trim() !== '') {
+        if (isProviderAccountId(prefix) && rawSessionId.trim() !== '') {
             return { provider: prefix, sessionId: rawSessionId };
         }
     }
@@ -577,9 +577,9 @@ interface TurnContext {
     // The effort level of this turn. Unset keeps the CLI default.
     effort?: string;
     // The provider the owner chose for this work. Unset runs on the bot's provider.
-    provider?: ProviderId;
+    provider?: ProviderAccountId;
     // The resolved provider running this turn, used for ai-memory capture and session-start context.
-    resolvedProvider: ProviderId;
+    resolvedProvider: ProviderAccountId;
     // Original raw prompt text before attachment paths or reset command stripping, used for sanitized memory capture.
     capturePrompt?: string | undefined;
     isPrivateCapture?: boolean | undefined;
@@ -638,7 +638,7 @@ const COMMAND_LIST_WAIT_MS = 3 * 1000;
 // A sent message that starts with / waits longer, since without the list it would go as plain text.
 const COMMAND_RUN_WAIT_MS = 30 * 1000;
 // The providers whose CLI has a compact command. The ACP engines have none, so their sessions are not compacted.
-const COMPACTING_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>(['claude', 'chatgpt']);
+const COMPACTING_PROVIDERS: ReadonlySet<string> = new Set<string>(['claude', 'chatgpt']);
 // Sent in place to a live persistent CLI process during idle compaction so running background work stays alive.
 const LIVE_COMPACT_COMMAND = '/compact';
 
@@ -874,8 +874,13 @@ const WORK_KIND_BY_SOURCE: Partial<Record<TurnSource, WorkKind>> = { routine: 'r
 
 // Where a helper runs. The CLI of a Claude turn starts Claude helpers itself. Any other pair runs as its own turn through
 // helper_run. A helper that follows the chat does not exist on another provider: the main turn does that work.
-function helperRoute(choice: WorkChoice, mainProvider: ProviderId): 'cli' | 'turn' | 'none' {
-    if (mainProvider === 'claude' && choice.provider === 'claude') {
+function helperRoute(choice: WorkChoice, mainProvider: ProviderAccountId): 'cli' | 'turn' | 'none' {
+    // Only the same Claude account can start the helper inside its own CLI. Another Claude account has its own sign-in.
+    if (choice.provider === mainProvider && baseProviderOf(mainProvider) === 'claude') {
+        if (mainProvider !== 'claude' && choice.followsChat) {
+            return 'none';
+        }
+
         return choice.model === null ? 'none' : 'cli';
     }
 
@@ -2771,13 +2776,17 @@ class ChatService {
 
         const current = await providerTools.providerFor(botId);
         const connected = await providerTools.connected();
-        const others = connected.filter(provider => provider !== current && providerTools.available.includes(provider));
+        const others = connected.filter((provider) => {
+            const baseProvider = baseProviderOf(provider);
+
+            return provider !== current && baseProvider !== undefined && providerTools.available.includes(baseProvider);
+        });
 
         if (others.length === 0) {
             return;
         }
 
-        const card = buildProviderSwitchCard(current, others);
+        const card = buildProviderSwitchCard(current, others, provider => this.providerLabel(provider));
 
         await this.saveAndPublish(botId, 'assistant', card);
     }
@@ -2802,7 +2811,7 @@ class ChatService {
 
         const providerTools = this.providerTools;
 
-        if (choiceId !== KEEP_WAITING_CHOICE_ID && providerTools !== undefined && isProviderId(choiceId)) {
+        if (choiceId !== KEEP_WAITING_CHOICE_ID && providerTools !== undefined && isProviderAccountId(choiceId)) {
             if (providerTools.isDisconnected?.(choiceId) === true) {
                 throw new SetupAnswerError('That provider is disconnected. Connect it again first.');
             }
@@ -2813,7 +2822,7 @@ class ChatService {
                 await this.cancelUsageWait(botId);
             }
 
-            await this.saveAndPublish(botId, 'system', { kind: 'text', text: `From your next message this bot runs on ${PROVIDER_LABELS[choiceId]}. Send your message again.` });
+            await this.saveAndPublish(botId, 'system', { kind: 'text', text: `From your next message this bot runs on ${this.providerLabel(choiceId)}. Send your message again.` });
         }
 
         return this.updateSetupMessage(messageId, { ...body, chosenId: choiceId });
@@ -4391,7 +4400,7 @@ class ChatService {
     }
 
     // Shows a helper among the subagents until the returned function is called.
-    private trackHelperRun(botId: string, helper: string, task: string, details?: { id?: string | undefined; model?: string | undefined; effort?: string | undefined; stop: () => void }, provider?: ProviderId): () => void {
+    private trackHelperRun(botId: string, helper: string, task: string, details?: { id?: string | undefined; model?: string | undefined; effort?: string | undefined; stop: () => void }, provider?: ProviderAccountId): () => void {
         const description = `${helper}: ${task.trim()}`.replaceAll(/\s+/g, ' ')
             .slice(0, SUBAGENT_DESCRIPTION_LENGTH);
         const formattedModel = this.formatHelperModel(details?.model, provider);
@@ -4432,7 +4441,7 @@ class ChatService {
         };
     }
 
-    private formatHelperModel(model: string | undefined, provider: ProviderId | undefined): string | undefined {
+    private formatHelperModel(model: string | undefined, provider: ProviderAccountId | undefined): string | undefined {
         if (model === undefined) {
             return undefined;
         }
@@ -4447,7 +4456,7 @@ class ChatService {
         botId: string,
         runId: string | undefined,
         update: { model?: string | undefined; contextTokens?: number | undefined },
-        provider?: ProviderId,
+        provider?: ProviderAccountId,
     ): void {
         if (runId === undefined) {
             return;
@@ -4851,7 +4860,7 @@ class ChatService {
 
     // What a turn keeps from its start and a new message must not run without: the mode, the provider and the block rules.
     // An allow rule is left out, since the review reads those for each call and a card can add one in the middle of a turn.
-    private async readTurnSettings(sharedId: string, providerOverride?: ProviderId): Promise<string> {
+    private async readTurnSettings(sharedId: string, providerOverride?: ProviderAccountId): Promise<string> {
         const permissionMode = await this.getPermissionMode(sharedId);
         const provider = providerOverride ?? await this.providerTools?.providerFor(sharedId);
         const rules = await this.ruleStore?.list(sharedId) ?? [];
@@ -5393,6 +5402,15 @@ class ChatService {
             );
             // The servers the owner connected are read for each turn, so a change applies to the next message.
             const connectedServers = this.connectedApps === undefined ? {} : await this.connectedApps.serverConfigs();
+            const connectedAppEntries = this.connectedApps === undefined ? [] : await this.connectedApps.list();
+            const connectedAppLabelPairs: Array<[string, string | undefined]> = connectedAppEntries.map(app => [app.name, app.accountLabel]);
+            const connectedAppLabelsByName = new Map(connectedAppLabelPairs);
+            const connectedAppDisplayNames = Object.keys(connectedServers)
+                .map((name) => {
+                    const accountLabel = connectedAppLabelsByName.get(name);
+
+                    return accountLabel === undefined ? name : `${name} (${accountLabel})`;
+                });
             // Wait briefly for ai-memory right after a restart. If it is still not up, subscribe so a live CLI attaches it later.
             const memoryServer = this.aiMemory === undefined
                 ? undefined
@@ -5484,6 +5502,15 @@ class ChatService {
             const providerOption = ownWork === undefined ? {} : { provider: ownWork.provider };
             const isSideSession = ownWork !== undefined && ownWork.provider !== chatProvider;
             const mainProvider = ownWork?.provider ?? activeChatProvider ?? 'claude';
+            const mainProviderChoice = ownWork === undefined && mainProvider !== 'claude' && this.modelStore !== undefined
+                ? await this.modelStore.getProviderChoice(sharedId, mainProvider)
+                : undefined;
+            const effectiveTurnModel = ownWork === undefined && mainProvider !== 'claude'
+                ? (mainProviderChoice?.model ?? undefined)
+                : turnModel;
+            const effectiveTurnEffort = ownWork === undefined && mainProvider !== 'claude'
+                ? (mainProviderChoice?.effort ?? undefined)
+                : turnEffort;
 
             this.turnSettings.set(botId, await this.readTurnSettings(sharedId, isSideSession ? mainProvider : undefined));
 
@@ -5491,8 +5518,8 @@ class ChatService {
                 this.liveRuntimes.set(botId, {
                     provider: mainProvider,
                     model: null,
-                    requestedModel: turnModel ?? null,
-                    effort: turnEffort ?? null,
+                    requestedModel: effectiveTurnModel ?? null,
+                    effort: effectiveTurnEffort ?? null,
                     canSwitchModel: inbox?.setModel !== undefined,
                     canSwitchEffort: inbox?.setEffort !== undefined,
                 });
@@ -5511,16 +5538,26 @@ class ChatService {
             const browsingRoute = browsingWork === undefined ? 'cli' : helperRoute(browsingWork, mainProvider);
             const documentsRoute = documentsWork === undefined ? 'cli' : helperRoute(documentsWork, mainProvider);
             // A helper exists only for the work the owner chose a model for, and it gets only the tools of that work.
-            const helperAgents = modelChoices === undefined
+            const cliBrowsingModel = browsingRoute !== 'cli'
+                ? null
+                : mainProvider === 'claude' ? modelChoices?.browsing ?? null : browsingWork?.model ?? null;
+            const cliDocumentsModel = documentsRoute !== 'cli'
+                ? null
+                : mainProvider === 'claude' ? modelChoices?.documents ?? null : documentsWork?.model ?? null;
+            const rawBrowsingEffort = browsingWork?.effort;
+            const rawDocumentsEffort = documentsWork?.effort;
+            const cliBrowsingEffort = mainProvider === 'claude' ? efforts?.browsing ?? null : isEffortLevel(rawBrowsingEffort) ? rawBrowsingEffort : null;
+            const cliDocumentsEffort = mainProvider === 'claude' ? efforts?.documents ?? null : isEffortLevel(rawDocumentsEffort) ? rawDocumentsEffort : null;
+            const helperAgents = modelChoices === undefined && mainProvider === 'claude'
                 ? {}
                 : buildHelperAgents({
                         search: null,
-                        browsing: browsingRoute === 'cli' ? modelChoices.browsing : null,
-                        documents: documentsRoute === 'cli' ? modelChoices.documents : null,
+                        browsing: cliBrowsingModel,
+                        documents: cliDocumentsModel,
                     }, {
                         disallowedTools,
                         hasBrowser: this.browser !== undefined,
-                        efforts: { search: efforts?.search ?? null, browsing: efforts?.browsing ?? null, documents: efforts?.documents ?? null },
+                        efforts: { search: efforts?.search ?? null, browsing: cliBrowsingEffort, documents: cliDocumentsEffort },
                     });
             const helperKinds = Object.keys(helperAgents) as HelperKind[];
             const turnHelperWork: [HelperKind, WorkChoice][] = [
@@ -5601,7 +5638,7 @@ class ChatService {
                 hasUpdateGuide: this.agentUser !== undefined,
                 aiMemoryProject: memoryServer === undefined ? undefined : sharedId,
                 aiMemoryReminder,
-                connectedAppNames: this.connectedApps === undefined || this.approvals === undefined ? undefined : Object.keys(connectedServers),
+                connectedAppNames: this.connectedApps === undefined || this.approvals === undefined ? undefined : connectedAppDisplayNames,
                 ownerRules,
                 skills,
                 canChangeSkills: this.approvals !== undefined,
@@ -5933,9 +5970,9 @@ class ChatService {
 
         const generation = this.idleCompactionGenerations.get(botId) ?? 0;
         const sharedId = this.sharedIdOf(botId);
-        const provider: ProviderId = (await this.providerTools?.providerFor(sharedId)) ?? 'claude';
+        const provider: ProviderAccountId = (await this.providerTools?.providerFor(sharedId)) ?? 'claude';
 
-        if ((this.idleCompactionGenerations.get(botId) ?? 0) !== generation || !COMPACTING_PROVIDERS.has(provider)) {
+        if ((this.idleCompactionGenerations.get(botId) ?? 0) !== generation || !COMPACTING_PROVIDERS.has(baseProviderOf(provider) ?? provider)) {
             return;
         }
 
@@ -6278,6 +6315,11 @@ class ChatService {
     // Headless turns cannot answer a permission prompt, so the cloudbot tools the bot has are allowed up front.
     // Without the approval gate, only the profile tools, the export, the read-only rule list, the read-only skills, the notification switch
     // and the WhatsApp setup tools are allowed up front. The WhatsApp tools only post secure forms and link a number. The rest need the gate.
+    // The name of a provider account as the owner sees it, such as "Claude (Work)".
+    private providerLabel(provider: ProviderAccountId): string {
+        return this.providerTools?.labelFor?.(provider) ?? fallbackProviderAccountLabel(provider);
+    }
+
     // The chat's provider, model and effort as one line for the bot, with the real name of a default model when it is known.
     private async describeChatWork(botId: string): Promise<string> {
         const provider = await this.providerTools?.providerFor(botId) ?? 'claude';
@@ -6288,7 +6330,7 @@ class ChatService {
         const effort = provider === 'claude' ? efforts?.chat ?? null : saved?.effort ?? null;
         const defaultName = await this.workSettings?.defaultModelName(provider);
 
-        return `${PROVIDER_LABELS[provider]}, model ${model ?? defaultName ?? 'not reported yet'}, effort ${effort ?? 'provider default'}`;
+        return `${this.providerLabel(provider)}, model ${model ?? defaultName ?? 'not reported yet'}, effort ${effort ?? 'provider default'}`;
     }
 
     private allowedToolNames(): string[] {
@@ -6389,7 +6431,7 @@ class ChatService {
         const routines = await routineStore.list(botId);
         const routine = routines.find(candidate => candidate.id === routineId);
 
-        if (routine === undefined || routine.provider === null || !isProviderId(routine.provider)) {
+        if (routine === undefined || routine.provider === null || !isProviderAccountId(routine.provider)) {
             return undefined;
         }
 

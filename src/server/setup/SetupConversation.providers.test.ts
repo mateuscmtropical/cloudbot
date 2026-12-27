@@ -692,4 +692,115 @@ describe('setup conversation with other providers', () => {
         expect(context.setup.isDone())
             .toBe(false);
     });
+
+    it('connects an extra Claude account with an isolated key and disconnects only that account', async () => {
+        const bots = new BotStore(opened.db);
+        const bot = await bots.create({ name: 'CloudBot', title: 'Assistant', description: '' });
+        const messages = new MessageStore(opened.db);
+        const settings = new SettingsStore(opened.db);
+        const secrets = new Map<string, string>();
+        const connectedExtras: Array<{ id: string; provider: 'claude'; label: string; method: string }> = [];
+        const disconnectedIds: string[] = [];
+        const connect = vi.fn<(_: string, method?: string) => Promise<void>>()
+            .mockResolvedValue(undefined);
+        const useProvider = vi.fn<(provider: string) => Promise<void>>()
+            .mockResolvedValue(undefined);
+        const chat = new ChatService({ botStore: bots, messageStore: messages, runner: new FakeAgentRunner([]), dataDir });
+        const setup = new SetupConversation({
+            botId: bot.id,
+            chat,
+            messages,
+            settings,
+            vault: {
+                delete: (name) => {
+                    secrets.delete(name);
+                },
+                has: name => secrets.has(name),
+                set: (name, value) => {
+                    secrets.set(name, value);
+                },
+            },
+            checkKey: () => Promise.resolve(200),
+            connect,
+            useProvider,
+            authStatus: () => Promise.resolve({ isLoggedIn: false }),
+            authStatusFor: () => Promise.resolve({ isLoggedIn: false }),
+            startLogin: () => ({
+                signInUrl: Promise.resolve('https://claude.ai/login'),
+                submitCode: vi.fn(),
+                cancel: vi.fn(),
+                finished: new Promise(() => undefined),
+            }),
+            extraAccounts: () => Promise.resolve(connectedExtras),
+            onAccountConnected: (account) => {
+                connectedExtras.push({ id: account.id, provider: 'claude', label: account.label, method: account.method });
+
+                return Promise.resolve();
+            },
+            onAccountDisconnected: (accountId) => {
+                disconnectedIds.push(accountId);
+                const index = connectedExtras.findIndex(item => item.id === accountId);
+
+                if (index !== -1) {
+                    connectedExtras.splice(index, 1);
+                }
+
+                return Promise.resolve();
+            },
+            localMode: false,
+            signIns: [],
+        });
+
+        chat.setSetup(setup);
+        await setup.start();
+
+        // Connect primary Claude with a fake API key.
+        const firstChoice = (await chat.listMessages(bot.id))
+            ?.findLast(message => message.body.kind === 'choice');
+
+        await chat.answerSetup(bot.id, firstChoice!.id, 'choice', 'apiKey');
+        const primarySecretPrompt = (await chat.listMessages(bot.id))
+            ?.findLast(message => message.body.kind === 'secureForm');
+
+        await chat.answerSetup(bot.id, primarySecretPrompt!.id, 'secret', 'sk-ant-fake-primary-000001');
+        await vi.waitFor(() => {
+            expect(setup.isDone())
+                .toBe(true);
+        });
+        expect(secrets.get('ANTHROPIC_API_KEY'))
+            .toBe('sk-ant-fake-primary-000001');
+
+        // Add a second Claude account ("Work") with its own isolated vault secret.
+        await setup.offerProviders('claude', { id: 'claude--work', label: 'Work' });
+        const extraChoice = (await chat.listMessages(bot.id))
+            ?.findLast(message => message.body.kind === 'choice');
+
+        expect(extraChoice?.body)
+            .toMatchObject({ prompt: 'How would you like to use Claude (Work)?' });
+
+        await chat.answerSetup(bot.id, extraChoice!.id, 'choice', 'apiKey');
+        const workSecretPrompt = (await chat.listMessages(bot.id))
+            ?.findLast(message => message.body.kind === 'secureForm');
+
+        await chat.answerSetup(bot.id, workSecretPrompt!.id, 'secret', 'sk-ant-fake-work-000002');
+        await vi.waitFor(() => {
+            expect(connectedExtras)
+                .toEqual([{ id: 'claude--work', provider: 'claude', label: 'Work', method: 'apiKey' }]);
+        });
+        expect(secrets.get('ANTHROPIC_API_KEY__WORK'))
+            .toBe('sk-ant-fake-work-000002');
+        expect(await setup.connectedProviders())
+            .toEqual(['claude', 'claude--work']);
+
+        // Disconnect only the extra Work account; primary Claude stays connected with its own key untouched.
+        await setup.disconnect('claude--work');
+        expect(disconnectedIds)
+            .toEqual(['claude--work']);
+        expect(secrets.has('ANTHROPIC_API_KEY__WORK'))
+            .toBe(false);
+        expect(secrets.get('ANTHROPIC_API_KEY'))
+            .toBe('sk-ant-fake-primary-000001');
+        expect(await setup.connectedProviders())
+            .toEqual(['claude']);
+    });
 });

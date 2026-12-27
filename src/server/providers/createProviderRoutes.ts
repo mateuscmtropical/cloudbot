@@ -4,7 +4,7 @@ import { isPermissionMode } from '../../shared/permissionModes.ts';
 import type { PermissionMode } from '../../shared/permissionModes.ts';
 import type { BotProviderSummary, LiveRuntimeSummary, ProviderChoiceSummary, ProviderConnectResponse, SlashCommandSummary } from '../../shared/providerTypes.ts';
 import { shortModelName } from '../../shared/shortModelName.ts';
-import { EFFORT_LEVELS, isClaudeModel, isEffortLevel } from '../models/modelChoices.ts';
+import { EFFORT_LEVELS, isClaudeModel, isEffortLevel, isValidModel } from '../models/modelChoices.ts';
 import { ProviderDisconnectError } from '../setup/SetupConversation.ts';
 import type { ModelStore } from '../store/ModelStore.ts';
 import { ConnectedProviders } from './ConnectedProviders.ts';
@@ -12,15 +12,16 @@ import type { ProviderModelCatalogs } from './ProviderModelCatalogs.ts';
 import { claudeModelOptions } from './WorkSettings.ts';
 import type { WorkSettings } from './WorkSettings.ts';
 import type { ProviderToolDependencies } from './createProviderTools.ts';
+import { baseProviderOf, fallbackProviderAccountLabel, isProviderAccountId, normalizeProviderAccountLabel } from './providerAccounts.ts';
+import type { ProviderAccountId } from './providerAccounts.ts';
 import { PROVIDER_LABELS, isProviderId } from './providerIds.ts';
-import type { ProviderId } from './providerIds.ts';
 
 interface ProviderErrorResponse {
     error: string;
 }
 
 interface LiveTurnRuntimeInfo {
-    provider: ProviderId;
+    provider: ProviderAccountId;
     model: string | null;
     requestedModel: string | null;
     effort: string | null;
@@ -56,7 +57,7 @@ const LIVE_SWITCH_AFTER_SESSION_NOTE = 'Takes effect when the current session an
 
 function buildLiveRuntimeSummary(
     live: LiveTurnRuntimeInfo | undefined,
-    provider: ProviderId,
+    provider: ProviderAccountId,
     selectedModel: string | null,
     selectedEffort: string | null,
 ): LiveRuntimeSummary | undefined {
@@ -99,51 +100,92 @@ const DISCONNECT_FAILURES = {
     unexpected: { status: 502, message: 'Could not disconnect the provider. Check the server log and try again.' },
 } as const;
 
+function labelOf(options: ProviderRoutesOptions, provider: ProviderAccountId): string {
+    return options.providers.labelFor?.(provider) ?? fallbackProviderAccountLabel(provider);
+}
+
+function accountMetaOf(options: ProviderRoutesOptions, provider: ProviderAccountId): { baseProvider?: string; accountLabel?: string } {
+    const baseProvider = baseProviderOf(provider);
+    const accountLabel = options.providers.accountLabelFor?.(provider);
+
+    return {
+        ...(baseProvider === undefined || baseProvider === provider ? {} : { baseProvider }),
+        ...(accountLabel === undefined ? {} : { accountLabel }),
+    };
+}
+
 // Only the models a provider takes are shown. The claude models belong to Claude, and gemini- models to Gemini.
-function modelFor(provider: ProviderId, chatModel: string | null): string | null {
+function modelFor(provider: ProviderAccountId, chatModel: string | null): string | null {
     if (chatModel === null) {
         return null;
     }
 
-    if (provider === 'claude') {
+    const baseProvider = baseProviderOf(provider);
+
+    if (baseProvider === 'claude') {
         return isClaudeModel(chatModel) ? chatModel : null;
     }
 
-    return provider === 'gemini' && chatModel.startsWith('gemini-') ? chatModel : null;
+    return baseProvider === 'gemini' && chatModel.startsWith('gemini-') ? chatModel : null;
 }
 
-// The choices of Claude live in the bot's chat model and effort. Other providers keep theirs per provider.
-async function summarizeClaude(options: ProviderRoutesOptions, botId: string): Promise<BotProviderSummary> {
-    const choices = await options.modelStore.get(botId);
-    const efforts = await options.modelStore.getEfforts(botId);
-    const model = modelFor('claude', choices.chat);
-    const defaultName = await options.workSettings?.defaultModelName('claude');
+// The choices of primary Claude live in the bot's chat model and effort. Extra Claude accounts keep theirs in bot_provider_models.
+async function summarizeClaude(options: ProviderRoutesOptions, botId: string, provider: ProviderAccountId): Promise<BotProviderSummary> {
+    const isPrimary = provider === 'claude';
+    const model = isPrimary
+        ? modelFor('claude', (await options.modelStore.get(botId)).chat)
+        : (await options.modelStore.getProviderChoice(botId, provider))?.model ?? null;
+    const effort = isPrimary
+        ? (await options.modelStore.getEfforts(botId)).chat
+        : (await options.modelStore.getProviderChoice(botId, provider))?.effort ?? null;
+    const defaultName = await options.workSettings?.defaultModelName(provider);
     const permissionMode = await options.permissionModes.get(botId);
-    const modelOptions = claudeModelOptions(model, options.modelCatalogs?.get('claude'));
-    const liveRuntime = buildLiveRuntimeSummary(options.getLiveRuntime?.(botId), 'claude', model, efforts.chat);
+    const modelOptions = claudeModelOptions(model, options.modelCatalogs?.get(provider));
+    const liveRuntime = buildLiveRuntimeSummary(options.getLiveRuntime?.(botId), provider, model, effort);
 
     return {
-        provider: 'claude',
-        label: PROVIDER_LABELS.claude,
+        provider,
+        ...accountMetaOf(options, provider),
+        label: labelOf(options, provider),
         model: model ?? defaultName ?? null,
         modelOptions,
         selectedModel: model,
-        selectedEffort: efforts.chat,
+        selectedEffort: effort,
         effortOptions: modelOptions.find(option => option.id === model)?.efforts ?? [...EFFORT_LEVELS],
         permissionMode,
         ...(liveRuntime === undefined ? {} : { liveRuntime }),
     };
 }
 
-async function saveClaudeChoice(options: ProviderRoutesOptions, botId: string, fields: Record<string, unknown>): Promise<ProviderErrorResponse | undefined> {
+async function saveClaudeChoice(
+    options: ProviderRoutesOptions,
+    botId: string,
+    provider: ProviderAccountId,
+    fields: Record<string, unknown>,
+): Promise<ProviderErrorResponse | undefined> {
     const { model, effort } = fields;
 
-    if (model !== undefined && model !== null && (typeof model !== 'string' || !isClaudeModel(model))) {
+    if (model !== undefined && model !== null && (typeof model !== 'string' || !isValidModel(model) || !isClaudeModel(model))) {
         return INVALID_MODEL_CHOICE;
     }
 
     if (effort !== undefined && effort !== null && !isEffortLevel(effort)) {
         return INVALID_EFFORT_CHOICE;
+    }
+
+    if (provider !== 'claude') {
+        const stored = await options.modelStore.getProviderChoice(botId, provider);
+        const nextModel = model === undefined ? stored?.model ?? null : model;
+        const nextEffort = effort === undefined ? stored?.effort ?? null : effort;
+
+        await options.modelStore.setProviderChoice(botId, provider, {
+            model: nextModel,
+            effort: nextEffort,
+            defaultModel: stored?.defaultModel ?? null,
+            defaultEffort: stored?.defaultEffort ?? null,
+        });
+
+        return undefined;
     }
 
     if (model !== undefined) {
@@ -163,15 +205,16 @@ async function saveClaudeChoice(options: ProviderRoutesOptions, botId: string, f
 
 async function summarize(options: ProviderRoutesOptions, botId: string): Promise<BotProviderSummary> {
     const provider = await options.providers.providerFor(botId);
+    const baseProvider = baseProviderOf(provider);
 
     if (options.providers.isDisconnected?.(provider) === true) {
         const permissionMode = await options.permissionModes.get(botId);
 
-        return { provider, label: PROVIDER_LABELS[provider], model: null, modelOptions: [], selectedModel: null, selectedEffort: null, effortOptions: [], permissionMode };
+        return { provider, ...accountMetaOf(options, provider), label: labelOf(options, provider), model: null, modelOptions: [], selectedModel: null, selectedEffort: null, effortOptions: [], permissionMode };
     }
 
-    if (provider === 'claude') {
-        return summarizeClaude(options, botId);
+    if (baseProvider === 'claude') {
+        return summarizeClaude(options, botId, provider);
     }
 
     const choices = await options.modelStore.get(botId);
@@ -193,7 +236,8 @@ async function summarize(options: ProviderRoutesOptions, botId: string): Promise
 
     return {
         provider,
-        label: PROVIDER_LABELS[provider],
+        ...accountMetaOf(options, provider),
+        label: labelOf(options, provider),
         model,
         modelOptions: catalog?.models ?? [],
         selectedModel,
@@ -206,23 +250,75 @@ async function summarize(options: ProviderRoutesOptions, botId: string): Promise
 
 function createProviderRoutes(options: ProviderRoutesOptions): Hono {
     const routes = new Hono();
-    const askProviders = (): Promise<ProviderId[]> => options.providers.checkConnected?.() ?? options.providers.connected();
+    const askProviders = (): Promise<ProviderAccountId[]> => options.providers.checkConnected?.() ?? options.providers.connected();
     const connectedProviders = new ConnectedProviders(askProviders, () => options.providers.connectionVersion?.() ?? 0);
 
     // Whether a provider is connected is checked with its CLI, which takes time. So the list is its own route, read when the menu opens.
     routes.get('/api/providers', async (context) => {
         const connected = await connectedProviders.read();
-        const providers: ProviderChoiceSummary[] = options.providers.available.map(id => ({ id, label: PROVIDER_LABELS[id], isConnected: connected.includes(id) }));
+        const accounts = options.providers.listAccounts === undefined
+            ? options.providers.available.map(id => ({ id, baseProvider: id, label: PROVIDER_LABELS[id], accountLabel: undefined, isAdditionalAccount: false }))
+            : await options.providers.listAccounts();
+        const providers: ProviderChoiceSummary[] = accounts.map(account => ({
+            id: account.id,
+            ...(account.baseProvider === account.id ? {} : { baseProvider: account.baseProvider }),
+            ...(account.accountLabel === undefined ? {} : { accountLabel: account.accountLabel }),
+            ...(account.isAdditionalAccount ? { isAdditionalAccount: true } : {}),
+            label: account.label,
+            isConnected: connected.includes(account.id),
+        }));
 
         return context.json(providers);
+    });
+
+    routes.patch('/api/providers/accounts/:id', async (context) => {
+        const accountId = context.req.param('id');
+        const baseProvider = baseProviderOf(accountId);
+
+        if (baseProvider === undefined || !options.providers.available.includes(baseProvider) || options.providers.renameAccount === undefined) {
+            return context.json(UNKNOWN_PROVIDER, 404);
+        }
+
+        const payload: unknown = await context.req.json()
+            .catch(() => undefined);
+        const rawLabel = (payload as { label?: unknown } | undefined)?.label;
+
+        if (typeof rawLabel !== 'string') {
+            return context.json({ error: 'Send a JSON body with a label.' }, 400);
+        }
+
+        const cleanLabel = normalizeProviderAccountLabel(rawLabel) ?? '';
+
+        if (accountId !== baseProvider && cleanLabel === '') {
+            return context.json({ error: 'Additional accounts need a non-empty name.' }, 400);
+        }
+
+        const updated = await options.providers.renameAccount(accountId, cleanLabel);
+
+        if (updated === undefined) {
+            return context.json(UNKNOWN_PROVIDER, 404);
+        }
+
+        const connected = await connectedProviders.read();
+        const summary: ProviderChoiceSummary = {
+            id: updated.id,
+            ...(updated.baseProvider === updated.id ? {} : { baseProvider: updated.baseProvider }),
+            ...(updated.accountLabel === undefined ? {} : { accountLabel: updated.accountLabel }),
+            ...(updated.isAdditionalAccount ? { isAdditionalAccount: true } : {}),
+            label: updated.label,
+            isConnected: connected.includes(updated.id),
+        };
+
+        return context.json(summary);
     });
 
     routes.post('/api/providers/disconnect', async (context) => {
         const payload: unknown = await context.req.json()
             .catch(() => undefined);
         const requested = (payload as { provider?: unknown } | undefined)?.provider;
+        const baseProvider = typeof requested === 'string' ? baseProviderOf(requested) : undefined;
 
-        if (typeof requested !== 'string' || !isProviderId(requested) || !options.providers.available.includes(requested) || options.providers.disconnect === undefined) {
+        if (typeof requested !== 'string' || baseProvider === undefined || !options.providers.available.includes(baseProvider) || options.providers.disconnect === undefined) {
             return context.json(UNKNOWN_PROVIDER, 400);
         }
 
@@ -275,17 +371,19 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
             const provider = await options.providers.providerFor(botId);
 
             if (options.providers.isDisconnected?.(provider) === true) {
-                return context.json({ provider, label: PROVIDER_LABELS[provider], isDisconnected: true, hasSource: false, windows: [] });
+                return context.json({ provider, ...accountMetaOf(options, provider), label: labelOf(options, provider), isDisconnected: true, hasSource: false, windows: [] });
             }
 
             const botSummary = await summarize(options, botId);
             const live = options.getLiveRuntime?.(botId);
             const useLive = live !== undefined && live.provider === provider;
             const rawModel = useLive ? live.model ?? live.requestedModel ?? botSummary.model : botSummary.model;
-            const activeModel = shortModelName(rawModel, botSummary.label, botSummary.modelOptions);
+            const baseProvider = baseProviderOf(provider);
+            const brandLabel = baseProvider === undefined ? botSummary.label : PROVIDER_LABELS[baseProvider];
+            const activeModel = shortModelName(rawModel, brandLabel, botSummary.modelOptions);
             const activeEffort = useLive ? live.effort : botSummary.selectedEffort;
             const usageSummary = await options.providers.usageOf?.(provider);
-            const base = usageSummary ?? { provider, label: PROVIDER_LABELS[provider], hasSource: false, windows: [] };
+            const base = usageSummary ?? { provider, ...accountMetaOf(options, provider), label: labelOf(options, provider), hasSource: false, windows: [] };
 
             return context.json({
                 ...base,
@@ -344,7 +442,9 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
             return context.json(INVALID_BODY, 400);
         }
 
-        if (!isProviderId(requested) || !options.providers.available.includes(requested)) {
+        const baseProvider = baseProviderOf(requested);
+
+        if (!isProviderAccountId(requested) || baseProvider === undefined || !options.providers.available.includes(baseProvider)) {
             return context.json(UNKNOWN_PROVIDER, 400);
         }
 
@@ -394,6 +494,7 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
         }
 
         const provider = await options.providers.providerFor(botId);
+        const baseProvider = baseProviderOf(provider);
 
         if (options.providers.isDisconnected?.(provider) === true) {
             return context.json(NOT_CONNECTED, 400);
@@ -401,7 +502,7 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
 
         const catalog = options.modelCatalogs?.get(provider);
 
-        if (provider !== 'claude' && (catalog === undefined || catalog.models.length === 0)) {
+        if (baseProvider !== 'claude' && (catalog === undefined || catalog.models.length === 0)) {
             return context.json(NO_MODEL_OPTIONS, 400);
         }
 
@@ -413,8 +514,8 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
             return context.json({ error: 'Send a model or effort choice.' }, 400);
         }
 
-        if (provider === 'claude') {
-            const refusal = await saveClaudeChoice(options, botId, fields);
+        if (baseProvider === 'claude') {
+            const refusal = await saveClaudeChoice(options, botId, provider, fields);
 
             if (refusal !== undefined) {
                 return context.json(refusal, 400);
@@ -473,19 +574,41 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
     });
 
     // The sign-in runs in the chat of the setup bot, as it does for a provider the owner connects there.
-    // A provider in the body goes straight to its sign-in. Without one, the chat asks which provider.
+    // A provider in the body goes straight to its sign-in. Setting addAccount or accountLabel starts a named extra account.
     routes.post('/api/providers/connect', async (context) => {
         const payload: unknown = await context.req.json()
             .catch(() => undefined);
-        const requested = (payload as { provider?: unknown } | undefined)?.provider;
+        const body = payload as { provider?: unknown; accountLabel?: unknown; addAccount?: unknown } | undefined;
+        const requested = body?.provider;
         const picked = typeof requested === 'string' && isProviderId(requested) && options.providers.available.includes(requested) ? requested : undefined;
 
         if (requested !== undefined && picked === undefined) {
             return context.json(UNKNOWN_PROVIDER, 400);
         }
 
-        await options.providers.offerProviders(picked);
-        const response: ProviderConnectResponse = { botId: options.setupBotId };
+        const rawLabel = body?.accountLabel;
+
+        if (rawLabel !== undefined && typeof rawLabel !== 'string') {
+            return context.json({ error: 'Send a valid account label.' }, 400);
+        }
+
+        const accountLabel = normalizeProviderAccountLabel(rawLabel);
+        const addAccount = body?.addAccount === true;
+
+        if (addAccount && picked === undefined) {
+            return context.json(UNKNOWN_PROVIDER, 400);
+        }
+
+        const connectOptions = addAccount || accountLabel !== undefined
+            ? { ...(accountLabel === undefined ? {} : { accountLabel }), ...(addAccount ? { addAccount: true } : {}) }
+            : undefined;
+        const accountId = connectOptions === undefined
+            ? await options.providers.offerProviders(picked)
+            : await options.providers.offerProviders(picked, connectOptions);
+        const response: ProviderConnectResponse = {
+            botId: options.setupBotId,
+            ...(typeof accountId === 'string' ? { accountId } : {}),
+        };
 
         return context.json(response);
     });

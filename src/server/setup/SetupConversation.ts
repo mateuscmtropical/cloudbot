@@ -4,6 +4,8 @@ import type { ClaudeAuthStatus } from '../claudeAuth/getClaudeAuthStatus.ts';
 import type { ClaudeLoginSession } from '../claudeAuth/startClaudeLogin.ts';
 import type { MessageStore } from '../store/MessageStore.ts';
 import type { SettingsStore } from '../store/SettingsStore.ts';
+import { accountApiKeySecretName, baseProviderOf, formatProviderAccountLabel, isPrimaryProviderAccount } from '../providers/providerAccounts.ts';
+import type { ProviderAccountId } from '../providers/providerAccounts.ts';
 import type { ProviderId } from '../providers/providerIds.ts';
 import type { Vault } from '../vault/Vault.ts';
 
@@ -22,12 +24,15 @@ interface SetupState {
     ready?: boolean;
     // The Claude way that is connected, kept while another provider signs in.
     claudeMode?: SetupMode;
-    // The provider that signs in by link now.
+    // The provider account that signs in by link now.
     signIn?: string;
-    // The provider whose API key the secret form asks for. Unset for the Claude key.
+    // The provider account whose API key the secret form asks for. Unset for the Claude key.
     keyFor?: string;
     // The provider account variant whose API key the form asks for.
     keyMethod?: ProviderMethod;
+    // When connecting an additional account (such as "claude--work" or "gemini--work"), its target id and display label.
+    targetAccountId?: ProviderAccountId;
+    targetAccountLabel?: string;
 }
 
 interface DeviceSignInLink {
@@ -48,9 +53,9 @@ interface DeviceSignInSession {
     submitCode?: ((code: string) => void) | undefined;
 }
 
-// A provider that signs in on its own page, like ChatGPT with a device code.
+// A provider account that signs in on its own page, like ChatGPT with a device code.
 interface ProviderSignIn {
-    id: Exclude<ProviderId, 'claude'>;
+    id: ProviderAccountId;
     label: string;
     // The name of the page the owner signs in on, such as OpenAI.
     site: string;
@@ -64,9 +69,9 @@ interface ProviderSignIn {
     isFree?: boolean | undefined;
 }
 
-// A provider that takes an API key. The key goes to the vault, and a local proxy adds it to each request.
+// A provider account that takes an API key. The key goes to the vault, and a local proxy adds it to each request.
 interface ProviderApiKey {
-    id: Exclude<ProviderId, 'claude'>;
+    id: ProviderAccountId;
     label: string;
     // The name of the page the key comes from, such as Google AI Studio.
     site: string;
@@ -85,7 +90,19 @@ interface ProviderApiKeyVariant {
 }
 
 interface ConnectedProvider {
-    id: Exclude<ProviderId, 'claude'>;
+    id: ProviderAccountId;
+    label: string;
+}
+
+interface ExtraAccountInfo {
+    id: ProviderAccountId;
+    provider: ProviderId;
+    label: string;
+    method: string | null;
+}
+
+interface OfferAccountTarget {
+    id: ProviderAccountId;
     label: string;
 }
 
@@ -105,10 +122,22 @@ interface SetupConversationOptions {
     vault: Pick<Vault, 'has' | 'set' | 'delete'>;
     startLogin: () => ClaudeLoginSession;
     authStatus: () => Promise<ClaudeAuthStatus>;
-    // Called when Claude or another provider is connected, with the way another provider was connected.
-    connect: (connection: SetupMode | ProviderId, method?: ProviderMethod) => Promise<void>;
+    // Account-scoped Claude auth hooks for additional Claude accounts.
+    startLoginFor?: ((accountId: ProviderAccountId) => ClaudeLoginSession) | undefined;
+    authStatusFor?: ((accountId: ProviderAccountId) => Promise<ClaudeAuthStatus>) | undefined;
+    signOutFor?: ((accountId: ProviderAccountId) => Promise<void>) | undefined;
+    // Account-scoped sign-in and API key lookups for additional non-Claude accounts.
+    signInFor?: ((accountId: ProviderAccountId) => ProviderSignIn | undefined) | undefined;
+    apiKeyFor?: ((accountId: ProviderAccountId) => ProviderApiKey | undefined) | undefined;
+    // Persisted additional accounts across all providers.
+    extraAccounts?: (() => Promise<ExtraAccountInfo[]>) | undefined;
+    // Persists or removes an additional account when its connection finishes or disconnects.
+    onAccountConnected?: ((account: { id: ProviderAccountId; provider: ProviderId; label: string; method: string }) => Promise<void>) | undefined;
+    onAccountDisconnected?: ((accountId: ProviderAccountId) => Promise<void>) | undefined;
+    // Called when Claude or another provider account is connected, with the way it was connected.
+    connect: (connection: ProviderAccountId, method?: ProviderMethod) => Promise<void>;
     // Called when the owner connects a provider in this chat, so the bot of the chat runs on it from the next message.
-    useProvider?: ((provider: ProviderId) => Promise<void>) | undefined;
+    useProvider?: ((provider: ProviderAccountId) => Promise<void>) | undefined;
     // The providers that sign in by link. Each one is a choice next to the two Claude ways.
     signIns?: ProviderSignIn[] | undefined;
     // The providers that take an API key. Each one is a choice too.
@@ -179,13 +208,33 @@ class SetupConversation {
         };
     }
 
+    // Keeps the active extra-account target while its sign-in or key form is in progress.
+    private activeTarget(): Pick<SetupState, 'targetAccountId' | 'targetAccountLabel'> {
+        return {
+            ...(this.state.targetAccountId === undefined ? {} : { targetAccountId: this.state.targetAccountId }),
+            ...(this.state.targetAccountLabel === undefined ? {} : { targetAccountLabel: this.state.targetAccountLabel }),
+        };
+    }
+
     private signInById(id: string): ProviderSignIn | undefined {
+        const dynamic = this.options.signInFor?.(id);
+
+        if (dynamic !== undefined) {
+            return dynamic;
+        }
+
         const signIns = this.options.signIns ?? [];
 
         return signIns.find(signIn => signIn.id === id);
     }
 
     private apiKeyById(id: string): ProviderApiKey | undefined {
+        const dynamic = this.options.apiKeyFor?.(id);
+
+        if (dynamic !== undefined) {
+            return dynamic;
+        }
+
         const apiKeys = this.options.apiKeys ?? [];
 
         return apiKeys.find(apiKey => apiKey.id === id);
@@ -219,42 +268,67 @@ class SetupConversation {
         return method === undefined ? undefined : apiKey?.variants?.find(variant => variant.method === method);
     }
 
-    isDisconnected(provider: ProviderId): boolean {
-        return this.disconnected.has(provider);
+    isDisconnected(provider: ProviderAccountId): boolean {
+        if (!isPrimaryProviderAccount(provider)) {
+            return false;
+        }
+
+        const base = baseProviderOf(provider);
+
+        return base !== undefined && this.disconnected.has(base);
     }
 
-    disconnect(provider: ProviderId): Promise<void> {
+    disconnect(provider: ProviderAccountId): Promise<void> {
         return this.serial(async () => {
             if (this.closed || this.starting) {
                 throw new ProviderDisconnectError('setupUnavailable');
             }
 
-            const deviceSignIn = this.deviceSession === undefined ? undefined : this.state.signIn;
-            const signingIn = this.session === undefined ? deviceSignIn : 'claude';
+            const baseProvider = baseProviderOf(provider);
 
-            // A login for this provider could write credentials after logout.
+            if (baseProvider === undefined) {
+                throw new ProviderDisconnectError('connectionUnknown');
+            }
+
+            const isPrimary = isPrimaryProviderAccount(provider);
+            const deviceSignIn = this.deviceSession === undefined ? undefined : this.state.signIn;
+            const claudeSigningIn = this.session === undefined ? undefined : (this.state.targetAccountId ?? 'claude');
+            const signingIn = claudeSigningIn ?? deviceSignIn;
+
+            // A login for this account could write credentials after logout.
             if (signingIn === provider) {
                 throw new ProviderDisconnectError('signInInProgress');
             }
 
-            if (this.disconnected.has(provider)) {
+            if (isPrimary && this.disconnected.has(baseProvider)) {
                 throw new ProviderDisconnectError('connectionUnknown');
             }
 
             const login = this.signInById(provider);
-            const key = provider === 'claude' ? API_KEY_NAME : this.apiKeyById(provider)?.secretName;
+            const key = baseProvider === 'claude'
+                ? accountApiKeySecretName(API_KEY_NAME, provider)
+                : this.apiKeyById(provider)?.secretName;
             const hasKey = key !== undefined && this.options.vault.has(key);
-            const method = provider === 'claude' ? this.state.claudeMode : await this.options.settings.get(`provider.method.${provider}`);
-            const signedIn = provider === 'claude'
-                ? this.state.claudeMode === 'subscription' || (hasKey && await this.isConnected('subscription'))
+            const extraAccounts = this.options.extraAccounts === undefined ? [] : await this.options.extraAccounts();
+            const extraRecord = isPrimary ? undefined : extraAccounts.find(account => account.id === provider);
+            const method = provider === 'claude'
+                ? this.state.claudeMode
+                : await this.options.settings.get(`provider.method.${provider}`) ?? extraRecord?.method ?? undefined;
+            const signedIn = baseProvider === 'claude'
+                ? (provider === 'claude'
+                        ? this.state.claudeMode === 'subscription' || (hasKey && await this.isConnected('subscription'))
+                        : method === 'subscription' || method === 'signIn' || await this.isClaudeAccountSignedIn(provider))
                 : await login?.isSignedIn();
 
-            if (!hasKey && signedIn !== true) {
+            if (!hasKey && signedIn !== true && (isPrimary || extraRecord === undefined)) {
                 throw new ProviderDisconnectError('connectionUnknown');
             }
 
-            if (provider !== 'opencode' && (signedIn === true || method === 'signIn')) {
-                const logout = provider === 'claude' ? this.options.signOut : login?.signOut;
+            if (baseProvider !== 'opencode' && (signedIn === true || method === 'signIn' || method === 'subscription')) {
+                const signOutFor = this.options.signOutFor;
+                const logout = baseProvider === 'claude'
+                    ? (isPrimary ? this.options.signOut : signOutFor === undefined ? undefined : (): Promise<void> => signOutFor(provider))
+                    : login?.signOut;
 
                 if (logout === undefined) {
                     throw new ProviderDisconnectError('logoutUnavailable');
@@ -265,7 +339,7 @@ class SetupConversation {
                 } catch {
                     throw new ProviderDisconnectError('logoutFailed');
                 }
-            } else if (signedIn === undefined && login !== undefined && method === undefined && provider !== 'opencode') {
+            } else if (signedIn === undefined && login !== undefined && method === undefined && baseProvider !== 'opencode') {
                 throw new ProviderDisconnectError('connectionUnknown');
             }
 
@@ -273,10 +347,14 @@ class SetupConversation {
                 this.options.vault.delete(key);
             }
 
-            this.disconnected.add(provider);
-            if (provider === 'claude') {
-                delete this.state.claudeMode;
-                delete this.state.mode;
+            if (isPrimary) {
+                this.disconnected.add(baseProvider);
+                if (provider === 'claude') {
+                    delete this.state.claudeMode;
+                    delete this.state.mode;
+                }
+            } else {
+                await this.options.onAccountDisconnected?.(provider);
             }
 
             await this.persist();
@@ -304,8 +382,74 @@ class SetupConversation {
         });
     }
 
+    private async isClaudeAccountSignedIn(accountId: ProviderAccountId): Promise<boolean | undefined> {
+        const authStatusFor = this.options.authStatusFor;
+        const readStatus = accountId === 'claude'
+            ? this.options.authStatus
+            : authStatusFor === undefined
+                ? undefined
+                : (): Promise<ClaudeAuthStatus> => authStatusFor(accountId);
+
+        if (readStatus === undefined) {
+            return false;
+        }
+
+        try {
+            const status = await readStatus();
+
+            return status.isLoggedIn;
+        } catch {
+            return undefined;
+        }
+    }
+
+    private async isExtraAccountConnected(account: ExtraAccountInfo): Promise<boolean> {
+        if (account.provider === 'claude') {
+            const keyName = accountApiKeySecretName(API_KEY_NAME, account.id);
+
+            if (account.method === 'apiKey') {
+                return this.options.vault.has(keyName);
+            }
+
+            return await this.isClaudeAccountSignedIn(account.id) === true;
+        }
+
+        const apiKey = this.apiKeyById(account.id);
+
+        if ((account.method === 'apiKey' || account.method === 'apiKeyZen' || account.method === 'apiKeyGo') && apiKey !== undefined) {
+            return this.options.vault.has(apiKey.secretName);
+        }
+
+        const signIn = this.signInById(account.id);
+
+        if (signIn !== undefined) {
+            const signedIn = await signIn.isSignedIn()
+                .catch(() => undefined);
+
+            if (signedIn === true) {
+                return true;
+            }
+        }
+
+        return apiKey !== undefined && this.options.vault.has(apiKey.secretName);
+    }
+
+    private async connectedExtraIds(): Promise<ProviderAccountId[]> {
+        if (this.options.extraAccounts === undefined) {
+            return [];
+        }
+
+        const accounts = await this.options.extraAccounts();
+        const checks = accounts.map(account => this.isExtraAccountConnected(account)
+            .catch(() => false));
+        const results = await Promise.all(checks);
+
+        return accounts.filter((_account, index) => results[index] === true)
+            .map(account => account.id);
+    }
+
     // A provider counts as connected with its sign-in or with its key in the vault.
-    private async signedInIds(): Promise<ProviderId[]> {
+    private async signedInIds(): Promise<ProviderAccountId[]> {
         const signIns = (this.options.signIns ?? []).filter(login => !this.isDisconnected(login.id));
         const checks = signIns.map(signIn => signIn.isSignedIn()
             .catch(() => undefined));
@@ -315,16 +459,17 @@ class SetupConversation {
         const apiKeys = this.options.apiKeys ?? [];
         const withKey = apiKeys.filter(apiKey => this.options.vault.has(apiKey.secretName) && !signedIn.includes(apiKey.id))
             .map(apiKey => apiKey.id);
+        const extraIds = await this.connectedExtraIds();
 
-        return [...signedIn, ...withKey];
+        return [...signedIn, ...withKey, ...extraIds];
     }
 
     // The first provider that is signed in, in the order of the list. The checks run together and the wait ends at the first hit, so a slow provider further down does not hold the start.
-    private async firstSignedInId(): Promise<ProviderId | undefined> {
+    private async firstSignedInId(): Promise<ProviderAccountId | undefined> {
         const signIns = (this.options.signIns ?? []).filter(login => !this.isDisconnected(login.id));
         const checks = signIns.map(signIn => signIn.isSignedIn()
             .catch(() => undefined));
-        const noneYet = Promise.resolve<ProviderId | undefined>(undefined);
+        const noneYet = Promise.resolve<ProviderAccountId | undefined>(undefined);
         const firstSignedIn = await checks.reduce(async (found, check, index) => {
             const earlier = await found;
 
@@ -336,14 +481,27 @@ class SetupConversation {
         }
 
         const apiKeys = this.options.apiKeys ?? [];
+        const withKey = apiKeys.find(apiKey => this.options.vault.has(apiKey.secretName))?.id;
 
-        return apiKeys.find(apiKey => this.options.vault.has(apiKey.secretName))?.id;
+        if (withKey !== undefined) {
+            return withKey;
+        }
+
+        const extraIds = await this.connectedExtraIds();
+
+        return extraIds[0];
     }
 
-    private connectedById(id: ProviderId): ConnectedProvider | undefined {
+    private connectedById(id: ProviderAccountId): ConnectedProvider | undefined {
         const found = this.signInById(id) ?? this.apiKeyById(id);
 
-        return found === undefined ? undefined : { id: found.id, label: found.label };
+        if (found !== undefined) {
+            return { id: found.id, label: found.label };
+        }
+
+        const base = baseProviderOf(id);
+
+        return base === undefined ? undefined : { id, label: formatProviderAccountLabel(base, undefined) };
     }
 
     // Read from the saved state, so a turn does not run the CLI status check.
@@ -351,8 +509,8 @@ class SetupConversation {
         return this.state.claudeMode !== undefined || (this.state.step === 'done' && this.state.mode !== undefined);
     }
 
-    // The providers that are signed in now, for the bot's provider tools.
-    async connectedProviders(): Promise<ProviderId[]> {
+    // The provider accounts that are signed in now, for the bot's provider tools.
+    async connectedProviders(): Promise<ProviderAccountId[]> {
         const claude = await this.isConnected(this.state.claudeMode);
         const signedIn = await this.signedInIds();
 
@@ -364,9 +522,9 @@ class SetupConversation {
         return this.savedStateCount;
     }
 
-    // Posts the provider list in the setup chat, so the owner can connect another provider.
+    // Posts the provider list in the setup chat, so the owner can connect another provider or an extra named account.
     // A provider the owner already picked skips the list.
-    offerProviders(providerId?: string): Promise<void> {
+    offerProviders(providerId?: string, target?: OfferAccountTarget): Promise<void> {
         return this.serial(async () => {
             if (this.closed) {
                 return;
@@ -375,16 +533,22 @@ class SetupConversation {
             this.cancelSessions();
             await this.retireActive();
 
-            if (this.state.ready !== true) {
+            if (this.state.ready !== true && target === undefined) {
                 await this.askMode();
 
                 return;
             }
 
-            this.state = { ...this.kept(), step: 'done' };
+            this.state = {
+                ...this.kept(),
+                step: this.state.ready === true ? 'done' : 'choice',
+                ...(target === undefined ? {} : { targetAccountId: target.id, targetAccountLabel: target.label }),
+            };
 
-            if (providerId !== undefined && this.isKnownProvider(providerId)) {
-                await this.chooseProvider(providerId);
+            const chosenId = target?.id ?? providerId;
+
+            if (chosenId !== undefined && this.isKnownProvider(chosenId)) {
+                await this.chooseProvider(chosenId);
 
                 return;
             }
@@ -416,8 +580,12 @@ class SetupConversation {
 
     // The ways a provider can be used. A provider with one way starts it at once.
     private async chooseProvider(id: string): Promise<void> {
-        if (id === 'claude') {
-            await this.ask({ kind: 'choice', prompt: 'How would you like to use Claude?', options: [{ id: 'subscription', label: 'Subscription', opensLink: true }, { id: 'apiKey', label: 'API key' }] });
+        const base = baseProviderOf(id);
+
+        if (base === 'claude') {
+            const label = formatProviderAccountLabel('claude', this.state.targetAccountId === id ? this.state.targetAccountLabel : undefined);
+
+            await this.ask({ kind: 'choice', prompt: `How would you like to use ${label}?`, options: [{ id: 'subscription', label: 'Subscription', opensLink: true }, { id: 'apiKey', label: 'API key' }] });
 
             return;
         }
@@ -426,7 +594,7 @@ class SetupConversation {
         const apiKey = this.apiKeyById(id);
 
         if (signIn !== undefined && apiKey !== undefined) {
-            const options = id === 'opencode'
+            const options = base === 'opencode'
                 ? [{ id, label: 'Free models' }, { id: `${KEY_CHOICE_PREFIX}${id}`, label: 'My account (API key)' }]
                 : [{ id, label: 'Subscription', opensLink: true }, { id: `${KEY_CHOICE_PREFIX}${id}`, label: 'API key' }];
 
@@ -447,7 +615,7 @@ class SetupConversation {
     }
 
     private isKnownProvider(id: string): boolean {
-        return id === 'claude' || this.signInById(id) !== undefined || this.apiKeyById(id) !== undefined;
+        return baseProviderOf(id) === 'claude' || this.signInById(id) !== undefined || this.apiKeyById(id) !== undefined;
     }
 
     private cancelSessions(): void {
@@ -530,13 +698,14 @@ class SetupConversation {
             return;
         }
 
-        if (this.state.step === 'device') {
-            // A link sign-in does not survive a restart. Its link and code are closed.
+        if (this.state.step === 'device' || this.state.targetAccountId !== undefined) {
+            // A link sign-in or an unfinished additional-account flow does not survive a restart.
             await this.retireActive();
             this.state = { ...this.kept(), step: this.state.ready === true ? 'done' : 'choice' };
+            await this.persist();
         }
 
-        const claudeMode = this.state.mode ?? this.state.claudeMode;
+        const claudeMode = this.state.claudeMode ?? this.state.mode;
         const connected = await this.isConnected(claudeMode);
 
         if (this.isClosed()) {
@@ -821,7 +990,10 @@ class SetupConversation {
                     await this.say('The key was rejected. Try another key.');
                     await this.askSecret(keyProvider, keyProviderVariant);
                 } else if (keyProvider === undefined) {
-                    this.options.vault.set(API_KEY_NAME, trimmedKey);
+                    const targetAccountId = this.state.targetAccountId ?? 'claude';
+                    const secretName = accountApiKeySecretName(API_KEY_NAME, targetAccountId);
+
+                    this.options.vault.set(secretName, trimmedKey);
                     await this.ready(undefined, undefined, true);
                 } else {
                     this.options.vault.set(keyProvider.secretName, trimmedKey);
@@ -849,7 +1021,9 @@ class SetupConversation {
             return;
         }
 
-        this.state = { ...this.kept(), step: 'login', mode: 'subscription' };
+        const targetAccountId = this.state.targetAccountId ?? 'claude';
+
+        this.state = { ...this.kept(), ...this.activeTarget(), step: 'login', mode: 'subscription' };
         await this.persist();
 
         if (this.isClosed()) {
@@ -857,16 +1031,18 @@ class SetupConversation {
         }
 
         try {
-            const session = this.options.startLogin();
+            const session = targetAccountId !== 'claude' && this.options.startLoginFor !== undefined
+                ? this.options.startLoginFor(targetAccountId)
+                : this.options.startLogin();
 
             this.session = session;
-            void this.watchLogin(session);
+            void this.watchLogin(session, targetAccountId);
         } catch {
             await this.fail('Could not start Claude sign-in.');
         }
     }
 
-    private async watchLogin(session: ClaudeLoginSession): Promise<void> {
+    private async watchLogin(session: ClaudeLoginSession, targetAccountId: ProviderAccountId = 'claude'): Promise<void> {
         try {
             const url = await session.signInUrl;
             const noLinkResult = url === null ? await session.finished : undefined;
@@ -888,11 +1064,12 @@ class SetupConversation {
                     return;
                 }
 
+                const label = formatProviderAccountLabel('claude', this.state.targetAccountId === targetAccountId ? this.state.targetAccountLabel : undefined);
                 const link = await this.post({
-                    kind: 'link', text: 'Sign in on the Anthropic page.', label: 'Sign in to Claude', url,
+                    kind: 'link', text: 'Sign in on the Anthropic page.', label: `Sign in to ${label}`, url,
                 });
 
-                this.state = { ...this.kept(), step: 'code', mode: 'subscription', ...(link ? { linkMessageId: link.id } : {}) };
+                this.state = { ...this.kept(), ...this.activeTarget(), step: 'code', mode: 'subscription', ...(link ? { linkMessageId: link.id } : {}) };
                 await this.ask({ kind: 'codeField', prompt: 'Paste the sign-in code here.', placeholder: 'Sign-in code', submitted: false });
             });
 
@@ -905,7 +1082,11 @@ class SetupConversation {
                     return;
                 }
 
-                if (result.ok && await this.isConnected() !== false) {
+                const isAccountConnected = targetAccountId === 'claude'
+                    ? await this.isConnected() !== false
+                    : await this.isClaudeAccountSignedIn(targetAccountId) !== false;
+
+                if (result.ok && isAccountConnected) {
                     await this.ready(undefined, undefined, true);
                 } else {
                     const reason = result.ok ? 'Claude did not confirm sign-in.' : LOGIN_FAILURES[result.reason];
@@ -952,36 +1133,65 @@ class SetupConversation {
     // Without a provider this connects Claude, with one it connects that provider.
     // A fresh connection comes from the owner in this chat. A restart only restores one, so it keeps the provider the bot has.
     private async ready(signIn?: ConnectedProvider, method?: ProviderMethod, isFresh = false): Promise<void> {
+        const targetAccountId = this.state.targetAccountId;
+        const targetAccountLabel = this.state.targetAccountLabel;
+        const isExtraClaude = isFresh && signIn === undefined && targetAccountId !== undefined && targetAccountId !== 'claude' && baseProviderOf(targetAccountId) === 'claude';
         const mode = signIn === undefined ? this.state.mode ?? this.state.claudeMode : undefined;
         const wasDone = this.state.step === 'done';
-        const connection = signIn?.id ?? mode;
+        const connection: ProviderAccountId | undefined = isExtraClaude ? targetAccountId : (signIn?.id ?? mode);
+        const effectiveMethod: ProviderMethod | undefined = isExtraClaude
+            ? (mode === 'apiKey' ? 'apiKey' : 'signIn')
+            : method;
 
         if (connection === undefined || this.isClosed()) {
             return;
         }
 
-        await (method === undefined ? this.options.connect(connection) : this.options.connect(connection, method));
+        const resolvedAccountId: ProviderAccountId = isExtraClaude
+            ? targetAccountId
+            : (signIn?.id ?? 'claude');
+        const resolvedBase = baseProviderOf(resolvedAccountId);
+        const isAdditional = !isPrimaryProviderAccount(resolvedAccountId);
+
+        if (isFresh && isAdditional && resolvedBase !== undefined && this.options.onAccountConnected !== undefined) {
+            await this.options.onAccountConnected({
+                id: resolvedAccountId,
+                provider: resolvedBase,
+                label: targetAccountLabel ?? resolvedAccountId,
+                method: effectiveMethod ?? (mode ?? 'signIn'),
+            });
+        }
+
+        await (effectiveMethod === undefined ? this.options.connect(connection) : this.options.connect(connection, effectiveMethod));
         if (isFresh) {
-            this.disconnected.delete(signIn?.id ?? 'claude');
-            await this.options.useProvider?.(signIn?.id ?? 'claude');
+            if (!isAdditional && resolvedBase !== undefined) {
+                this.disconnected.delete(resolvedBase);
+            }
+
+            await this.options.useProvider?.(resolvedAccountId);
         }
 
         await this.retireActive();
         this.session = undefined;
         this.deviceSession = undefined;
         const previousMessageId = this.state.messageId;
+        const nextClaudeState = !isExtraClaude && mode !== undefined ? { mode, claudeMode: mode } : {};
 
-        this.state = { ...this.kept(), step: 'done', ready: true, ...(mode === undefined ? {} : { mode, claudeMode: mode }) };
+        this.state = { ...this.kept(), step: 'done', ready: true, ...nextClaudeState };
         if (wasDone && previousMessageId !== undefined) {
             this.state.messageId = previousMessageId;
         }
         await this.persist();
 
+        const readyLabel = isExtraClaude
+            ? formatProviderAccountLabel('claude', targetAccountLabel)
+            : (signIn?.label ?? 'Claude');
+
         if (!wasDone || isFresh) {
-            await this.post({ kind: 'text', text: `${signIn?.label ?? 'Claude'} is ready. What would you like to do?`, ...(isFresh ? { providerSwitched: true } : {}) });
+            await this.post({ kind: 'text', text: `${readyLabel} is ready. What would you like to do?`, ...(isFresh ? { providerSwitched: true } : {}) });
         }
 
-        if (mode === 'subscription' && this.options.signOut !== undefined && this.state.messageId === undefined) {
+        if (!isExtraClaude && mode === 'subscription' && this.options.signOut !== undefined && this.state.messageId === undefined) {
             await this.askSignOut();
         }
     }
@@ -1054,7 +1264,7 @@ class SetupConversation {
             return;
         }
 
-        this.state = { ...this.kept(), step: 'device', signIn: signIn.id };
+        this.state = { ...this.kept(), ...this.activeTarget(), step: 'device', signIn: signIn.id };
         await this.persist();
 
         try {
@@ -1152,15 +1362,21 @@ class SetupConversation {
 
     private async askSecret(apiKey?: ProviderApiKey, variant?: ProviderApiKeyVariant): Promise<void> {
         if (apiKey === undefined) {
-            this.state = { ...this.kept(), step: 'secret', mode: 'apiKey' };
+            const targetAccountId = this.state.targetAccountId ?? 'claude';
+            const secretName = accountApiKeySecretName(API_KEY_NAME, targetAccountId);
+            const label = formatProviderAccountLabel('claude', this.state.targetAccountId === targetAccountId ? this.state.targetAccountLabel : undefined);
+            const prompt = targetAccountId === 'claude' ? 'Add your Anthropic API key.' : `Add your Anthropic API key for ${label}.`;
+
+            this.state = { ...this.kept(), ...this.activeTarget(), step: 'secret', mode: 'apiKey' };
             await this.persist();
-            await this.ask({ kind: 'secureForm', prompt: 'Add your Anthropic API key.', secretName: API_KEY_NAME, submitted: false });
+            await this.ask({ kind: 'secureForm', prompt, secretName, submitted: false });
 
             return;
         }
 
         this.state = {
             ...this.kept(),
+            ...this.activeTarget(),
             step: 'secret',
             keyFor: apiKey.id,
             ...(variant === undefined ? {} : { keyMethod: variant.method }),
@@ -1194,4 +1410,4 @@ class SetupConversation {
 }
 
 export { SetupConversation, SetupAnswerError, ProviderDisconnectError, API_KEY_NAME };
-export type { DeviceSignInLink, DeviceSignInResult, DeviceSignInSession, ProviderApiKey, ProviderApiKeyVariant, ProviderMethod, ProviderSignIn, SetupMode, SetupAction, SetupConversationOptions };
+export type { DeviceSignInLink, DeviceSignInResult, DeviceSignInSession, ExtraAccountInfo, OfferAccountTarget, ProviderApiKey, ProviderApiKeyVariant, ProviderMethod, ProviderSignIn, SetupMode, SetupAction, SetupConversationOptions };

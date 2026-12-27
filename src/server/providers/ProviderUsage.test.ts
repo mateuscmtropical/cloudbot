@@ -30,6 +30,45 @@ it('drops usage only for the disconnected provider', async () => {
         .toHaveBeenCalledTimes(2);
 });
 
+it('tracks separate usage per account of the same provider and clears only the disconnected account', async () => {
+    const primaryClaude = vi.fn(() => Promise.resolve([{ label: 'Session', usedPercent: 30, resetsAt: null, resetsText: null }]));
+    const workClaude = vi.fn(() => Promise.resolve([{ label: 'Session', usedPercent: 5, resetsAt: null, resetsText: null }]));
+    const usage = new ProviderUsage({ claude: primaryClaude }, {
+        sourceFor: accountId => (accountId === 'claude--work' ? workClaude : undefined),
+        labelFor: accountId => (accountId === 'claude--work' ? 'Claude (Work)' : 'Claude (Personal)'),
+        accountLabelFor: accountId => (accountId === 'claude--work' ? 'Work' : 'Personal'),
+    });
+
+    const summaries = await usage.read(['claude', 'claude--work']);
+
+    expect(summaries)
+        .toEqual([
+            {
+                provider: 'claude',
+                accountLabel: 'Personal',
+                label: 'Claude (Personal)',
+                hasSource: true,
+                windows: [{ label: 'Session', usedPercent: 30, resetsAt: null, resetsText: null }],
+            },
+            {
+                provider: 'claude--work',
+                baseProvider: 'claude',
+                accountLabel: 'Work',
+                label: 'Claude (Work)',
+                hasSource: true,
+                windows: [{ label: 'Session', usedPercent: 5, resetsAt: null, resetsText: null }],
+            },
+        ]);
+
+    usage.clear('claude--work');
+    await usage.read(['claude', 'claude--work']);
+
+    expect(primaryClaude)
+        .toHaveBeenCalledTimes(1);
+    expect(workClaude)
+        .toHaveBeenCalledTimes(2);
+});
+
 describe('parseClaudeUsage', () => {
     it('reads each limit line with its percent and reset text', () => {
         expect(parseClaudeUsage(CLAUDE_USAGE_TEXT))

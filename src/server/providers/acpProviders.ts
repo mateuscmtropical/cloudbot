@@ -1,5 +1,3 @@
-import { join } from 'node:path';
-
 import { childPath } from '../childEnvironment.ts';
 import { AcpEngine } from '../agent/AcpEngine.ts';
 import type { AcpMidTurnMethod } from '../agent/AcpInbox.ts';
@@ -20,6 +18,8 @@ import type { ProviderEngine } from './ProviderRunner.ts';
 import type { CliModelList } from './CliModelList.ts';
 import type { CliCommand } from './cliCommands.ts';
 import type { ProviderModelCatalogs } from './ProviderModelCatalogs.ts';
+import { accountApiKeySecretName, acpAccountHomeDir, formatProviderAccountLabel, parseProviderAccountId } from './providerAccounts.ts';
+import type { ProviderAccountId } from './providerAccounts.ts';
 import type { ProviderId } from './providerIds.ts';
 
 type AcpProviderId = Exclude<ProviderId, 'claude' | 'chatgpt'>;
@@ -85,17 +85,34 @@ interface AcpProvidersOptions {
     agentUser: string | undefined;
     vault: Vault;
     loopback: LoopbackToolServer;
-    // The way each provider was connected last, read when a turn starts.
-    isDisconnected?: (provider: ProviderId) => boolean;
-    methodFor: (provider: ProviderId) => Promise<ProviderMethod | undefined>;
+    // The way each provider account was connected last, read when a turn starts.
+    isDisconnected?: (provider: ProviderAccountId) => boolean;
+    methodFor: (provider: ProviderAccountId) => Promise<ProviderMethod | undefined>;
     // A folder for the CLIs in local mode. Docker runs them as the agent user, in its own home.
     dataDir: string;
     // Local mode runs a CLI only when its absolute path is given, such as CLOUDBOT_GEMINI_PATH.
     localPaths: Partial<Record<AcpProviderId, string>>;
     modelCatalogs?: ProviderModelCatalogs | undefined;
-    // The models agy lists. Only Docker has it, since the Gemini subscription needs the wrapper.
+    // The models agy lists for the primary account. Only Docker has it, since the Gemini subscription needs the wrapper.
     agyModels?: CliModelList | undefined;
-    // Reads the slash commands of agy, also only in Docker.
+    // Reads the slash commands of agy for the primary account, also only in Docker.
+    readAgyCommands?: (() => Promise<CliCommand[]>) | undefined;
+}
+
+interface AcpAccountRuntime {
+    id: ProviderAccountId;
+    provider: AcpProviderId;
+    engine: ProviderEngine;
+    signIn?: ProviderSignIn | undefined;
+    apiKey?: ProviderApiKey | undefined;
+    forgetStatus: () => void;
+    close: () => Promise<void>;
+}
+
+interface AcpAccountBuildOptions {
+    accountId: ProviderAccountId;
+    accountLabel?: string | undefined;
+    agyModels?: CliModelList | undefined;
     readAgyCommands?: (() => Promise<CliCommand[]>) | undefined;
 }
 
@@ -105,6 +122,8 @@ interface AcpProviders {
     apiKeys: ProviderApiKey[];
     available: ProviderId[];
     forgetStatus: (provider: ProviderId) => void;
+    // Builds an isolated runtime for an additional account of an available ACP provider.
+    createAccount: (account: AcpAccountBuildOptions) => Promise<AcpAccountRuntime | undefined>;
     close: () => Promise<void>;
 }
 
@@ -315,8 +334,12 @@ async function checkKeyAt(url: string, keyHeader: KeyHeader, key: string, badKey
 }
 
 // Asks the wrapper whether the provider keeps a sign-in. It ends with 0 when it does.
-function readWrapperStatus(launch: { spawnFunction: SpawnFunction }, provider: AcpProviderId): Promise<boolean | undefined> {
-    const child = launch.spawnFunction(PROVIDER_AGENT_WRAPPER, [provider, 'status'], { stdio: 'ignore', env: { PATH: childPath() } });
+function readWrapperStatus(launch: { spawnFunction: SpawnFunction }, provider: AcpProviderId, accountSlug?: string): Promise<boolean | undefined> {
+    const environment: Record<string, string> = {
+        PATH: childPath(),
+        ...(accountSlug === undefined ? {} : { CLOUDBOT_PROVIDER_ACCOUNT: accountSlug }),
+    };
+    const child = launch.spawnFunction(PROVIDER_AGENT_WRAPPER, [provider, 'status'], { stdio: 'ignore', env: environment });
 
     return new Promise((resolve) => {
         child.once('error', () => {
@@ -330,7 +353,7 @@ function readWrapperStatus(launch: { spawnFunction: SpawnFunction }, provider: A
 
 // A Gemini key runs on the Gemini CLI, which reports its own list, so only the subscription gets the agy list. When agy
 // cannot list its models, the picker keeps the last list. When it is signed out, the list goes.
-async function offerAgyModels(catalogs: ProviderModelCatalogs | undefined, provider: AcpProviderId, method: ProviderMethod | undefined, isSignedIn: boolean, agyModels: CliModelList | undefined): Promise<void> {
+async function offerAgyModels(catalogs: ProviderModelCatalogs | undefined, provider: ProviderAccountId, method: ProviderMethod | undefined, isSignedIn: boolean, agyModels: CliModelList | undefined): Promise<void> {
     if (!isSignedIn) {
         agyModels?.forget();
     }
@@ -356,7 +379,7 @@ async function offerAgyModels(catalogs: ProviderModelCatalogs | undefined, provi
 }
 
 // Headless agy does not say which commands it has, so the Docker wrapper asks its ACP server, see docker/agy-commands.js.
-async function offerAgyCommands(catalogs: ProviderModelCatalogs | undefined, provider: AcpProviderId, readCommands: (() => Promise<CliCommand[]>) | undefined): Promise<void> {
+async function offerAgyCommands(catalogs: ProviderModelCatalogs | undefined, provider: ProviderAccountId, readCommands: (() => Promise<CliCommand[]>) | undefined): Promise<void> {
     if (catalogs === undefined || readCommands === undefined) {
         return;
     }
@@ -420,46 +443,66 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
         signalProcessTree(child, action, undefined);
     });
 
-    const built = usable.map(async (spec) => {
+    async function buildForAccount(
+        spec: AcpProviderSpec,
+        accountId: ProviderAccountId,
+        accountSlug: string | undefined,
+        displayLabel: string,
+        agyModelsForAccount: CliModelList | undefined,
+        readAgyCommandsForAccount: (() => Promise<CliCommand[]>) | undefined,
+    ): Promise<AcpAccountRuntime> {
         const localPath = options.localPaths[spec.id] ?? PROVIDER_AGENT_WRAPPER;
         const command = launch === undefined ? localPath : PROVIDER_AGENT_WRAPPER;
         const args = launch === undefined ? LOCAL_ACP_ARGS[spec.id] : [spec.id, 'acp'];
-        const home = join(options.dataDir, 'providers', spec.id, 'home');
+        const home = acpAccountHomeDir(options.dataDir, spec.id, accountSlug);
+        const accountEnv: Record<string, string> = accountSlug === undefined ? {} : { CLOUDBOT_PROVIDER_ACCOUNT: accountSlug };
         // The Gemini subscription runs on agy, which has no ACP mode. It needs the Docker wrapper, so local mode has none.
         const agyEngine = spec.signIn?.usesAgy === true && launch !== undefined
-            ? new AgyEngine({ label: spec.label, command: PROVIDER_AGENT_WRAPPER, args: [spec.id, 'agy'], launch, loopback: options.loopback, models: options.agyModels, loadCommands: () => offerAgyCommands(options.modelCatalogs, spec.id, options.readAgyCommands) })
+            ? new AgyEngine({
+                    label: displayLabel,
+                    command: PROVIDER_AGENT_WRAPPER,
+                    args: [spec.id, 'agy'],
+                    launch,
+                    loopback: options.loopback,
+                    environment: accountEnv,
+                    models: agyModelsForAccount,
+                    loadCommands: () => offerAgyCommands(options.modelCatalogs, accountId, readAgyCommandsForAccount),
+                })
             : undefined;
         const signInEngine = spec.signIn === undefined || spec.signIn.usesAgy === true
             ? undefined
             : new AcpEngine({
-                    label: spec.label, command, args, homeFor: () => home, loopback: options.loopback, launch,
-                    provider: spec.id, modelCatalogs: options.modelCatalogs,
+                    label: displayLabel, command, args, homeFor: () => home, loopback: options.loopback, launch,
+                    provider: accountId, modelCatalogs: options.modelCatalogs,
                     authMethodId: spec.signIn.authMethodId, headlessAuth: spec.signIn.headlessAuth,
+                    environment: accountEnv,
                     askModeId: spec.askModeId, runModeIds: spec.runModeIds, midTurnMethod: spec.midTurnMethod, workModeId: spec.workModeId, answersCommandsEarly: spec.answersCommandsEarly,
                 });
         const keySpec = spec.apiKey;
-        const canUseKey = keySpec !== undefined;
-        const proxy = canUseKey ? await startKeyProxy({ vault: options.vault, secretName: keySpec.secretName, upstreamUrl: keySpec.upstreamUrl, keyHeader: keySpec.keyHeader }) : undefined;
+        const secretName = keySpec === undefined ? undefined : accountApiKeySecretName(keySpec.secretName, accountId);
+        const proxy = keySpec !== undefined && secretName !== undefined
+            ? await startKeyProxy({ vault: options.vault, secretName, upstreamUrl: keySpec.upstreamUrl, keyHeader: keySpec.keyHeader })
+            : undefined;
         const keyVariantSpecs = keySpec === undefined
             ? []
-            : keySpec.variants ?? [{ method: 'apiKey' as const, label: spec.label, site: keySpec.site, checkUrl: keySpec.checkUrl, environment: keySpec.environment }];
+            : keySpec.variants ?? [{ method: 'apiKey' as const, label: displayLabel, site: keySpec.site, checkUrl: keySpec.checkUrl, environment: keySpec.environment }];
         const keyRunnerEntries = proxy === undefined || keySpec === undefined
             ? []
             : keyVariantSpecs.map((variant) => {
                     // A variant can run through its own action of the Docker wrapper. Local mode uses the same command.
                     const variantArgs = launch !== undefined && variant.action !== undefined ? [spec.id, variant.action] : args;
                     const engine = new AcpEngine({
-                        label: spec.label,
+                        label: displayLabel,
                         command,
                         args: variantArgs,
                         homeFor: () => home,
                         loopback: options.loopback,
                         launch,
-                        provider: spec.id,
+                        provider: accountId,
                         modelCatalogs: options.modelCatalogs,
                         authMethodId: keySpec.authMethodId,
                         headlessAuth: keySpec.headlessAuth,
-                        environment: variant.environment(proxy.url),
+                        environment: { ...accountEnv, ...variant.environment(proxy.url) },
                         askModeId: spec.askModeId,
                         runModeIds: spec.runModeIds,
                         midTurnMethod: spec.midTurnMethod,
@@ -472,27 +515,22 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
         const keyRunner = keyRunnerEntries[0]?.[1];
         const keyRunners: Partial<Record<ProviderMethod, AgentRunner>> = Object.fromEntries(keyRunnerEntries);
 
-        if (proxy !== undefined) {
-            proxies.push(proxy);
-        }
-
         let checkedAt = 0;
         let generation = 0;
-
-        forget.set(spec.id, () => {
+        const forgetAccount = (): void => {
             generation += 1;
             checkedAt = 0;
-        });
+        };
 
         const isSignedIn = async (): Promise<boolean | undefined> => {
             const started = generation;
 
             if (spec.signIn?.usesAgy === true) {
-                const isAgySignedIn = launch === undefined ? false : await readWrapperStatus(launch, spec.id);
-                const method = await options.methodFor(spec.id);
+                const isAgySignedIn = launch === undefined ? false : await readWrapperStatus(launch, spec.id, accountSlug);
+                const method = await options.methodFor(accountId);
 
                 if (started === generation && isAgySignedIn !== undefined) {
-                    await offerAgyModels(options.modelCatalogs, spec.id, method, isAgySignedIn, options.agyModels);
+                    await offerAgyModels(options.modelCatalogs, accountId, method, isAgySignedIn, agyModelsForAccount);
                 }
 
                 return isAgySignedIn;
@@ -508,7 +546,7 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
 
             // The agent user cannot enter the data folder, so its check runs in /tmp, which holds nothing of the bots.
             const checkFolder = launch === undefined ? home : '/tmp';
-            const modelRevision = options.modelCatalogs?.revision(spec.id);
+            const modelRevision = options.modelCatalogs?.revision(accountId);
             const status = await signInEngine.isSignedIn('setup', checkFolder, modelRevision);
 
             if (started === generation) {
@@ -518,19 +556,20 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
             return status;
         };
 
+        let signIn: ProviderSignIn | undefined;
+
         if (spec.signIn !== undefined) {
             const signInSpec = spec.signIn;
             const loginArgs = launch === undefined ? LOCAL_LOGIN_ARGS[spec.id] : [spec.id, 'login'];
-
             const login: ProviderSignIn = signInSpec.isFree === true || loginArgs === undefined
                 ? {
-                        id: spec.id, label: spec.label, site: signInSpec.site, optionLabel: signInSpec.optionLabel, isFree: true, isSignedIn,
+                        id: accountId, label: displayLabel, site: signInSpec.site, optionLabel: signInSpec.optionLabel, isFree: true, isSignedIn,
                         // A free provider has nothing to sign in to, so its sign-in ends at once.
                         start: () => ({ link: Promise.resolve(null), finished: Promise.resolve({ ok: true }), cancel: () => undefined }),
                     }
                 : createCliSignIn({
-                        id: spec.id, label: spec.label, site: signInSpec.site, optionLabel: signInSpec.optionLabel, needsCode: signInSpec.needsCode,
-                        command, args: loginArgs, environment: { PATH: childPath(), HOME: home }, isSignedIn,
+                        id: accountId, label: displayLabel, site: signInSpec.site, optionLabel: signInSpec.optionLabel, needsCode: signInSpec.needsCode,
+                        command, args: loginArgs, environment: { PATH: childPath(), HOME: home, ...accountEnv }, isSignedIn,
                         spawnFunction: launch?.spawnFunction, signalProcess: signalLocal,
                     });
 
@@ -542,22 +581,24 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
 
                     await signInEngine.signOut();
                 } else {
-                    await runCliLogout(spec.id, command, home, launch);
+                    await runCliLogout(spec.id, command, home, launch, undefined, accountSlug);
                 }
 
-                forget.get(spec.id)?.();
+                forgetAccount();
                 // A successful logout stands when the follow-up check cannot open a session.
                 if (await isSignedIn() === true) {
                     throw new Error('The CLI still reports a sign-in.');
                 }
             };
 
-            signIns.push({ ...login, signOut });
+            signIn = { ...login, signOut };
         }
 
-        if (keySpec !== undefined && keyRunner !== undefined) {
-            apiKeys.push({
-                id: spec.id, label: spec.label, site: keySpec.site, secretName: keySpec.secretName,
+        let apiKey: ProviderApiKey | undefined;
+
+        if (keySpec !== undefined && secretName !== undefined && keyRunner !== undefined) {
+            apiKey = {
+                id: accountId, label: displayLabel, site: keySpec.site, secretName,
                 checkKey: key => checkKeyAt(keySpec.checkUrl, keySpec.keyHeader, key, keySpec.badKeyStatus),
                 ...(keySpec.variants === undefined
                     ? {}
@@ -569,30 +610,57 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                                 checkKey: key => checkKeyAt(variant.checkUrl, keySpec.keyHeader, key, keySpec.badKeyStatus),
                             })),
                         }),
-            });
+            };
         }
 
-        const runner = methodRunner(agyEngine ?? signInEngine, keyRunner, () => options.methodFor(spec.id), keyRunners);
-
-        engines[spec.id] = {
+        const runner = methodRunner(agyEngine ?? signInEngine, keyRunner, () => options.methodFor(accountId), keyRunners);
+        const engine: ProviderEngine = {
             runner,
             loadCommands: async () => {
                 await runner.loadCommands?.();
             },
             isConnected: async () => {
-                if (options.isDisconnected?.(spec.id) === true) {
+                if (options.isDisconnected?.(accountId) === true) {
                     return false;
                 }
 
-                const method = await options.methodFor(spec.id);
+                const method = await options.methodFor(accountId);
 
-                if ((method === 'apiKey' || method === 'apiKeyZen' || method === 'apiKeyGo') && keySpec !== undefined) {
-                    return options.vault.has(keySpec.secretName);
+                if ((method === 'apiKey' || method === 'apiKeyZen' || method === 'apiKeyGo') && secretName !== undefined) {
+                    return options.vault.has(secretName);
                 }
 
                 return await isSignedIn() === true;
             },
         };
+
+        return {
+            id: accountId,
+            provider: spec.id,
+            engine,
+            signIn,
+            apiKey,
+            forgetStatus: forgetAccount,
+            close: async () => {
+                await proxy?.close();
+            },
+        };
+    }
+
+    const built = usable.map(async (spec) => {
+        const runtime = await buildForAccount(spec, spec.id, undefined, spec.label, options.agyModels, options.readAgyCommands);
+
+        forget.set(spec.id, runtime.forgetStatus);
+        engines[spec.id] = runtime.engine;
+        if (runtime.signIn !== undefined) {
+            signIns.push(runtime.signIn);
+        }
+
+        if (runtime.apiKey !== undefined) {
+            apiKeys.push(runtime.apiKey);
+        }
+
+        proxies.push({ url: '', close: runtime.close });
     });
 
     await Promise.all(built);
@@ -609,6 +677,23 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
         apiKeys,
         forgetStatus: provider => forget.get(provider)?.(),
         available: usable.map(spec => spec.id),
+        createAccount: async (account) => {
+            const parsed = parseProviderAccountId(account.accountId);
+
+            if (parsed === undefined || parsed.isPrimary || parsed.accountSlug === undefined) {
+                return undefined;
+            }
+
+            const spec = usable.find(candidate => candidate.id === parsed.provider);
+
+            if (spec === undefined) {
+                return undefined;
+            }
+
+            const displayLabel = formatProviderAccountLabel(spec.id, account.accountLabel ?? parsed.accountSlug);
+
+            return buildForAccount(spec, account.accountId, parsed.accountSlug, displayLabel, account.agyModels, account.readAgyCommands);
+        },
         close: async () => {
             const closing = proxies.map(proxy => proxy.close());
 
@@ -618,4 +703,4 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
 }
 
 export { ACP_PROVIDERS, BEARER, LOCAL_ACP_ARGS, PLACEHOLDER_KEY, checkKeyAt, createAcpProviders, methodRunner, offerAgyModels, openCodeKeyEnvironment, readLocalAcpPaths };
-export type { AcpProviderId, AcpProviderSpec, AcpProviders };
+export type { AcpAccountBuildOptions, AcpAccountRuntime, AcpProviderId, AcpProviderSpec, AcpProviders };
