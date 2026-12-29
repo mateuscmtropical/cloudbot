@@ -4,6 +4,7 @@ import { tool } from '../agent/cloudbotTool.ts';
 import type { CloudbotTool } from '../agent/createProfileToolServer.ts';
 import { PROFILE_SERVER_NAME } from '../agent/createProfileToolServer.ts';
 import type { ProviderUsageSummary } from '../../shared/providerTypes.ts';
+import type { ConnectedProviders } from './ConnectedProviders.ts';
 import { describeProviderUsage } from './ProviderUsage.ts';
 import { baseProviderOf, fallbackProviderAccountLabel, isProviderAccountId } from './providerAccounts.ts';
 import type { ProviderAccountId } from './providerAccounts.ts';
@@ -44,6 +45,8 @@ interface ProviderToolDependencies {
     disconnect?: (provider: ProviderAccountId) => Promise<boolean>;
     isDisconnected?: (provider: ProviderAccountId) => boolean;
     connected: () => Promise<ProviderAccountId[]>;
+    // Shared cache and progressive status tracker when wired by the server.
+    connectedProviders?: ConnectedProviders | undefined;
     // Asks the CLIs now, without a kept answer. Without it, connected is asked.
     checkConnected?: (() => Promise<ProviderAccountId[]>) | undefined;
     providerFor: (botId: string) => Promise<ProviderAccountId>;
@@ -55,6 +58,8 @@ interface ProviderToolDependencies {
     connectionVersion?: (() => number) | undefined;
     // The plan usage of each connected provider account, read through its own CLI. Without it the usage is not offered.
     usage?: (() => Promise<ProviderUsageSummary[]>) | undefined;
+    // Streams plan usage summaries as each provider finishes.
+    usageStream?: ((providers: ProviderAccountId[], onSummary: (summary: ProviderUsageSummary) => void, options?: { refreshEmpty?: boolean }) => Promise<void>) | undefined;
     // The plan usage of one provider account. The chat asks for the provider of its bot alone, so no other CLI has to run.
     usageOf?: ((provider: ProviderAccountId) => Promise<ProviderUsageSummary | undefined>) | undefined;
 }

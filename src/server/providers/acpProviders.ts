@@ -516,21 +516,27 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
         const keyRunners: Partial<Record<ProviderMethod, AgentRunner>> = Object.fromEntries(keyRunnerEntries);
 
         let checkedAt = 0;
+        let cachedStatus: boolean | undefined;
+        let inFlightCheck: Promise<boolean | undefined> | undefined;
         let generation = 0;
         const forgetAccount = (): void => {
             generation += 1;
             checkedAt = 0;
+            cachedStatus = undefined;
+            inFlightCheck = undefined;
         };
 
-        const isSignedIn = async (): Promise<boolean | undefined> => {
-            const started = generation;
-
+        const runStatusCheck = async (started: number): Promise<boolean | undefined> => {
             if (spec.signIn?.usesAgy === true) {
                 const isAgySignedIn = launch === undefined ? false : await readWrapperStatus(launch, spec.id, accountSlug);
                 const method = await options.methodFor(accountId);
 
                 if (started === generation && isAgySignedIn !== undefined) {
-                    await offerAgyModels(options.modelCatalogs, accountId, method, isAgySignedIn, agyModelsForAccount);
+                    cachedStatus = isAgySignedIn;
+                    checkedAt = Date.now();
+                    // Model catalog refresh runs in the background so opening the menu never blocks on agy models.
+                    void offerAgyModels(options.modelCatalogs, accountId, method, isAgySignedIn, agyModelsForAccount)
+                        .catch(() => undefined);
                 }
 
                 return isAgySignedIn;
@@ -540,20 +546,45 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                 return false;
             }
 
-            if (Date.now() - checkedAt < STATUS_CACHE_MS) {
-                return true;
-            }
-
             // The agent user cannot enter the data folder, so its check runs in /tmp, which holds nothing of the bots.
             const checkFolder = launch === undefined ? home : '/tmp';
             const modelRevision = options.modelCatalogs?.revision(accountId);
             const status = await signInEngine.isSignedIn('setup', checkFolder, modelRevision);
 
-            if (started === generation) {
-                checkedAt = status === true ? Date.now() : 0;
+            if (started === generation && status !== undefined) {
+                cachedStatus = status;
+                checkedAt = Date.now();
             }
 
             return status;
+        };
+
+        const isSignedIn = (): Promise<boolean | undefined> => {
+            if (cachedStatus !== undefined && Date.now() - checkedAt < STATUS_CACHE_MS) {
+                return Promise.resolve(cachedStatus);
+            }
+
+            if (inFlightCheck !== undefined) {
+                return inFlightCheck;
+            }
+
+            const started = generation;
+            const running = runStatusCheck(started)
+                .finally(() => {
+                    if (inFlightCheck === running) {
+                        inFlightCheck = undefined;
+                    }
+                });
+
+            inFlightCheck = running;
+
+            return running;
+        };
+
+        const checkFreshSignIn = (): Promise<boolean | undefined> => {
+            forgetAccount();
+
+            return isSignedIn();
         };
 
         let signIn: ProviderSignIn | undefined;
@@ -565,11 +596,15 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                 ? {
                         id: accountId, label: displayLabel, site: signInSpec.site, optionLabel: signInSpec.optionLabel, isFree: true, isSignedIn,
                         // A free provider has nothing to sign in to, so its sign-in ends at once.
-                        start: () => ({ link: Promise.resolve(null), finished: Promise.resolve({ ok: true }), cancel: () => undefined }),
+                        start: () => {
+                            forgetAccount();
+
+                            return { link: Promise.resolve(null), finished: Promise.resolve({ ok: true }), cancel: () => undefined };
+                        },
                     }
                 : createCliSignIn({
                         id: accountId, label: displayLabel, site: signInSpec.site, optionLabel: signInSpec.optionLabel, needsCode: signInSpec.needsCode,
-                        command, args: loginArgs, environment: { PATH: childPath(), HOME: home, ...accountEnv }, isSignedIn,
+                        command, args: loginArgs, environment: { PATH: childPath(), HOME: home, ...accountEnv }, isSignedIn: checkFreshSignIn,
                         spawnFunction: launch?.spawnFunction, signalProcess: signalLocal,
                     });
 
@@ -591,7 +626,13 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                 }
             };
 
-            signIn = { ...login, signOut };
+            const startLogin = (): ReturnType<ProviderSignIn['start']> => {
+                forgetAccount();
+
+                return login.start();
+            };
+
+            signIn = { ...login, start: startLogin, isSignedIn, signOut };
         }
 
         let apiKey: ProviderApiKey | undefined;

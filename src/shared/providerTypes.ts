@@ -114,4 +114,39 @@ interface ProviderConnectResponse {
     accountId?: string | undefined;
 }
 
-export type { BotProviderSummary, LiveRuntimeSummary, ProviderChoiceSummary, ProviderConnectResponse, ProviderModelOptionSummary, ProviderUsageSummary, ProviderUsageWindow, SlashCommandSummary, WorkKindSummary };
+// First event of GET /api/providers/stream: every account with its known state, plus the ids still being checked.
+interface ProviderStreamSnapshotEvent {
+    providers: ProviderChoiceSummary[];
+    pendingIds: string[];
+}
+
+// Incremental event of GET /api/providers/stream as each provider's sign-in check finishes.
+interface ProviderStreamUpdateEvent {
+    id: string;
+    isConnected: boolean;
+}
+
+// First event of GET /api/providers/usage/stream: the connected providers whose usage will stream in.
+interface ProviderUsageStreamPlanEvent {
+    providers: Array<{
+        provider: string;
+        baseProvider?: string | undefined;
+        accountLabel?: string | undefined;
+        label: string;
+    }>;
+}
+
+export type {
+    BotProviderSummary,
+    LiveRuntimeSummary,
+    ProviderChoiceSummary,
+    ProviderConnectResponse,
+    ProviderModelOptionSummary,
+    ProviderStreamSnapshotEvent,
+    ProviderStreamUpdateEvent,
+    ProviderUsageStreamPlanEvent,
+    ProviderUsageSummary,
+    ProviderUsageWindow,
+    SlashCommandSummary,
+    WorkKindSummary,
+};

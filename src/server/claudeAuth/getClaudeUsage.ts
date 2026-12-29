@@ -25,8 +25,14 @@ function runUsageCommand(command: string, commandArguments: string[], environmen
 }
 
 // The text of the CLI's own `/usage` screen. It is empty when the CLI gives no usage, such as with an API key.
+// Skipping plugins and MCP servers keeps this fast on small machines.
 async function getClaudeUsageText(options: ClaudeAuthStatusOptions): Promise<string> {
-    const invocation = buildClaudeCommand(options.claudePath, ['-p', '/usage', '--output-format', 'json', '--no-session-persistence'], options.agentUser, options.configDir);
+    const invocation = buildClaudeCommand(
+        options.claudePath,
+        ['-p', '/usage', '--output-format', 'json', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', ''],
+        options.agentUser,
+        options.configDir,
+    );
     const runCommand = options.runCommand ?? runUsageCommand;
     const output = await runCommand(invocation.command, invocation.args, invocation.env);
     const answer: unknown = JSON.parse(output);

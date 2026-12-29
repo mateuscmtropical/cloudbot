@@ -643,6 +643,47 @@ describe('provider routes', () => {
         expect(currentConnected)
             .toEqual(['claude']);
     });
+
+    it('streams providers and plan usage progressively over SSE', async () => {
+        const { request, dependencies } = createTestApp(['claude', 'gemini']);
+
+        dependencies.usageStream = (providers, onSummary) => {
+            providers.forEach((provider) => {
+                onSummary({
+                    provider,
+                    label: provider === 'claude' ? 'Claude' : 'Gemini',
+                    hasSource: true,
+                    windows: [{ label: 'Session', usedPercent: 25, resetsAt: null, resetsText: null }],
+                });
+            });
+
+            return Promise.resolve();
+        };
+
+        const providerStream = await request('/api/providers/stream');
+        const providerText = await providerStream.text();
+
+        expect(providerStream.status)
+            .toBe(200);
+        expect(providerStream.headers.get('content-type'))
+            .toContain('text/event-stream');
+        expect(providerText)
+            .toContain('event: snapshot');
+        expect(providerText)
+            .toContain('event: done');
+
+        const usageStream = await request('/api/providers/usage/stream?priority=gemini');
+        const usageText = await usageStream.text();
+
+        expect(usageStream.status)
+            .toBe(200);
+        expect(usageText)
+            .toContain('event: plan');
+        expect(usageText.indexOf('"provider":"gemini"'))
+            .toBeLessThan(usageText.indexOf('"provider":"claude"'));
+        expect(usageText)
+            .toContain('event: done');
+    });
 });
 
 describe('modelFor', () => {

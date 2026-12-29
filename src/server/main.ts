@@ -330,8 +330,8 @@ async function offerClaudeModels(): Promise<void> {
     }
 }
 // The provider list is built below. It is read only when an owner saves a choice.
-// One kept answer about the sign-ins for the pages, the turns and the tools, since asking each CLI can take a minute.
-const connectedProviders = new ConnectedProviders(() => setup.connectedProviders(), () => setup.connectionVersion());
+// One kept answer about the sign-ins for the pages, the turns and the tools, since asking each CLI can take a moment.
+const connectedProviders = new ConnectedProviders(onChecked => setup.connectedProviders(onChecked), () => setup.connectionVersion());
 const workSettings = new WorkSettings({ settings, modelStore, modelCatalogs: providerModelCatalogs, providerFor: botId => providerChoices.forBot(botId), available: () => providerTools.available, connected: () => connectedProviders.read(), labelFor: accountId => accountManager.labelFor(accountId) });
 const limitStore = new LimitStore(opened.db);
 const webhookStore = new WebhookStore(opened.db);
@@ -686,6 +686,7 @@ const providerTools: ProviderToolDependencies = {
         }
     }),
     connected: () => connectedProviders.read(),
+    connectedProviders,
     checkConnected: () => setup.connectedProviders(),
     providerFor: botId => providerChoices.forBot(botId),
     setProvider: (botId, provider) => providerChoices.setForBot(botId, provider),
@@ -708,6 +709,7 @@ const providerTools: ProviderToolDependencies = {
 
         return providerUsage.read(connected);
     },
+    usageStream: (providers, onSummary, options) => providerUsage.readStream(providers, onSummary, options),
     usageOf: async (provider) => {
         const [summary] = await providerUsage.read([provider]);
 
@@ -1039,6 +1041,12 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (address) => {
         .then(() => {
             if (setup.isClaudeConnected()) {
                 void offerClaudeModels();
+            }
+
+            // Warm the shared provider check cache in the background so opening the menu does not wait.
+            if (setup.isDone()) {
+                void connectedProviders.read()
+                    .catch(() => undefined);
             }
 
             return chatService.publishStartEnded();
