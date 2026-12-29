@@ -302,6 +302,14 @@ function createApp(options: AppOptions): Hono {
         return next();
     });
 
+    app.patch('/api/providers/accounts/:id', async (context, next) => {
+        if (options.hubRole === 'group' && readActing(context)?.role !== 'owner') {
+            return context.json({ error: 'Only the group owner can rename provider accounts.' }, 403);
+        }
+
+        return next();
+    });
+
     app.get('/api/hub-role', (context) => {
         const acting = readActing(context);
 

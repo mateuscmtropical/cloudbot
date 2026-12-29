@@ -234,8 +234,11 @@ function buildAppsParagraph(names: string[] | undefined): string {
     }
 
     const listText = names.length === 0 ? 'none' : names.join(', ');
+    const multiAccountNote = names.some(entry => entry.includes('('))
+        ? ' When multiple accounts of the same app are connected, check app_list or the account labels above, use the account the owner asked for, and mention which account you used.'
+        : '';
 
-    return `Connected apps: ${listText}. Use mcp__<app>__<tool> when present, or app_tools and app_call for any live connected app (try them before saying an app is unavailable, even if earlier messages said so). To pass a workspace file as base64, use app_call with files instead of typing base64.`;
+    return `Connected apps: ${listText}. Use mcp__<app>__<tool> when present, or app_tools and app_call for any live connected app (try them before saying an app is unavailable, even if earlier messages said so). To pass a workspace file as base64, use app_call with files instead of typing base64.${multiAccountNote}`;
 }
 
 // The owner set these rules in the web app, so unlike the description they are instructions.

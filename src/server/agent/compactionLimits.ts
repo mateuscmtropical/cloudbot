@@ -1,4 +1,5 @@
-import type { ProviderId } from '../providers/providerIds.ts';
+import { baseProviderOf } from '../providers/providerAccounts.ts';
+import type { ProviderAccountId } from '../providers/providerAccounts.ts';
 
 // The context size where the CLI of a turn compacts the conversation. A model with a smaller context compacts earlier,
 // at its own safe point: both CLIs take the lower of the two.
@@ -23,8 +24,10 @@ function effectiveContextWindow(modelWindow: number | undefined, compactAtTokens
 }
 
 // Returns the compaction token limit CloudBot always enforces for a provider, or undefined when the CLI keeps its own limit.
-function compactionLimitForProvider(provider: ProviderId): number | undefined {
-    if (provider === 'claude' || provider === 'chatgpt') {
+function compactionLimitForProvider(provider: ProviderAccountId): number | undefined {
+    const baseProvider = baseProviderOf(provider);
+
+    if (baseProvider === 'claude' || baseProvider === 'chatgpt') {
         return COMPACT_AT_TOKENS;
     }
 

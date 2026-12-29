@@ -12,6 +12,10 @@ interface ConnectedAppSummary {
     url: string;
     status: ConnectedAppStatus;
     toolCount: number;
+    // The base catalog app name (such as "google-colab") when this connection is an account of a catalog app.
+    catalogName?: string | undefined;
+    // The account label chosen by the owner (such as "Personal" or "Work").
+    accountLabel?: string | undefined;
     // A short reason for a failed or waiting server. It never holds a token or an address of this machine.
     problem?: string | undefined;
 }
@@ -31,5 +35,102 @@ type AppSignInStart
         | { status: 'google_not_configured' }
         | { status: 'failed'; problem: string };
 
-export { APP_OAUTH_CALLBACK_PATH, CONNECTED_APP_STATUSES };
+const MAX_APP_NAME_LENGTH = 31;
+const MAX_ACCOUNT_LABEL_LENGTH = 40;
+
+function normalizeAccountLabel(raw: string | undefined | null): string | undefined {
+    if (typeof raw !== 'string') {
+        return undefined;
+    }
+
+    const cleaned = raw
+        .replace(/[\r\n\t\0]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, MAX_ACCOUNT_LABEL_LENGTH)
+        .trim();
+
+    return cleaned.length === 0 ? undefined : cleaned;
+}
+
+function slugifyAppLabel(label: string): string {
+    return label
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+}
+
+function joinAppName(baseName: string, suffix: string): string {
+    const cleanBase = baseName.replace(/-+$/g, '');
+    const cleanSuffix = suffix.replace(/^-+|-+$/g, '');
+
+    if (cleanSuffix.length === 0) {
+        return cleanBase.slice(0, MAX_APP_NAME_LENGTH)
+            .replace(/-+$/g, '');
+    }
+
+    const combined = `${cleanBase}-${cleanSuffix}`;
+
+    if (combined.length <= MAX_APP_NAME_LENGTH) {
+        return combined;
+    }
+
+    const maxSuffixLength = Math.max(2, MAX_APP_NAME_LENGTH - cleanBase.length - 1);
+
+    if (cleanBase.length + 1 + 2 <= MAX_APP_NAME_LENGTH) {
+        const clippedSuffix = cleanSuffix.slice(0, maxSuffixLength)
+            .replace(/-+$/g, '');
+
+        if (clippedSuffix.length > 0) {
+            return `${cleanBase}-${clippedSuffix}`;
+        }
+    }
+
+    const shortSuffix = cleanSuffix.slice(0, 8)
+        .replace(/-+$/g, '');
+    const maxBaseLength = Math.max(2, MAX_APP_NAME_LENGTH - shortSuffix.length - 1);
+    const clippedBase = cleanBase.slice(0, maxBaseLength)
+        .replace(/-+$/g, '');
+
+    return `${clippedBase}-${shortSuffix}`;
+}
+
+// Derives a unique MCP server name for an additional account of a catalog or custom app.
+function buildAccountAppName(baseName: string, accountLabel: string | undefined, existingNames: readonly string[]): string {
+    const taken = new Set(existingNames);
+    const labelSlug = accountLabel === undefined ? '' : slugifyAppLabel(accountLabel);
+
+    if (labelSlug.length > 0) {
+        const direct = joinAppName(baseName, labelSlug);
+
+        if (!taken.has(direct)) {
+            return direct;
+        }
+    }
+
+    const stem = labelSlug.length > 0 ? joinAppName(baseName, labelSlug) : baseName;
+    const candidateNumbers = Array.from({ length: 98 }, (_unused, index) => index + 2);
+    const available = candidateNumbers
+        .map((number) => {
+            const suffix = String(number);
+            const maxStemLength = Math.max(2, MAX_APP_NAME_LENGTH - suffix.length - 1);
+            const clippedStem = stem.slice(0, maxStemLength)
+                .replace(/-+$/g, '');
+
+            return `${clippedStem}-${suffix}`;
+        })
+        .find(candidate => !taken.has(candidate));
+
+    if (available !== undefined) {
+        return available;
+    }
+
+    const fallbackSuffix = String(Date.now() % 10000);
+
+    return joinAppName(baseName, fallbackSuffix);
+}
+
+export { APP_OAUTH_CALLBACK_PATH, CONNECTED_APP_STATUSES, MAX_ACCOUNT_LABEL_LENGTH, buildAccountAppName, normalizeAccountLabel };
 export type { AppSignInStart, ConnectedAppStatus, ConnectedAppSummary };

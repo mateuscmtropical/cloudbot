@@ -3,6 +3,7 @@ import { z } from 'zod/v4';
 
 import type { CloudbotTool } from '../agent/createProfileToolServer.ts';
 import { PROFILE_SERVER_NAME } from '../agent/createProfileToolServer.ts';
+import { MAX_ACCOUNT_LABEL_LENGTH } from '../../shared/connectedApps.ts';
 import type { ConnectedAppSummary } from '../../shared/connectedApps.ts';
 import type { ToolCall } from '../agent/AgentRunner.ts';
 import { AI_MEMORY_SERVER_NAME } from '../../shared/aiMemory.ts';
@@ -72,6 +73,16 @@ const CONNECT_SHAPE = {
         .trim()
         .min(1)
         .max(MAX_SECRET_NAME_LENGTH)
+        .optional(),
+    catalogName: z.string()
+        .trim()
+        .min(1)
+        .max(MAX_NAME_LENGTH)
+        .optional(),
+    accountLabel: z.string()
+        .trim()
+        .min(1)
+        .max(MAX_ACCOUNT_LABEL_LENGTH)
         .optional(),
 };
 const LIST_SHAPE = {};
@@ -282,7 +293,9 @@ function textResult(text: string, isError = false): AppToolResult {
 // The reply to the bot for each outcome. It says what to do next, and never repeats a token.
 function describeOutcome(outcome: ConnectOutcome): AppToolResult {
     if (outcome.outcome === 'connected') {
-        return textResult(`Connected ${outcome.name}. It has ${String(outcome.toolCount)} tools, ready now. See them with app_tools and run them with app_call.`);
+        const accountText = outcome.accountLabel === undefined ? '' : ` (account: ${outcome.accountLabel})`;
+
+        return textResult(`Connected ${outcome.name}${accountText}. It has ${String(outcome.toolCount)} tools, ready now. See them with app_tools and run them with app_call.`);
     }
 
     if (outcome.outcome === 'needs_token') {
@@ -294,8 +307,19 @@ function describeOutcome(outcome: ConnectOutcome): AppToolResult {
 
 function describeSummary(app: ConnectedAppSummary): string {
     const problemText = app.problem === undefined ? '' : `, ${app.problem}`;
+    const metaParts: string[] = [];
 
-    return `- ${app.id}: ${app.name}, ${app.url}, ${app.status}, ${String(app.toolCount)} tools${problemText}`;
+    if (app.accountLabel !== undefined) {
+        metaParts.push(`account: ${app.accountLabel}`);
+    }
+
+    if (app.catalogName !== undefined && app.catalogName !== app.name) {
+        metaParts.push(`app: ${app.catalogName}`);
+    }
+
+    const metaText = metaParts.length === 0 ? '' : ` (${metaParts.join(', ')})`;
+
+    return `- ${app.id}: ${app.name}${metaText}, ${app.url}, ${app.status}, ${String(app.toolCount)} tools${problemText}`;
 }
 
 function createAppTools(operations: AppToolOperations, botId: string, workspaceDir: string): CloudbotTool[] {
@@ -308,6 +332,8 @@ function createAppTools(operations: AppToolOperations, botId: string, workspaceD
                 name: args.name,
                 url: args.url,
                 tokenSecret: args.tokenSecret,
+                ...(args.catalogName === undefined ? {} : { catalogName: args.catalogName }),
+                ...(args.accountLabel === undefined ? {} : { accountLabel: args.accountLabel }),
             });
 
             return describeOutcome(outcome);

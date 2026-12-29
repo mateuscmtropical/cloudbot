@@ -6,6 +6,8 @@ import {
     readAiMemoryToolName,
     toMemoryLineage,
 } from '../../shared/aiMemory.ts';
+import { baseProviderOf } from '../providers/providerAccounts.ts';
+import type { ProviderAccountId } from '../providers/providerAccounts.ts';
 import type { ProviderId } from '../providers/providerIds.ts';
 import { AI_MEMORY_WORKSPACE, resolveMemoryBaseUrl } from './MemoryBriefing.ts';
 import type { MemoryFetchFunction } from './MemoryBriefing.ts';
@@ -83,7 +85,7 @@ interface CapturedToolCall {
 interface TurnCaptureRecord {
     projectId: string;
     chatId: string;
-    provider: ProviderId;
+    provider: ProviderAccountId;
     sessionId: string;
     workspaceDir: string;
     turnId: string;
@@ -99,7 +101,7 @@ interface TurnCaptureRecord {
 interface CompactionCaptureRecord {
     projectId: string;
     chatId: string;
-    provider: ProviderId;
+    provider: ProviderAccountId;
     sessionId: string;
     workspaceDir: string;
     compactionId: string;
@@ -109,7 +111,7 @@ interface CompactionCaptureRecord {
 interface SessionEndCaptureRecord {
     projectId: string;
     chatId: string;
-    provider: ProviderId;
+    provider: ProviderAccountId;
     sessionId: string;
     workspaceDir: string;
     endId: string;
@@ -125,8 +127,11 @@ interface SendHookBatchOptions {
     fetchFunction?: MemoryFetchFunction | undefined;
 }
 
-function mapProviderToAiMemoryAgent(provider: ProviderId): string {
-    return PROVIDER_TO_AI_MEMORY_AGENT[provider];
+// An additional account such as "claude--work" runs the same agent as its base provider.
+function mapProviderToAiMemoryAgent(provider: ProviderAccountId): string {
+    const baseProvider = baseProviderOf(provider) ?? 'claude';
+
+    return PROVIDER_TO_AI_MEMORY_AGENT[baseProvider];
 }
 
 // Deterministic 32-char hex key (valid 1..64 ASCII [A-Za-z0-9_-]) for upstream 30-day idempotent deduplication.

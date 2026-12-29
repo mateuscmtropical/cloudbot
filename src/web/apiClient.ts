@@ -634,9 +634,30 @@ function getBotUsage(botId: string): Promise<ProviderUsageSummary> {
     return requestJson<ProviderUsageSummary>(`${API_ROOT}/bots/${encodeURIComponent(botId)}/usage`, {});
 }
 
+interface ProviderConnectOptions {
+    accountLabel?: string | undefined;
+    addAccount?: boolean | undefined;
+}
+
 // Starts connecting a provider in the setup chat. The answer names the bot whose chat holds the sign-in.
-function startProviderConnect(provider: string): Promise<ProviderConnectResponse> {
-    return postJson<ProviderConnectResponse>(`${API_ROOT}/providers/connect`, { provider });
+function startProviderConnect(provider: string, options?: ProviderConnectOptions): Promise<ProviderConnectResponse> {
+    const payload = options === undefined
+        ? { provider }
+        : {
+                provider,
+                ...(options.accountLabel === undefined ? {} : { accountLabel: options.accountLabel }),
+                ...(options.addAccount === true ? { addAccount: true } : {}),
+            };
+
+    return postJson<ProviderConnectResponse>(`${API_ROOT}/providers/connect`, payload);
+}
+
+// Renames a connected provider account label.
+function renameProviderAccount(accountId: string, label: string): Promise<ProviderChoiceSummary> {
+    const path = `${API_ROOT}/providers/accounts/${encodeURIComponent(accountId)}`;
+    const init: RequestInit = { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label }) };
+
+    return requestJson<ProviderChoiceSummary>(path, init);
 }
 
 interface LimitBound {
@@ -735,11 +756,25 @@ function listConnectedApps(): Promise<ConnectedAppSummary[]> {
     return requestJson<ConnectedAppSummary[]>('/api/apps', {});
 }
 
-// Asks where the server's own sign-in page is. The answer is an address to open, or that the server has none.
-function startAppSignIn(botId: string, name: string, url: string): Promise<AppSignInStart> {
-    const path = `${API_ROOT}/apps/oauth/start`;
+interface AppAccountOptions {
+    catalogName?: string | undefined;
+    accountLabel?: string | undefined;
+}
 
-    return postJson<AppSignInStart>(path, { botId, name, url });
+// Asks where the server's own sign-in page is. The answer is an address to open, or that the server has none.
+function startAppSignIn(botId: string, name: string, url: string, account?: AppAccountOptions): Promise<AppSignInStart> {
+    const path = `${API_ROOT}/apps/oauth/start`;
+    const payload = account === undefined
+        ? { botId, name, url }
+        : {
+                botId,
+                name,
+                url,
+                ...(account.catalogName === undefined ? {} : { catalogName: account.catalogName }),
+                ...(account.accountLabel === undefined ? {} : { accountLabel: account.accountLabel }),
+            };
+
+    return postJson<AppSignInStart>(path, payload);
 }
 
 // Whether the owner saved a Bitwarden account for this bot, and for which server. No secret is sent back.
@@ -811,10 +846,27 @@ function forgetGithubToken(botId: string): Promise<void> {
     return changeGithubToken(botId, 'DELETE');
 }
 
-function startAppConnection(botId: string, name: string, url: string): Promise<ChatMessage> {
+function startAppConnection(botId: string, name: string, url: string, account?: AppAccountOptions): Promise<ChatMessage> {
     const path = `${API_ROOT}/apps/connect`;
+    const payload = account === undefined
+        ? { botId, name, url }
+        : {
+                botId,
+                name,
+                url,
+                ...(account.catalogName === undefined ? {} : { catalogName: account.catalogName }),
+                ...(account.accountLabel === undefined ? {} : { accountLabel: account.accountLabel }),
+            };
 
-    return postJson<ChatMessage>(path, { botId, name, url });
+    return postJson<ChatMessage>(path, payload);
+}
+
+// Renames the account label of a connected app. Pass null to clear the label.
+function renameConnectedApp(appId: string, accountLabel: string | null): Promise<ConnectedAppSummary> {
+    const path = `${API_ROOT}/apps/${encodeURIComponent(appId)}`;
+    const init: RequestInit = { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountLabel }) };
+
+    return requestJson<ConnectedAppSummary>(path, init);
 }
 
 async function removeConnectedApp(appId: string): Promise<void> {
@@ -924,7 +976,7 @@ function runMemoryMaintenance(): Promise<MemoryMaintenanceReport> {
     return postJson<MemoryMaintenanceReport>(`${API_ROOT}/memory/maintenance/run`, {});
 }
 
-export type { EffortLevel, LimitBound, LimitsResponse, MessagePageRequest, ModelSettings, ModelSettingsResponse, NewRuleRequest, WorkChoiceInput };
+export type { AppAccountOptions, EffortLevel, LimitBound, LimitsResponse, MessagePageRequest, ModelSettings, ModelSettingsResponse, NewRuleRequest, ProviderConnectOptions, WorkChoiceInput };
 export {
     listActionLog,
     getMemoryBackups,
@@ -947,6 +999,7 @@ export {
     forgetGithubToken,
     startAppConnection,
     startAppSignIn,
+    renameConnectedApp,
     removeConnectedApp,
     createBot,
     createThread,
@@ -1008,6 +1061,7 @@ export {
     getProviderUsage,
     listProviders,
     disconnectProvider,
+    renameProviderAccount,
     startProviderConnect,
     switchBotProvider,
     getWorkSettings,

@@ -1,9 +1,10 @@
 import type { ProviderModelCatalogs } from './ProviderModelCatalogs.ts';
 import type { ProviderEngine } from './ProviderRunner.ts';
-import type { ProviderId } from './providerIds.ts';
+import type { ProviderAccountId } from './providerAccounts.ts';
 
 interface ProviderCommandsOptions {
-    engines: Partial<Record<ProviderId, Pick<ProviderEngine, 'isConnected' | 'loadCommands'>>>;
+    engines: Partial<Record<ProviderAccountId, Pick<ProviderEngine, 'isConnected' | 'loadCommands'>>>;
+    engineFor?: ((provider: ProviderAccountId) => Pick<ProviderEngine, 'isConnected' | 'loadCommands'> | undefined) | undefined;
     modelCatalogs: ProviderModelCatalogs;
     now?: () => number;
 }
@@ -14,17 +15,18 @@ const RETRY_MS = 60 * 1000;
 // Asks a CLI for its slash commands before the first turn on it. A turn brings a newer list by itself.
 class ProviderCommands {
     private readonly options: ProviderCommandsOptions;
-    private readonly loads = new Map<ProviderId, { revision: number; startedAt: number; isRunning: boolean; done: Promise<void> }>();
+    private readonly loads = new Map<ProviderAccountId, { revision: number; startedAt: number; isRunning: boolean; done: Promise<void> }>();
 
     constructor(options: ProviderCommandsOptions) {
         this.options = options;
     }
 
     // Ends when the list is there, when the CLI has none, or after the wait. A slower list is there the next time. It never rejects.
-    async load(provider: ProviderId, waitMs: number): Promise<void> {
+    async load(provider: ProviderAccountId, waitMs: number): Promise<void> {
         const { modelCatalogs } = this.options;
+        const engine = this.engineOf(provider);
 
-        if (modelCatalogs.hasCommands(provider) || this.options.engines[provider]?.loadCommands === undefined) {
+        if (modelCatalogs.hasCommands(provider) || engine?.loadCommands === undefined) {
             return;
         }
 
@@ -55,8 +57,12 @@ class ProviderCommands {
         clearTimeout(timer);
     }
 
-    private async ask(provider: ProviderId): Promise<void> {
-        const engine = this.options.engines[provider];
+    private engineOf(provider: ProviderAccountId): Pick<ProviderEngine, 'isConnected' | 'loadCommands'> | undefined {
+        return this.options.engineFor?.(provider) ?? this.options.engines[provider];
+    }
+
+    private async ask(provider: ProviderAccountId): Promise<void> {
+        const engine = this.engineOf(provider);
 
         // A sign-in check of an ACP agent opens a session too, so it can bring the list already.
         if (await engine?.isConnected() === true && !this.options.modelCatalogs.hasCommands(provider)) {

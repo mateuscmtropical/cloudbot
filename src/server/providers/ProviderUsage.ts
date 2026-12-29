@@ -1,6 +1,6 @@
 import type { ProviderUsageSummary, ProviderUsageWindow } from '../../shared/providerTypes.ts';
-import { PROVIDER_LABELS } from './providerIds.ts';
-import type { ProviderId } from './providerIds.ts';
+import { baseProviderOf, fallbackProviderAccountLabel } from './providerAccounts.ts';
+import type { ProviderAccountId } from './providerAccounts.ts';
 
 // Reads one provider's plan usage through its own CLI. An empty list means the CLI gave no usage.
 type UsageSource = () => Promise<ProviderUsageWindow[]>;
@@ -214,30 +214,52 @@ function parseAgyUsage(body: unknown): ProviderUsageWindow[] {
     });
 }
 
-// Keeps the last usage of each provider for a short time. A provider with no source and a source that fails both give no
+interface ProviderUsageOptions {
+    sourceFor?: ((provider: ProviderAccountId) => UsageSource | undefined) | undefined;
+    labelFor?: ((provider: ProviderAccountId) => string) | undefined;
+    accountLabelFor?: ((provider: ProviderAccountId) => string | undefined) | undefined;
+}
+
+// Keeps the last usage of each provider account for a short time. A provider with no source and a source that fails both give no
 // windows, and hasSource tells them apart. A failure is not kept, so the next ask tries again.
 class ProviderUsage {
-    private readonly kept = new Map<ProviderId, { at: number; windows: Promise<ProviderUsageWindow[]> }>();
+    private readonly kept = new Map<ProviderAccountId, { at: number; windows: Promise<ProviderUsageWindow[]> }>();
 
-    constructor(private readonly sources: Partial<Record<ProviderId, UsageSource>>) {}
+    constructor(
+        private readonly sources: Partial<Record<ProviderAccountId, UsageSource>>,
+        private readonly options: ProviderUsageOptions = {},
+    ) {}
 
-    clear(provider: ProviderId): void {
+    clear(provider: ProviderAccountId): void {
         this.kept.delete(provider);
     }
 
-    read(providers: ProviderId[]): Promise<ProviderUsageSummary[]> {
+    read(providers: ProviderAccountId[]): Promise<ProviderUsageSummary[]> {
         const summaries = providers.map(async (provider) => {
-            const windows = await this.windowsOf(provider);
+            const source = this.sourceOf(provider);
+            const windows = await this.windowsOf(provider, source);
+            const baseProvider = baseProviderOf(provider);
+            const label = this.options.labelFor?.(provider) ?? fallbackProviderAccountLabel(provider);
+            const accountLabel = this.options.accountLabelFor?.(provider);
 
-            return { provider, label: PROVIDER_LABELS[provider], hasSource: this.sources[provider] !== undefined, windows };
+            return {
+                provider,
+                ...(baseProvider === undefined || baseProvider === provider ? {} : { baseProvider }),
+                ...(accountLabel === undefined ? {} : { accountLabel }),
+                label,
+                hasSource: source !== undefined,
+                windows,
+            };
         });
 
         return Promise.all(summaries);
     }
 
-    private windowsOf(provider: ProviderId): Promise<ProviderUsageWindow[]> {
-        const source = this.sources[provider];
+    private sourceOf(provider: ProviderAccountId): UsageSource | undefined {
+        return this.options.sourceFor?.(provider) ?? this.sources[provider];
+    }
 
+    private windowsOf(provider: ProviderAccountId, source: UsageSource | undefined): Promise<ProviderUsageWindow[]> {
         if (source === undefined) {
             return Promise.resolve([]);
         }
@@ -289,4 +311,4 @@ function describeProviderUsage(summaries: ProviderUsageSummary[]): string {
 }
 
 export { ProviderUsage, describeProviderUsage, parseAgyUsage, parseClaudeUsage, parseClaudeUsageData, parseCodexRateLimits, parseCopilotUsage, parseKimiUsage };
-export type { UsageSource };
+export type { ProviderUsageOptions, UsageSource };

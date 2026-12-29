@@ -58,6 +58,11 @@ vi.mock('./store/ConnectedAppStore.ts', () => ({ ConnectedAppStore: class {
         return Promise.resolve([]);
     }
 } }));
+vi.mock('./store/ProviderAccountStore.ts', () => ({ ProviderAccountStore: class {
+    list(): Promise<unknown[]> {
+        return Promise.resolve([]);
+    }
+} }));
 vi.mock('./store/SettingsStore.ts', () => ({
     SettingsStore: class {
         get(): Promise<string> {

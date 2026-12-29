@@ -16,6 +16,8 @@ interface ConnectedAppInput {
     problem: string | undefined;
     secretName: string | undefined;
     secretBotId: string | undefined;
+    catalogName?: string | undefined;
+    accountLabel?: string | undefined;
 }
 
 // The remote MCP servers the owner connected. A server is kept by its name, so connecting it again replaces the row.
@@ -56,6 +58,8 @@ class ConnectedAppStore {
 
     async save(input: ConnectedAppInput): Promise<ConnectedAppRecord> {
         const existing = await this.findByName(input.name);
+        const catalogName = input.catalogName === undefined ? existing?.catalogName ?? null : input.catalogName;
+        const accountLabel = input.accountLabel === undefined ? existing?.accountLabel ?? null : input.accountLabel;
         const values = {
             url: input.url,
             status: input.status,
@@ -63,6 +67,8 @@ class ConnectedAppStore {
             problem: input.problem ?? null,
             secretName: input.secretName ?? null,
             secretBotId: input.secretBotId ?? null,
+            catalogName,
+            accountLabel,
         };
 
         if (existing === undefined) {
@@ -85,6 +91,22 @@ class ConnectedAppStore {
         }
 
         return saved;
+    }
+
+    async renameAccount(id: string, accountLabel: string | null): Promise<ConnectedAppRecord | undefined> {
+        const existing = await this.findById(id);
+
+        if (existing === undefined) {
+            return undefined;
+        }
+
+        const idCondition = eq(connectedApps.id, id);
+
+        await this.database.update(connectedApps)
+            .set({ accountLabel })
+            .where(idCondition);
+
+        return this.findById(id);
     }
 
     // True when a row still points at this vault secret. A secret that no row uses can be deleted.

@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 
+import { normalizeAccountLabel } from '../../shared/connectedApps.ts';
 import type { AppSignInStart, ConnectedAppSummary } from '../../shared/connectedApps.ts';
 import type { ChatMessage } from '../../shared/chatTypes.ts';
 import { BotDeletingError } from '../bots/BotDeletingError.ts';
@@ -14,7 +15,7 @@ interface AppErrorResponse {
 
 // These routes sit behind the session check so only the owner can inspect or change connected apps.
 interface AppRoutesOptions {
-    connectedApps: Pick<ConnectedApps, 'list' | 'remove'>;
+    connectedApps: Pick<ConnectedApps, 'list' | 'remove'> & Partial<Pick<ConnectedApps, 'renameAccount'>>;
     chatService?: Pick<ChatService, 'sendMessage'> | undefined;
     // The sign-in through the server's own page, and the address the server sends the owner back to.
     signIn?: AppSignInOptions | undefined;
@@ -36,6 +37,8 @@ interface AppConnectionRequest {
     botId: string;
     name: string;
     url: string;
+    catalogName?: string | undefined;
+    accountLabel?: string | undefined;
 }
 
 function readConnectionRequest(requestBody: unknown): AppConnectionRequest | undefined {
@@ -46,30 +49,56 @@ function readConnectionRequest(requestBody: unknown): AppConnectionRequest | und
     const botIdValue: unknown = Reflect.get(requestBody, 'botId');
     const nameValue: unknown = Reflect.get(requestBody, 'name');
     const urlValue: unknown = Reflect.get(requestBody, 'url');
+    const catalogNameValue: unknown = Reflect.get(requestBody, 'catalogName');
+    const accountLabelValue: unknown = Reflect.get(requestBody, 'accountLabel');
 
     if (typeof botIdValue !== 'string' || typeof nameValue !== 'string' || typeof urlValue !== 'string') {
+        return undefined;
+    }
+
+    if (catalogNameValue !== undefined && typeof catalogNameValue !== 'string') {
+        return undefined;
+    }
+
+    if (accountLabelValue !== undefined && typeof accountLabelValue !== 'string') {
         return undefined;
     }
 
     const botId = botIdValue.trim();
     const name = nameValue.trim();
     const url = urlValue.trim();
+    const catalogName = typeof catalogNameValue === 'string' && catalogNameValue.trim().length > 0 ? catalogNameValue.trim() : undefined;
+    const accountLabel = normalizeAccountLabel(accountLabelValue);
 
     if (botId.length === 0 || !APP_NAME_PATTERN.test(name)) {
+        return undefined;
+    }
+
+    if (catalogName !== undefined && !APP_NAME_PATTERN.test(catalogName)) {
         return undefined;
     }
 
     try {
         const parsedUrl = parseAppUrl(url);
 
-        return { botId, name, url: parsedUrl.href };
+        return {
+            botId,
+            name,
+            url: parsedUrl.href,
+            ...(catalogName === undefined ? {} : { catalogName }),
+            ...(accountLabel === undefined ? {} : { accountLabel }),
+        };
     } catch {
         return undefined;
     }
 }
 
-function createConnectionMessage(name: string, url: string): string {
-    return `Please connect the app named "${name}" at ${url} with app_connect, following its approval and sign-in flow.`;
+function createConnectionMessage(request: AppConnectionRequest): string {
+    const labelPart = request.accountLabel === undefined ? '' : ` (account "${request.accountLabel}")`;
+    const catalogPart = request.catalogName === undefined ? '' : ` with catalogName "${request.catalogName}"`;
+    const accountArgPart = request.accountLabel === undefined ? '' : ` and accountLabel "${request.accountLabel}"`;
+
+    return `Please connect the app named "${request.name}"${labelPart} at ${request.url} with app_connect${catalogPart}${accountArgPart}, following its approval and sign-in flow.`;
 }
 
 function createAppRoutes(options: AppRoutesOptions): Hono {
@@ -106,7 +135,10 @@ function createAppRoutes(options: AppRoutesOptions): Hono {
                 return context.json(BOT_NOT_FOUND, 404);
             }
 
-            const start: AppSignInStart = await signIn.oauth.start(request.botId, request.name, request.url, signIn.redirectUri);
+            const account = request.catalogName === undefined && request.accountLabel === undefined
+                ? undefined
+                : { catalogName: request.catalogName, accountLabel: request.accountLabel };
+            const start: AppSignInStart = await signIn.oauth.start(request.botId, request.name, request.url, signIn.redirectUri, account);
 
             return context.json(start);
         });
@@ -128,7 +160,7 @@ function createAppRoutes(options: AppRoutesOptions): Hono {
                 return context.json(INVALID_CONNECTION, 400);
             }
 
-            const messageText = createConnectionMessage(request.name, request.url);
+            const messageText = createConnectionMessage(request);
             let message: ChatMessage | undefined;
 
             try {
@@ -148,6 +180,39 @@ function createAppRoutes(options: AppRoutesOptions): Hono {
             return context.json(message, 201);
         });
     }
+
+    routes.patch('/api/apps/:id', async (context) => {
+        if (options.connectedApps.renameAccount === undefined) {
+            return context.json(APP_NOT_FOUND, 404);
+        }
+
+        let requestBody: unknown;
+
+        try {
+            requestBody = await context.req.json();
+        } catch {
+            requestBody = undefined;
+        }
+
+        if (typeof requestBody !== 'object' || requestBody === null || !Object.hasOwn(requestBody, 'accountLabel')) {
+            return context.json({ error: 'Send a JSON body with accountLabel.' }, 400);
+        }
+
+        const rawLabel: unknown = Reflect.get(requestBody, 'accountLabel');
+
+        if (rawLabel !== null && typeof rawLabel !== 'string') {
+            return context.json({ error: 'accountLabel must be a string or null.' }, 400);
+        }
+
+        const appId = context.req.param('id');
+        const updated = await options.connectedApps.renameAccount(appId, rawLabel === null ? undefined : rawLabel);
+
+        if (updated === undefined) {
+            return context.json(APP_NOT_FOUND, 404);
+        }
+
+        return context.json(updated);
+    });
 
     routes.delete('/api/apps/:id', async (context) => {
         const appId = context.req.param('id');

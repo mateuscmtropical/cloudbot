@@ -57,7 +57,7 @@ function buildClaudeCommand(claudePath: string, args: string[], agentUser: strin
         throw new Error('The agent CLI path must be absolute.');
     }
 
-    const env = buildAgentEnvironment(agentUser);
+    const env = buildAgentEnvironment(agentUser, configDir === undefined ? undefined : { CLAUDE_CONFIG_DIR: configDir });
 
     return { command: '/usr/bin/sudo', args: ['-n', '-u', agentUser, '--', claudePath, ...args], env };
 }

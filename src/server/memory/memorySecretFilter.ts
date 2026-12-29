@@ -13,7 +13,7 @@ const MAX_SCAN_STRING_COUNT = 10_000;
 // Tools whose inputs or outputs routinely hold credentials, login tokens, private messages, or secret URLs.
 const SENSITIVE_TOOL_PATTERNS: readonly RegExp[] = [
     /(?:^|[_:/-])(?:request_secret|browser_fill_login|bitwarden|passkey|vault|keychain|secret|secrets|password|passwd|credential|credentials|oauth|apikey|api_key|webhook_create|webhook_list)(?:$|[_:/-])/i,
-    /(?:^|[_:/-])(?:browser|desktop|email|gmail|whatsapp|telegram|discord)_/i,
+    /(?:^|[_:/-])(?:browser|desktop|email|gmail|whatsapp|telegram|discord)(?:_|-[a-z0-9-]+__)/i,
     /(?:^|[_:/-])(?:token|cookie|auth_status|sign_in|login)(?:$|[_:/-])/i,
 ];
 const APP_CALL_TOOL_PATTERN = /(?:^|[_:/-])app_call$/i;
@@ -22,6 +22,7 @@ const SENSITIVE_HELPER_NAMES = new Set(['browsing']);
 
 const SENSITIVE_APP_NAMES = new Set([
     'gmail',
+    'google-gmail',
     'email',
     'whatsapp',
     'telegram',
@@ -29,6 +30,14 @@ const SENSITIVE_APP_NAMES = new Set([
     'bitwarden',
     'vault',
 ]);
+
+function isSensitiveAppName(appName: string): boolean {
+    if (SENSITIVE_APP_NAMES.has(appName)) {
+        return true;
+    }
+
+    return [...SENSITIVE_APP_NAMES].some(sensitive => appName.startsWith(`${sensitive}-`));
+}
 
 // Commands or file paths that read environment variables, secret stores, keys, or auth files.
 const SENSITIVE_INPUT_PATTERNS: readonly RegExp[] = [
@@ -191,6 +200,14 @@ function isSensitiveWrappedTool(toolName: string, input: unknown): boolean {
         const innerServer = readStringField(record, 'ServerName', 'serverName', 'server_name', 'Server');
         const innerArgs = record.Arguments ?? record.arguments;
 
+        if (innerServer !== undefined) {
+            const lowerServer = innerServer.toLowerCase();
+
+            if (isSensitiveAppName(lowerServer)) {
+                return true;
+            }
+        }
+
         if (innerTool !== undefined) {
             if (isSensitiveToolName(innerTool)) {
                 return true;
@@ -211,7 +228,7 @@ function isSensitiveWrappedTool(toolName: string, input: unknown): boolean {
             ?.toLowerCase();
         const appTool = readStringField(record, 'tool', 'toolName', 'tool_name');
 
-        if (appName !== undefined && SENSITIVE_APP_NAMES.has(appName)) {
+        if (appName !== undefined && isSensitiveAppName(appName)) {
             return true;
         }
 

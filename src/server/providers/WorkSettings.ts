@@ -3,7 +3,8 @@ import { EFFORT_LEVELS, MODEL_ALIASES, isClaudeModel, isEffortLevel } from '../m
 import type { ModelStore } from '../store/ModelStore.ts';
 import type { SettingsStore } from '../store/SettingsStore.ts';
 import type { ProviderModelCatalog, ProviderModelCatalogs, ProviderModelOption } from './ProviderModelCatalogs.ts';
-import { PROVIDER_LABELS, isProviderId } from './providerIds.ts';
+import { baseProviderOf, fallbackProviderAccountLabel, isProviderAccountId } from './providerAccounts.ts';
+import type { ProviderAccountId } from './providerAccounts.ts';
 import type { ProviderId } from './providerIds.ts';
 
 const WORK_KINDS = ['search', 'browsing', 'documents', 'routines', 'checkins', 'webhooks'] as const;
@@ -12,7 +13,7 @@ type WorkKind = typeof WORK_KINDS[number];
 
 // What a kind of work runs on now. followsChat means the owner picked no provider for it.
 interface WorkChoice {
-    provider: ProviderId;
+    provider: ProviderAccountId;
     followsChat: boolean;
     model: string | null;
     effort: string | null;
@@ -20,19 +21,19 @@ interface WorkChoice {
 
 // A null provider makes the work follow the chat.
 interface WorkChange {
-    provider: ProviderId | null;
+    provider: ProviderAccountId | null;
     model: string | null;
     effort: string | null;
 }
 
 interface StoredWorkChoice {
-    provider: ProviderId;
+    provider: ProviderAccountId;
     model: string | null;
     effort: string | null;
 }
 
 interface ChatChoice {
-    provider: ProviderId;
+    provider: ProviderAccountId;
     model: string | null;
     effort: string | null;
 }
@@ -41,11 +42,13 @@ interface WorkSettingsOptions {
     settings: Pick<SettingsStore, 'get' | 'set'>;
     modelStore: Pick<ModelStore, 'get' | 'set' | 'getEfforts' | 'setEfforts' | 'getProviderChoice'>;
     modelCatalogs?: ProviderModelCatalogs | undefined;
-    providerFor: (botId: string) => Promise<ProviderId>;
-    // The providers this server can run.
+    providerFor: (botId: string) => Promise<ProviderAccountId>;
+    // The base providers this server can run.
     available: () => ProviderId[];
-    // The providers the owner is signed in to now.
-    connected: () => Promise<ProviderId[]>;
+    // The provider accounts the owner is signed in to now.
+    connected: () => Promise<ProviderAccountId[]>;
+    // Resolves the human label of a provider account (such as "Claude (Work)").
+    labelFor?: ((provider: ProviderAccountId) => string) | undefined;
 }
 
 const WORK_KEY_PREFIX = 'provider.work.';
@@ -78,7 +81,7 @@ function readStoredChoice(text: string | undefined): StoredWorkChoice | undefine
     try {
         const parsed = JSON.parse(text) as Partial<StoredWorkChoice>;
 
-        return typeof parsed.provider === 'string' && isProviderId(parsed.provider)
+        return typeof parsed.provider === 'string' && isProviderAccountId(parsed.provider)
             ? { provider: parsed.provider, model: parsed.model ?? null, effort: parsed.effort ?? null }
             : undefined;
     } catch {
@@ -137,8 +140,9 @@ class WorkSettings {
     async checkChoice(botId: string, change: WorkChange): Promise<string | undefined> {
         const { provider, model, effort } = change;
         const available = this.options.available();
+        const baseProvider = provider === null ? undefined : baseProviderOf(provider);
 
-        if (provider !== null && !available.includes(provider)) {
+        if (provider !== null && (baseProvider === undefined || !available.includes(baseProvider))) {
             return 'This server does not run that provider.';
         }
 
@@ -151,8 +155,9 @@ class WorkSettings {
         }
 
         const usedProvider = provider ?? await this.options.providerFor(botId);
+        const usedBase = baseProviderOf(usedProvider);
 
-        return usedProvider === 'claude'
+        return usedBase === 'claude'
             ? this.claudeProblem(model, effort)
             : this.catalogProblem(usedProvider, provider === null ? null : model, provider === null ? null : effort);
     }
@@ -167,19 +172,23 @@ class WorkSettings {
     }
 
     // The real name of the model a provider uses when none is chosen, once the provider reported it.
-    async defaultModelName(provider: ProviderId): Promise<string | null> {
+    async defaultModelName(provider: ProviderAccountId): Promise<string | null> {
         const reported = await this.options.settings.get(`${DEFAULT_MODEL_KEY_PREFIX}${provider}`);
 
         return this.options.modelCatalogs?.get(provider)?.defaultModel ?? reported ?? null;
     }
 
-    async noteDefaultModel(provider: ProviderId, model: string): Promise<void> {
+    async noteDefaultModel(provider: ProviderAccountId, model: string): Promise<void> {
         await this.options.settings.set(`${DEFAULT_MODEL_KEY_PREFIX}${provider}`, model);
+    }
+
+    private labelOf(provider: ProviderAccountId): string {
+        return this.options.labelFor?.(provider) ?? fallbackProviderAccountLabel(provider);
     }
 
     // The connected providers are read only when the owner picked a provider, so a turn that follows the chat does not wait for them.
     // The caller passes them when it already has them.
-    private async readWith(botId: string, kind: WorkKind, connected: ProviderId[] | undefined): Promise<WorkChoice> {
+    private async readWith(botId: string, kind: WorkKind, connected: ProviderAccountId[] | undefined): Promise<WorkChoice> {
         const stored = await this.storedChoice(botId, kind, connected);
         const chatProvider = await this.options.providerFor(botId);
         const provider = stored?.provider ?? chatProvider;
@@ -203,7 +212,7 @@ class WorkSettings {
     }
 
     // The choice the owner saved for a kind. A provider that is no longer connected counts as no choice.
-    private async storedChoice(botId: string, kind: WorkKind, connected: ProviderId[] | undefined): Promise<StoredWorkChoice | undefined> {
+    private async storedChoice(botId: string, kind: WorkKind, connected: ProviderAccountId[] | undefined): Promise<StoredWorkChoice | undefined> {
         const key = workKey(botId, kind);
         const storedText = await this.options.settings.get(key);
         const stored = readStoredChoice(storedText);
@@ -217,7 +226,7 @@ class WorkSettings {
         return connectedNow.includes(stored.provider) ? stored : undefined;
     }
 
-    private async readChat(botId: string, provider: ProviderId): Promise<ChatChoice> {
+    private async readChat(botId: string, provider: ProviderAccountId): Promise<ChatChoice> {
         if (provider === 'claude') {
             const models = await this.options.modelStore.get(botId);
             const efforts = await this.options.modelStore.getEfforts(botId);
@@ -230,12 +239,13 @@ class WorkSettings {
         return { provider, model: choice?.model ?? null, effort: choice?.effort ?? null };
     }
 
-    private async describeKind(botId: string, kind: WorkKind, chat: ChatChoice, connected: ProviderId[]): Promise<WorkKindSummary> {
+    private async describeKind(botId: string, kind: WorkKind, chat: ChatChoice, connected: ProviderAccountId[]): Promise<WorkKindSummary> {
         const choice = await this.readWith(botId, kind, connected);
         const key = workKey(botId, kind);
         const storedText = choice.followsChat ? await this.options.settings.get(key) : undefined;
         const saved = readStoredChoice(storedText);
-        const options = choice.provider === 'claude' ? claudeModelOptions(choice.model, this.options.modelCatalogs?.get('claude')) : this.options.modelCatalogs?.get(choice.provider)?.models ?? [];
+        const isClaude = baseProviderOf(choice.provider) === 'claude';
+        const options = isClaude ? claudeModelOptions(choice.model, this.options.modelCatalogs?.get(choice.provider)) : this.options.modelCatalogs?.get(choice.provider)?.models ?? [];
         // With no model of its own, work on the chat's provider runs on the chat's model.
         const usesChat = choice.provider === chat.provider;
         const defaultName = await this.defaultModelName(choice.provider);
@@ -248,41 +258,68 @@ class WorkSettings {
         return {
             kind,
             label: WORK_LABELS[kind],
-            ...(saved === undefined ? {} : { disconnectedProviderLabel: PROVIDER_LABELS[saved.provider] }),
+            ...(saved === undefined ? {} : { disconnectedProviderLabel: this.labelOf(saved.provider) }),
             provider: choice.followsChat ? null : choice.provider,
             usedProvider: choice.provider,
-            usedProviderLabel: PROVIDER_LABELS[choice.provider],
+            usedProviderLabel: this.labelOf(choice.provider),
             usedModel: usedLabel,
             usedEffort: choice.effort ?? (usesChat && choice.model === null ? chat.effort : null),
             selectedModel: choice.model,
             selectedEffort: choice.effort,
             modelOptions: canChooseModel ? options : [],
-            effortOptions: !canChooseModel ? [] : selectedOption?.efforts ?? (choice.provider === 'claude' ? [...EFFORT_LEVELS] : []),
+            effortOptions: !canChooseModel ? [] : selectedOption?.efforts ?? (isClaude ? [...EFFORT_LEVELS] : []),
             allowedProviders: null,
             choosableProviders: choosable,
             providerModels: this.providerModelsOf(choosable),
         };
     }
 
-    // The providers the owner may pick for a kind: available and signed in.
-    private choosableProviders(connected: ProviderId[]): ProviderId[] {
+    // The provider accounts the owner may pick for a kind: available and signed in, grouped in available order.
+    private choosableProviders(connected: ProviderAccountId[]): ProviderAccountId[] {
         const available = this.options.available();
+        const availableEntries: Array<[ProviderId, number]> = available.map((provider, index) => [provider, index]);
+        const availableOrder = new Map<ProviderId, number>(availableEntries);
 
-        return available.filter(provider => connected.includes(provider));
+        return connected
+            .filter((accountId) => {
+                const base = baseProviderOf(accountId);
+
+                return base !== undefined && availableOrder.has(base);
+            })
+            .sort((first, second) => {
+                const firstBase = baseProviderOf(first);
+                const secondBase = baseProviderOf(second);
+                const firstIndex = firstBase === undefined ? 999 : availableOrder.get(firstBase) ?? 999;
+                const secondIndex = secondBase === undefined ? 999 : availableOrder.get(secondBase) ?? 999;
+
+                if (firstIndex !== secondIndex) {
+                    return firstIndex - secondIndex;
+                }
+
+                if (first === firstBase) {
+                    return -1;
+                }
+
+                if (second === secondBase) {
+                    return 1;
+                }
+
+                return first.localeCompare(second);
+            });
     }
 
-    // The model options each of these providers offers, keyed by provider id.
-    private providerModelsOf(providers: ProviderId[]): Record<string, ProviderModelOptionSummary[]> {
+    // The model options each of these provider accounts offers, keyed by account id.
+    private providerModelsOf(providers: ProviderAccountId[]): Record<string, ProviderModelOptionSummary[]> {
         const entries = providers.map(provider => [provider, this.modelOptionsOf(provider)] as const);
 
         return Object.fromEntries(entries);
     }
 
     // Each provider offers the models it reported. Claude offers its aliases until then.
-    private modelOptionsOf(provider: ProviderId): ProviderModelOption[] {
+    private modelOptionsOf(provider: ProviderAccountId): ProviderModelOption[] {
         const catalog = this.options.modelCatalogs?.get(provider);
 
-        return provider === 'claude' ? claudeModelOptions(null, catalog) : catalog?.models ?? [];
+        return baseProviderOf(provider) === 'claude' ? claudeModelOptions(null, catalog) : catalog?.models ?? [];
     }
 
     private claudeProblem(model: string | null, effort: string | null): string | undefined {
@@ -293,7 +330,7 @@ class WorkSettings {
         return effort !== null && !isEffortLevel(effort) ? 'Choose an effort Claude offers.' : undefined;
     }
 
-    private catalogProblem(provider: ProviderId, model: string | null, effort: string | null): string | undefined {
+    private catalogProblem(provider: ProviderAccountId, model: string | null, effort: string | null): string | undefined {
         const catalog = this.options.modelCatalogs?.get(provider);
         const option = catalog?.models.find(candidate => candidate.id === (model ?? catalog.defaultModel));
 

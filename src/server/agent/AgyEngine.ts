@@ -24,6 +24,8 @@ interface AgyEngineOptions {
     args: string[];
     launch: AcpLaunch;
     loopback: LoopbackToolServer;
+    // More variables for the wrapper, such as CLOUDBOT_PROVIDER_ACCOUNT for additional accounts.
+    environment?: Record<string, string> | undefined;
     // The models agy lists now. Without a list no model name is sent, and agy runs its own default.
     models?: Pick<CliModelList, 'read'> | undefined;
     // Reads the slash commands agy offers and keeps them for the message box.
@@ -250,6 +252,7 @@ class AgyEngine implements AgentRunner {
         const extraEnvironment = Object.fromEntries(extraEntries);
         const environment: Record<string, string> = {
             PATH: childPath(),
+            ...this.options.environment,
             ...extraEnvironment,
             CLOUDBOT_TOOLS_TOKEN: toolTurn.token,
             CLOUDBOT_AGY_REVIEW_URL: toolTurn.mcpUrl,

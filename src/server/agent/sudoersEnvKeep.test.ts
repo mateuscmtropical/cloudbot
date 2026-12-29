@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 const NAMES_THE_SERVER_SETS = [
     'ANTHROPIC_BASE_URL',
     'ANTHROPIC_API_KEY',
+    'CLAUDE_CONFIG_DIR',
+    'CLOUDBOT_PROVIDER_ACCOUNT',
     'NO_PROXY',
     'no_proxy',
     'GH_HOST',

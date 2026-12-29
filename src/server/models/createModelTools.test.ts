@@ -157,6 +157,44 @@ describe('createModelTools', () => {
             .toBeUndefined();
     });
 
+    it('accepts Claude aliases and effort on additional Claude accounts even without a loaded catalog', async () => {
+        const baseStore = createFakeStore(STORED);
+        let savedChoice: ProviderModelChoice | undefined;
+        const store = {
+            ...baseStore,
+            getProviderChoice: () => Promise.resolve(savedChoice),
+            setProviderChoice: (_botId: string, _provider: string, choice: ProviderModelChoice) => {
+                savedChoice = choice;
+
+                return Promise.resolve();
+            },
+        };
+        const setModels = findHandler(createModelTools(store, 'bot-1', {
+            providerFor: () => Promise.resolve('claude--work'),
+        }));
+
+        const effortResult = await setModels({ chatEffort: 'high' }, {});
+
+        expect(effortResult.isError)
+            .toBeUndefined();
+        expect(savedChoice)
+            .toEqual({ model: null, effort: 'high', defaultModel: null, defaultEffort: null });
+
+        const modelResult = await setModels({ chat: 'sonnet' }, {});
+
+        expect(modelResult.isError)
+            .toBeUndefined();
+        expect(savedChoice)
+            .toEqual({ model: 'sonnet', effort: 'high', defaultModel: null, defaultEffort: null });
+
+        const invalidResult = await setModels({ chat: 'claude-sonnet 4.6 (fast)' }, {});
+
+        expect(invalidResult.isError)
+            .toBe(true);
+        expect(savedChoice)
+            .toEqual({ model: 'sonnet', effort: 'high', defaultModel: null, defaultEffort: null });
+    });
+
     it('takes a label or an ID with a level, and lists the offered models when refusing', async () => {
         const catalogs = new ProviderModelCatalogs();
 

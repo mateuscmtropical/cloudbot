@@ -13,6 +13,30 @@ if [ "$#" -ne 2 ] || { [ "$action" != "acp" ] && [ "$action" != "acp-key-zen" ] 
 fi
 
 umask 077
+# The primary account keeps the bot home so existing logins survive an upgrade. Additional accounts get an isolated home.
+if [ -n "${CLOUDBOT_PROVIDER_ACCOUNT:-}" ]; then
+    case "$CLOUDBOT_PROVIDER_ACCOUNT" in
+        -*|*-|*[!a-z0-9-]*|*--*)
+            echo "cloudbot-provider got an invalid account." >&2
+            exit 2
+            ;;
+    esac
+    case "$provider" in
+        gemini|copilot|cursor|grok|mistral|qwen|kimi|opencode) ;;
+        *)
+            echo "cloudbot-provider got an invalid provider." >&2
+            exit 2
+            ;;
+    esac
+    account_home="$HOME/.cloudbot-accounts/$provider-$CLOUDBOT_PROVIDER_ACCOUNT"
+    mkdir -p "$account_home"
+    export HOME="$account_home"
+    export XDG_CONFIG_HOME="$account_home/.config"
+    export XDG_DATA_HOME="$account_home/.local/share"
+    export XDG_STATE_HOME="$account_home/.local/state"
+    export XDG_CACHE_HOME="$account_home/.cache"
+    export KIMI_CODE_HOME="$account_home/.kimi-code"
+fi
 # The CLIs are root-owned copies, so an update check could only fail. These turn it off where the CLI offers it.
 export NO_UPDATE_NOTIFIER=1 OPENCODE_DISABLE_AUTOUPDATE=1 COPILOT_AUTO_UPDATE=false KIMI_CODE_NO_AUTO_UPDATE=1
 # Kimi Code can schedule prompts with CronCreate. A schedule would run outside CloudBot's turns, so it is off.

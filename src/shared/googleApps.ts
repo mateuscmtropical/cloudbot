@@ -64,10 +64,25 @@ const GOOGLE_APPS: GoogleApp[] = [
     },
 ];
 
-// Both the name and the address must match, so a custom app that only borrows the name is not treated as Google.
-function findGoogleApp(serverName: string, url: string): GoogleApp | undefined {
-    return GOOGLE_APPS.find(app => app.serverName === serverName && app.url === url);
+// Both the address and the app identity must match, so a custom app that only borrows a name is not treated as Google.
+// Extra accounts of a Google app keep the exact official URL and either set catalogName or start with "<serverName>-".
+function findGoogleApp(serverName: string, url: string, catalogName?: string | null): GoogleApp | undefined {
+    return GOOGLE_APPS.find((app) => {
+        if (app.url !== url) {
+            return false;
+        }
+
+        if (serverName === app.serverName || catalogName === app.serverName) {
+            return true;
+        }
+
+        return serverName.startsWith(`${app.serverName}-`);
+    });
 }
 
-export { GOOGLE_APPS, GOOGLE_GUIDE_URL, findGoogleApp };
+function findGoogleAppByBaseName(serverName: string): GoogleApp | undefined {
+    return GOOGLE_APPS.find(app => app.serverName === serverName);
+}
+
+export { GOOGLE_APPS, GOOGLE_GUIDE_URL, findGoogleApp, findGoogleAppByBaseName };
 export type { GoogleApp };

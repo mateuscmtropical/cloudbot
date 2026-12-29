@@ -151,7 +151,10 @@ class GoogleDriveBackupClient {
 
     async connectionStatus(): Promise<{ status: MemoryDriveConnectionStatus; warning?: string | undefined; token?: string | undefined }> {
         const apps = await this.connectedApps.list();
-        const driveApp = apps.find(app => findGoogleApp(app.name, app.url)?.serverName === GOOGLE_DRIVE_APP_NAME);
+        const driveApps = apps.filter(app => findGoogleApp(app.name, app.url, app.catalogName)?.serverName === GOOGLE_DRIVE_APP_NAME);
+        const driveApp = driveApps.find(app => app.name === GOOGLE_DRIVE_APP_NAME && app.status === 'connected')
+            ?? driveApps.find(app => app.status === 'connected')
+            ?? driveApps[0];
 
         if (driveApp === undefined) {
             return { status: 'not_connected', warning: DRIVE_NOT_CONNECTED_STATUS_WARNING };
@@ -165,7 +168,7 @@ class GoogleDriveBackupClient {
             return { status: 'not_connected', warning: DRIVE_NOT_CONNECTED_STATUS_WARNING };
         }
 
-        const token = await this.connectedApps.googleAccessToken(GOOGLE_DRIVE_APP_NAME);
+        const token = await this.connectedApps.googleAccessToken(driveApp.name);
 
         if (token === undefined) {
             return { status: 'auth_expired', warning: DRIVE_AUTH_EXPIRED_STATUS_WARNING };

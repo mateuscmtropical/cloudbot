@@ -1,11 +1,11 @@
 import type { SettingsStore } from '../store/SettingsStore.ts';
-import { isProviderId } from './providerIds.ts';
-import type { ProviderId } from './providerIds.ts';
+import { isProviderAccountId } from './providerAccounts.ts';
+import type { ProviderAccountId } from './providerAccounts.ts';
 
 const DEFAULT_KEY = 'provider.default';
 const BOT_KEY_PREFIX = 'provider.bot.';
 
-// Which provider each bot runs on. A bot with no choice uses the default, which is the provider the owner connected last.
+// Which provider account each bot runs on. A bot with no choice uses the default, which is the provider the owner connected first.
 class ProviderChoices {
     private readonly settings: Pick<SettingsStore, 'get' | 'set'>;
 
@@ -13,23 +13,23 @@ class ProviderChoices {
         this.settings = settings;
     }
 
-    async getDefault(): Promise<ProviderId> {
+    async getDefault(): Promise<ProviderAccountId> {
         const stored = await this.settings.get(DEFAULT_KEY);
 
-        return stored !== undefined && isProviderId(stored) ? stored : 'claude';
+        return stored !== undefined && isProviderAccountId(stored) ? stored : 'claude';
     }
 
-    async setDefault(provider: ProviderId): Promise<void> {
+    async setDefault(provider: ProviderAccountId): Promise<void> {
         await this.settings.set(DEFAULT_KEY, provider);
     }
 
-    async forBot(botId: string): Promise<ProviderId> {
+    async forBot(botId: string): Promise<ProviderAccountId> {
         const stored = await this.settings.get(BOT_KEY_PREFIX + botId);
 
-        return stored !== undefined && isProviderId(stored) ? stored : this.getDefault();
+        return stored !== undefined && isProviderAccountId(stored) ? stored : this.getDefault();
     }
 
-    async setForBot(botId: string, provider: ProviderId): Promise<void> {
+    async setForBot(botId: string, provider: ProviderAccountId): Promise<void> {
         await this.settings.set(BOT_KEY_PREFIX + botId, provider);
     }
 }

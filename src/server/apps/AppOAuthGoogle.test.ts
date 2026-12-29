@@ -65,7 +65,7 @@ function fakeNetwork(requests: FakeRequest[], failingHost: { value: string | und
             return jsonResponse({ client_id: 'client-1' }, 201);
         }
 
-        if (!/^https:\/\/(gmail|calendar|drive|docs|sheets)mcp\.googleapis\.com\/mcp\/v1/.test(url)) {
+        if (!/^https:\/\/(gmail|calendar|drive|docs|sheets)mcp\.googleapis\.com\/mcp\/v1/.test(url) && url !== 'https://colaboratory.googleapis.com/mcp') {
             return new Response('no', { status: 404 });
         }
 
@@ -247,7 +247,7 @@ describe('AppOAuth with Google apps', () => {
         expect(authorizationUrl.searchParams.get('access_type'))
             .toBe('offline');
         expect(authorizationUrl.searchParams.get('prompt'))
-            .toBe('consent');
+            .toBe('select_account consent');
         expect(authorizationUrl.searchParams.has('resource'))
             .toBe(false);
         expect(authorizationUrl.searchParams.get('code_challenge_method'))
@@ -408,6 +408,62 @@ describe('AppOAuth with Google apps', () => {
             .toEqual({ outcome: 'failed', botId: BOT_ID, appName: 'google-gmail' });
         expect((await store.list()).map(record => record.status))
             .toEqual(['failed']);
+    });
+
+    it('connects two Google accounts for the same app with isolated secrets and removes only one', async () => {
+        const colabUrl = 'https://colaboratory.googleapis.com/mcp';
+        const firstStart = await oauth.start(BOT_ID, 'google-colab', colabUrl, REDIRECT_URI, { catalogName: 'google-colab', accountLabel: 'Personal' });
+        const secondStart = await oauth.start(BOT_ID, 'google-colab-work', colabUrl, REDIRECT_URI, { catalogName: 'google-colab', accountLabel: 'Work' });
+
+        expect(firstStart.status)
+            .toBe('redirect');
+        expect(secondStart.status)
+            .toBe('redirect');
+
+        const firstUrl = new URL(firstStart.status === 'redirect' ? firstStart.authorizationUrl : 'https://invalid.example');
+        const secondUrl = new URL(secondStart.status === 'redirect' ? secondStart.authorizationUrl : 'https://invalid.example');
+
+        expect(firstUrl.searchParams.get('prompt'))
+            .toBe('select_account consent');
+        expect(secondUrl.searchParams.get('prompt'))
+            .toBe('select_account consent');
+
+        const firstFinish = await oauth.finish({ state: firstUrl.searchParams.get('state') ?? '', code: 'code-personal', error: undefined, issuer: 'https://accounts.google.com' });
+        const secondFinish = await oauth.finish({ state: secondUrl.searchParams.get('state') ?? '', code: 'code-work', error: undefined, issuer: 'https://accounts.google.com' });
+
+        expect(firstFinish)
+            .toEqual({ outcome: 'connected', botId: BOT_ID, appName: 'google-colab' });
+        expect(secondFinish)
+            .toEqual({ outcome: 'connected', botId: BOT_ID, appName: 'google-colab-work' });
+
+        const listed = await apps.list();
+
+        expect(listed.map(item => ({ name: item.name, catalogName: item.catalogName, accountLabel: item.accountLabel })))
+            .toEqual([
+                { name: 'google-colab', catalogName: 'google-colab', accountLabel: 'Personal' },
+                { name: 'google-colab-work', catalogName: 'google-colab', accountLabel: 'Work' },
+            ]);
+
+        const firstSecretKey = `${BOT_ID}:${oauthSecretName('google-colab')}`;
+        const secondSecretKey = `${BOT_ID}:${oauthSecretName('google-colab-work')}`;
+
+        expect(firstSecretKey)
+            .not.toBe(secondSecretKey);
+        expect(saved.has(firstSecretKey))
+            .toBe(true);
+        expect(saved.has(secondSecretKey))
+            .toBe(true);
+
+        const workId = listed[1]?.id ?? '';
+
+        expect(await apps.remove(workId))
+            .toBe(true);
+        expect(saved.has(secondSecretKey))
+            .toBe(false);
+        expect(saved.has(firstSecretKey))
+            .toBe(true);
+        expect((await apps.list()).map(item => item.name))
+            .toEqual(['google-colab']);
     });
 
     it('treats a custom app named google at another address like any other server', async () => {

@@ -510,6 +510,7 @@ const browserAllowedHosts = sqliteTable('browser_allowed_hosts', {
 
 // Remote MCP servers the owner connected by URL. A token is never stored here: it is a vault secret of the bot
 // that asked for it, named by secretName, and secretBotId is that bot.
+// catalogName and accountLabel let several accounts of the same catalog app (such as two Google accounts) live side by side.
 const connectedApps = sqliteTable('connected_apps', {
     id: text('id')
         .primaryKey(),
@@ -524,11 +525,30 @@ const connectedApps = sqliteTable('connected_apps', {
     problem: text('problem'),
     secretName: text('secret_name'),
     secretBotId: text('secret_bot_id'),
+    catalogName: text('catalog_name'),
+    accountLabel: text('account_label'),
     createdAt: integer('created_at')
         .notNull(),
 }, table => [
     uniqueIndex('connected_apps_name')
         .on(table.name),
+]);
+
+// Named AI provider accounts. The primary account of a provider uses the provider id itself (such as "claude"),
+// while additional accounts use "<provider>--<slug>" with isolated credentials and separate plan usage.
+const providerAccounts = sqliteTable('provider_accounts', {
+    id: text('id')
+        .primaryKey(),
+    provider: text('provider')
+        .notNull(),
+    label: text('label')
+        .notNull(),
+    method: text('method'),
+    createdAt: integer('created_at')
+        .notNull(),
+}, table => [
+    index('provider_accounts_provider')
+        .on(table.provider),
 ]);
 
 // The scripts the owner's bot registers as integrations. The key is never a column: it stays in the vault.
@@ -662,5 +682,5 @@ const pushSubscriptions = sqliteTable('push_subscriptions', {
         .on(table.endpoint),
 ]);
 
-export { appTriggers, botLimits, botModels, botProviderModels, botRules, botSkills, bots, browserAllowedHosts, channelMembers, channelMessages, channels, connectedApps, emailAccounts, emailDeliveries, integrationRuns, integrations, messages, passkeys, pushSubscriptions, routines, settings, tasks, turnQueue, turnWaits, watches, webhookCalls, webhooks, whatsappConnections, whatsappMessages };
+export { appTriggers, botLimits, botModels, botProviderModels, botRules, botSkills, bots, browserAllowedHosts, channelMembers, channelMessages, channels, connectedApps, emailAccounts, emailDeliveries, integrationRuns, integrations, messages, passkeys, providerAccounts, pushSubscriptions, routines, settings, tasks, turnQueue, turnWaits, watches, webhookCalls, webhooks, whatsappConnections, whatsappMessages };
 export type { StoredUploadRecord };

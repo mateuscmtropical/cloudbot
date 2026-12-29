@@ -1,10 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { CSSProperties, ReactElement, SyntheticEvent } from 'react';
 
+import { MAX_ACCOUNT_LABEL_LENGTH, buildAccountAppName } from '../../shared/connectedApps.ts';
 import type { ConnectedAppStatus, ConnectedAppSummary } from '../../shared/connectedApps.ts';
 import { GITHUB_SERVER_NAME, GITHUB_SITE } from '../../shared/githubToken.ts';
 import { GOOGLE_GUIDE_URL } from '../../shared/googleApps.ts';
-import { forgetGithubToken, getGithubTokenStatus, listConnectedApps, removeConnectedApp, requestGithubToken, startAppConnection, startAppSignIn } from '../apiClient.ts';
+import {
+    forgetGithubToken,
+    getGithubTokenStatus,
+    listConnectedApps,
+    removeConnectedApp,
+    renameConnectedApp,
+    requestGithubToken,
+    startAppConnection,
+    startAppSignIn,
+} from '../apiClient.ts';
+import type { AppAccountOptions } from '../apiClient.ts';
 import { APP_CATALOG, APP_CATEGORIES, BITWARDEN_SERVER_NAME } from '../appCatalog.ts';
 import type { AppCategory, CatalogApp } from '../appCatalog.ts';
 import { APP_SIGN_IN_CHANNEL, describeAppReturn, readAppReturnMessage } from '../appReturn.ts';
@@ -15,7 +26,7 @@ import { Field } from './Field.tsx';
 import { ListGroup } from './ListGroup.tsx';
 import { ListRow } from './ListRow.tsx';
 import { PanelHeader } from './PanelHeader.tsx';
-import { FilterIcon, SearchIcon } from './icons.tsx';
+import { ChevronIcon, FilterIcon, PlusIcon, SearchIcon } from './icons.tsx';
 import { PillField } from './PillField.tsx';
 
 interface ConnectAppsPanelProps {
@@ -68,21 +79,56 @@ function getStatusLabel(status: ConnectedAppStatus): string {
     return 'Connected.';
 }
 
-// The connection that belongs to a card. A card has one at most.
+function belongsToCatalogApp(app: ConnectedAppSummary, catalogApp: CatalogApp): boolean {
+    if (app.catalogName !== undefined) {
+        return app.catalogName === catalogApp.serverName;
+    }
+
+    if (app.name === catalogApp.serverName) {
+        return true;
+    }
+
+    return app.url === catalogApp.url && app.name.startsWith(`${catalogApp.serverName}-`);
+}
+
+// All connected accounts that belong to a catalog card.
 function findCardConnections(catalogApp: CatalogApp, apps: ConnectedAppSummary[]): ConnectedAppSummary[] {
-    return apps.filter(app => app.name === catalogApp.serverName);
+    return apps.filter(app => belongsToCatalogApp(app, catalogApp));
 }
 
 function describeCard(catalogApp: CatalogApp, connections: ConnectedAppSummary[]): CardState {
-    const [firstConnection] = connections;
-
-    if (firstConnection === undefined) {
+    if (connections.length === 0) {
         return { description: catalogApp.description, isConnected: false, needsAttention: false };
     }
 
-    const isConnected = firstConnection.status === 'connected';
+    const connectedAccounts = connections.filter(connection => connection.status === 'connected');
+    const attentionAccounts = connections.filter(connection => connection.status !== 'connected');
 
-    return { description: getStatusLabel(firstConnection.status), isConnected, needsAttention: !isConnected };
+    if (connections.length === 1) {
+        const [firstConnection] = connections;
+
+        if (firstConnection === undefined) {
+            return { description: catalogApp.description, isConnected: false, needsAttention: false };
+        }
+
+        const isConnected = firstConnection.status === 'connected';
+
+        return { description: getStatusLabel(firstConnection.status), isConnected, needsAttention: !isConnected };
+    }
+
+    if (attentionAccounts.length === 0) {
+        return { description: `${String(connectedAccounts.length)} accounts`, isConnected: true, needsAttention: false };
+    }
+
+    if (connectedAccounts.length === 0) {
+        return { description: `${String(attentionAccounts.length)} need attention.`, isConnected: false, needsAttention: true };
+    }
+
+    return {
+        description: `${String(connectedAccounts.length)} connected, ${String(attentionAccounts.length)} need attention.`,
+        isConnected: true,
+        needsAttention: true,
+    };
 }
 
 // What the group of cards shows, from the two filters.
@@ -129,6 +175,18 @@ function getCustomDisplayName(app: ConnectedAppSummary): string {
     } catch {
         return 'Custom app';
     }
+}
+
+function removeAriaLabel(displayName: string, connection: ConnectedAppSummary, totalCount: number, index: number): string {
+    if (connection.accountLabel !== undefined && connection.accountLabel.length > 0) {
+        return `Remove ${displayName} (${connection.accountLabel})`;
+    }
+
+    if (totalCount > 1) {
+        return `Remove ${displayName} (${String(index + 1)})`;
+    }
+
+    return `Remove ${displayName}`;
 }
 
 function refreshApps(onLoaded: (loadedApps: ConnectedAppSummary[]) => void): void {
@@ -183,12 +241,20 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
     const [loadState, setLoadState] = useState<LoadState>('loading');
     const [problem, setProblem] = useState<string | undefined>(undefined);
     const [customAddress, setCustomAddress] = useState('');
+    const [customAccountLabel, setCustomAccountLabel] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
     const [startingAppName, setStartingAppName] = useState<string | undefined>(undefined);
     const [removingIds, setRemovingIds] = useState<string[]>([]);
     const [isShowingConnectedOnly, setIsShowingConnectedOnly] = useState(false);
     const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>(ALL_CATEGORIES);
     const [isCustomFormOpen, setIsCustomFormOpen] = useState(false);
+    const [addingCatalogServer, setAddingCatalogServer] = useState<string | undefined>(undefined);
+    const [addAccountLabel, setAddAccountLabel] = useState('');
+    const [renamingAppId, setRenamingAppId] = useState<string | undefined>(undefined);
+    const [renameDraft, setRenameDraft] = useState('');
+    const [isSavingRename, setIsSavingRename] = useState(false);
+    const [expandedCatalogApps, setExpandedCatalogApps] = useState<string[]>([]);
+    const idPrefix = useId();
     // The name of the app whose sign-in window is open, and what the window held back from this one.
     const [signInLabel, setSignInLabel] = useState<string | undefined>(undefined);
     const [returnNotice, setReturnNotice] = useState<string | undefined>(undefined);
@@ -293,7 +359,7 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
     }
 
     // The app's own sign-in page opens when it has one. Otherwise the bot asks in the chat, as before.
-    function handleConnect(appName: string, appUrl: string): void {
+    function handleConnect(appName: string, appUrl: string, account?: AppAccountOptions): void {
         if (selectedBotId === undefined || startingAppName !== undefined) {
             return;
         }
@@ -301,7 +367,12 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
         // The window opens on the click itself, before the request, so a popup blocker lets it through.
         // If it is blocked anyway, the sign-in page takes this window as before.
         const signInWindow = window.open('', '_blank');
-        const catalogApp = APP_CATALOG.find(candidate => candidate.serverName === appName);
+        const catalogKey = account?.catalogName ?? appName;
+        const catalogApp = APP_CATALOG.find(candidate => candidate.serverName === catalogKey);
+        const displayBase = catalogApp?.displayName ?? appName;
+        const displayLabel = account?.accountLabel !== undefined && account.accountLabel.length > 0
+            ? `${displayBase} (${account.accountLabel})`
+            : displayBase;
 
         // The app's page must not reach back to this window through window.opener.
         if (signInWindow !== null) {
@@ -313,14 +384,20 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
         setIsGoogleMissing(false);
         setStartingAppName(appName);
 
-        startAppSignIn(selectedBotId, appName, appUrl)
+        const signInPromise = account === undefined
+            ? startAppSignIn(selectedBotId, appName, appUrl)
+            : startAppSignIn(selectedBotId, appName, appUrl, account);
+
+        signInPromise
             .then((signIn) => {
                 if (signIn.status === 'redirect') {
+                    setAddingCatalogServer(undefined);
+                    setAddAccountLabel('');
                     if (signInWindow === null) {
                         window.location.assign(signIn.authorizationUrl);
                     } else {
                         signInWindow.location.href = signIn.authorizationUrl;
-                        setSignInLabel(catalogApp?.displayName ?? appName);
+                        setSignInLabel(displayLabel);
                     }
 
                     return undefined;
@@ -343,12 +420,16 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
                 }
 
                 // Without a sign-in page the bot asks in the chat. For GitHub the server posts the form for a token there.
-                const connection: Promise<unknown> = appName === GITHUB_SERVER_NAME && appUrl === GITHUB_SITE
+                const connection: Promise<unknown> = appName === GITHUB_SERVER_NAME && appUrl === GITHUB_SITE && account === undefined
                     ? requestGithubToken(selectedBotId)
-                    : startAppConnection(selectedBotId, appName, appUrl);
+                    : account === undefined
+                        ? startAppConnection(selectedBotId, appName, appUrl)
+                        : startAppConnection(selectedBotId, appName, appUrl, account);
 
                 return connection
                     .then(() => {
+                        setAddingCatalogServer(undefined);
+                        setAddAccountLabel('');
                         onClose();
                     })
                     .finally(() => {
@@ -362,19 +443,71 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
             });
     }
 
+    function handleAddCatalogAccount(event: SyntheticEvent<HTMLFormElement>, catalogApp: CatalogApp): void {
+        event.preventDefault();
+
+        const trimmedLabel = addAccountLabel.trim();
+
+        if (trimmedLabel.length === 0) {
+            setProblem('Enter an account name (for example, Work or Personal).');
+
+            return;
+        }
+
+        const existingNames = apps.map(app => app.name);
+        const appName = buildAccountAppName(catalogApp.serverName, trimmedLabel, existingNames);
+
+        handleConnect(appName, catalogApp.url, { catalogName: catalogApp.serverName, accountLabel: trimmedLabel });
+    }
+
+    async function handleRenameSubmit(event: SyntheticEvent<HTMLFormElement>, app: ConnectedAppSummary): Promise<void> {
+        event.preventDefault();
+
+        if (isSavingRename) {
+            return;
+        }
+
+        const trimmed = renameDraft.trim();
+
+        setProblem(undefined);
+        setIsSavingRename(true);
+        try {
+            const updated = await renameConnectedApp(app.id, trimmed.length === 0 ? null : trimmed);
+
+            setApps(currentApps => currentApps.map(row => row.id === app.id ? updated : row));
+            setRenamingAppId(undefined);
+            setRenameDraft('');
+        } catch {
+            setProblem('The account name could not be saved.');
+        } finally {
+            setIsSavingRename(false);
+        }
+    }
+
     function handleCustomSubmit(event: SyntheticEvent<HTMLFormElement>): void {
         event.preventDefault();
 
         const address = customAddress.trim();
-        const appName = getCustomAppName(address);
+        const baseName = getCustomAppName(address);
 
-        if (appName === undefined) {
+        if (baseName === undefined) {
             setProblem('Enter a full http or https address without a token.');
 
             return;
         }
 
-        handleConnect(appName, address);
+        const trimmedLabel = customAccountLabel.trim();
+        const existingNames = apps.map(app => app.name);
+        const hasBase = existingNames.includes(baseName);
+        const appName = trimmedLabel.length > 0 || hasBase
+            ? buildAccountAppName(baseName, trimmedLabel.length > 0 ? trimmedLabel : 'account', existingNames)
+            : baseName;
+
+        if (trimmedLabel.length > 0) {
+            handleConnect(appName, address, { accountLabel: trimmedLabel });
+        } else {
+            handleConnect(appName, address);
+        }
     }
 
     // The list changes once, for the ones that went.
@@ -415,28 +548,27 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
 
     const searchTerm = searchQuery.trim()
         .toLowerCase();
-    const customApps = apps.filter(app => !APP_CATALOG.some(catalogApp => catalogApp.serverName === app.name));
+    const customApps = apps.filter(app => !APP_CATALOG.some(catalogApp => belongsToCatalogApp(app, catalogApp)));
     const filteredCatalogApps = SORTED_CATALOG.filter((catalogApp) => {
         const cardConnections = findCardConnections(catalogApp, apps);
         const matchesCategory = selectedCategory === ALL_CATEGORIES || catalogApp.category === selectedCategory;
         const matchesConnectedFilter = !isShowingConnectedOnly || cardConnections.length > 0;
-        const searchableText = `${catalogApp.displayName} ${catalogApp.description} ${catalogApp.category}`.toLowerCase();
+        const accountLabels = cardConnections.map(connection => connection.accountLabel ?? '')
+            .join(' ');
+        const searchableText = `${catalogApp.displayName} ${catalogApp.description} ${catalogApp.category} ${accountLabels}`.toLowerCase();
         const matchesSearch = searchTerm.length === 0 || searchableText.includes(searchTerm);
 
         return matchesCategory && matchesConnectedFilter && matchesSearch;
     });
     const filteredCustomApps = customApps.filter((app) => {
         const displayName = getCustomDisplayName(app);
-        const normalizedDisplayName = displayName.toLowerCase();
+        const searchableText = `${displayName} ${app.accountLabel ?? ''}`.toLowerCase();
 
-        return searchTerm.length === 0 || normalizedDisplayName.includes(searchTerm);
+        return searchTerm.length === 0 || searchableText.includes(searchTerm);
     });
     const hasMatchingApps = filteredCatalogApps.length > 0 || filteredCustomApps.length > 0;
-    // The apps the person added: one for each card with a connection, and the custom ones.
-    const addedApps = [...SORTED_CATALOG.flatMap(catalogApp => findCardConnections(catalogApp, apps)
-        .slice(0, 1)), ...customApps];
-    const connectedCount = addedApps.filter(app => app.status === 'connected').length.toString();
-    const brokenCount = addedApps.length - Number(connectedCount);
+    const connectedCount = apps.filter(app => app.status === 'connected').length.toString();
+    const brokenCount = apps.length - Number(connectedCount);
     const brokenLabel = `${brokenCount.toString()} ${brokenCount === 1 ? 'needs' : 'need'} attention`;
     const connectedCountLabel = `${connectedCount} connected`;
     const connectedButtonLabel = brokenCount === 0 ? connectedCountLabel : `${connectedCountLabel}, ${brokenLabel}`;
@@ -455,6 +587,14 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
         setIsShowingConnectedOnly(false);
         setSelectedCategory(ALL_CATEGORIES);
         setSearchQuery('');
+    }
+
+    function toggleCatalogApp(serverName: string): void {
+        setExpandedCatalogApps(currentExpanded => (
+            currentExpanded.includes(serverName)
+                ? currentExpanded.filter(item => item !== serverName)
+                : [...currentExpanded, serverName]
+        ));
     }
 
     return (
@@ -556,8 +696,186 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
                                     <div className="connect-app-grid">
                                         {filteredCatalogApps.map((catalogApp) => {
                                             const cardConnections = findCardConnections(catalogApp, apps);
-                                            const isStarting = startingAppName === catalogApp.serverName;
+                                            const isStarting = startingAppName === catalogApp.serverName || (startingAppName?.startsWith(`${catalogApp.serverName}-`) === true);
                                             const { description, isConnected, needsAttention } = describeCard(catalogApp, cardConnections);
+                                            const isLegacyGithubCard = cardConnections.length === 1 && cardConnections[0]?.id === GITHUB_CONNECTION.id;
+                                            const supportsMultipleAccounts = catalogApp.serverName !== BITWARDEN_SERVER_NAME && !isLegacyGithubCard;
+                                            const showsAccountList = isConnected && supportsMultipleAccounts;
+                                            const isAddingHere = addingCatalogServer === catalogApp.serverName;
+
+                                            if (showsAccountList) {
+                                                const isExpanded = expandedCatalogApps.includes(catalogApp.serverName);
+                                                const panelId = `${idPrefix}-app-${catalogApp.serverName}`;
+
+                                                return (
+                                                    <div key={catalogApp.serverName} className="connect-app-card is-connected">
+                                                        <div className="connect-app-card-head">
+                                                            <button
+                                                                type="button"
+                                                                className="connect-app-card-toggle"
+                                                                aria-expanded={isExpanded}
+                                                                aria-controls={panelId}
+                                                                onClick={() => {
+                                                                    toggleCatalogApp(catalogApp.serverName);
+                                                                }}
+                                                            >
+                                                                <span className="connect-app-chevron" aria-hidden="true">
+                                                                    <ChevronIcon />
+                                                                </span>
+                                                                <AppIcon app={catalogApp} />
+                                                                <span className="connect-app-card-copy">
+                                                                    <span className="connect-app-card-title">{catalogApp.displayName}</span>
+                                                                    <span className={needsAttention ? 'connect-app-card-description is-attention' : 'connect-app-card-description'}>{description}</span>
+                                                                </span>
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                className="connect-app-add-btn"
+                                                                aria-label={`Add account for ${catalogApp.displayName}`}
+                                                                aria-expanded={isAddingHere}
+                                                                disabled={selectedBotId === undefined || startingAppName !== undefined}
+                                                                onClick={() => {
+                                                                    setProblem(undefined);
+                                                                    setAddingCatalogServer(current => (current === catalogApp.serverName ? undefined : catalogApp.serverName));
+                                                                    setAddAccountLabel('');
+                                                                }}
+                                                            >
+                                                                <PlusIcon />
+                                                                <span>Account</span>
+                                                            </button>
+                                                        </div>
+                                                        {isAddingHere
+                                                            ? (
+                                                                    <form
+                                                                        className="connect-app-inline-form"
+                                                                        onSubmit={(event) => {
+                                                                            handleAddCatalogAccount(event, catalogApp);
+                                                                        }}
+                                                                    >
+                                                                        <input
+                                                                            type="text"
+                                                                            className="connect-app-inline-input"
+                                                                            aria-label={`New ${catalogApp.displayName} account name`}
+                                                                            placeholder="Account name (e.g. Work)"
+                                                                            maxLength={MAX_ACCOUNT_LABEL_LENGTH}
+                                                                            value={addAccountLabel}
+                                                                            onChange={(event) => {
+                                                                                setAddAccountLabel(event.currentTarget.value);
+                                                                            }}
+                                                                        />
+                                                                        <div className="connect-app-inline-actions">
+                                                                            <button
+                                                                                type="submit"
+                                                                                className="connect-app-connect-btn"
+                                                                                disabled={selectedBotId === undefined || startingAppName !== undefined}
+                                                                            >
+                                                                                {isStarting ? startingLabel : 'Connect'}
+                                                                            </button>
+                                                                            <button
+                                                                                type="button"
+                                                                                className="connect-app-quiet-btn"
+                                                                                onClick={() => {
+                                                                                    setAddingCatalogServer(undefined);
+                                                                                    setAddAccountLabel('');
+                                                                                }}
+                                                                            >
+                                                                                Cancel
+                                                                            </button>
+                                                                        </div>
+                                                                    </form>
+                                                                )
+                                                            : null}
+                                                        {isExpanded
+                                                            ? (
+                                                                    <div id={panelId} className="connect-app-accounts">
+                                                                        {cardConnections.map((connection, index) => {
+                                                                            const accountTitle = connection.accountLabel ?? 'Default';
+                                                                            const isRenaming = renamingAppId === connection.id;
+                                                                            const isRemoving = removingIds.includes(connection.id);
+                                                                            const removeLabel = removeAriaLabel(catalogApp.displayName, connection, cardConnections.length, index);
+
+                                                                            return (
+                                                                                <div key={connection.id} className="connect-app-account-row">
+                                                                                    {isRenaming
+                                                                                        ? (
+                                                                                                <form
+                                                                                                    className="connect-app-inline-form"
+                                                                                                    onSubmit={(event) => {
+                                                                                                        void handleRenameSubmit(event, connection);
+                                                                                                    }}
+                                                                                                >
+                                                                                                    <input
+                                                                                                        type="text"
+                                                                                                        className="connect-app-inline-input"
+                                                                                                        aria-label={`Rename ${catalogApp.displayName} account`}
+                                                                                                        placeholder="Account name"
+                                                                                                        maxLength={MAX_ACCOUNT_LABEL_LENGTH}
+                                                                                                        value={renameDraft}
+                                                                                                        onChange={(event) => {
+                                                                                                            setRenameDraft(event.currentTarget.value);
+                                                                                                        }}
+                                                                                                    />
+                                                                                                    <div className="connect-app-inline-actions">
+                                                                                                        <button type="submit" className="connect-app-connect-btn" disabled={isSavingRename}>
+                                                                                                            {isSavingRename ? 'Saving...' : 'Save'}
+                                                                                                        </button>
+                                                                                                        <button
+                                                                                                            type="button"
+                                                                                                            className="connect-app-quiet-btn"
+                                                                                                            onClick={() => {
+                                                                                                                setRenamingAppId(undefined);
+                                                                                                                setRenameDraft('');
+                                                                                                            }}
+                                                                                                        >
+                                                                                                            Cancel
+                                                                                                        </button>
+                                                                                                    </div>
+                                                                                                </form>
+                                                                                            )
+                                                                                        : (
+                                                                                                <>
+                                                                                                    <div className="connect-app-account-copy">
+                                                                                                        <span className="connect-app-account-name">{accountTitle}</span>
+                                                                                                        {connection.status === 'connected'
+                                                                                                            ? null
+                                                                                                            : <span className="connect-app-account-status is-attention">{getStatusLabel(connection.status)}</span>}
+                                                                                                    </div>
+                                                                                                    <div className="connect-app-account-actions">
+                                                                                                        <button
+                                                                                                            type="button"
+                                                                                                            className="connect-app-quiet-btn"
+                                                                                                            aria-label={`Rename ${catalogApp.displayName} ${accountTitle}`}
+                                                                                                            onClick={() => {
+                                                                                                                setRenamingAppId(connection.id);
+                                                                                                                setRenameDraft(connection.accountLabel ?? '');
+                                                                                                            }}
+                                                                                                        >
+                                                                                                            Rename
+                                                                                                        </button>
+                                                                                                        <button
+                                                                                                            type="button"
+                                                                                                            className="connect-app-remove-btn"
+                                                                                                            disabled={isRemoving}
+                                                                                                            aria-label={removeLabel}
+                                                                                                            onClick={() => {
+                                                                                                                handleRemove([connection.id]);
+                                                                                                            }}
+                                                                                                        >
+                                                                                                            Remove
+                                                                                                        </button>
+                                                                                                    </div>
+                                                                                                </>
+                                                                                            )}
+                                                                                </div>
+                                                                            );
+                                                                        })}
+                                                                    </div>
+                                                                )
+                                                            : null}
+                                                    </div>
+                                                );
+                                            }
+
                                             const cardIds = cardConnections.map(connection => connection.id);
                                             const setUpButton = (
                                                 <Button
@@ -575,6 +893,7 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
                                                 ? (
                                                         <Button
                                                             tone="compact"
+                                                            className="connect-app-connect-btn"
                                                             disabled={selectedBotId === undefined || startingAppName !== undefined}
                                                             aria-label={`Connect ${catalogApp.displayName}`}
                                                             onClick={() => {
@@ -587,6 +906,7 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
                                                 : (
                                                         <Button
                                                             tone="compact"
+                                                            className="connect-app-remove-btn"
                                                             disabled={cardIds.some(cardId => removingIds.includes(cardId))}
                                                             aria-label={`Remove ${catalogApp.displayName}`}
                                                             onClick={() => {
@@ -621,11 +941,13 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
                                 <ListGroup label="Custom" className="connect-app-group">
                                     {filteredCustomApps.map((app) => {
                                         const displayName = getCustomDisplayName(app);
+                                        const title = app.accountLabel === undefined ? displayName : `${displayName} (${app.accountLabel})`;
                                         const removeButton = (
                                             <Button
                                                 tone="compact"
+                                                className="connect-app-remove-btn"
                                                 disabled={removingIds.includes(app.id)}
-                                                aria-label={`Remove ${displayName}`}
+                                                aria-label={`Remove ${title}`}
                                                 onClick={() => {
                                                     handleRemove([app.id]);
                                                 }}
@@ -638,7 +960,7 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
                                             <ListRow
                                                 key={app.id}
                                                 className="connect-app-row"
-                                                title={displayName}
+                                                title={title}
                                                 description={getStatusLabel(app.status)}
                                                 leadingIcon={<CustomAppIcon />}
                                                 trailingControl={removeButton}
@@ -683,10 +1005,22 @@ function ConnectAppsPanel({ onClose, selectedBotId, notice }: ConnectAppsPanelPr
                                                                 }}
                                                             />
                                                         </Field>
+                                                        <Field label="Account name (optional)">
+                                                            <input
+                                                                type="text"
+                                                                placeholder="e.g. Work"
+                                                                maxLength={MAX_ACCOUNT_LABEL_LENGTH}
+                                                                value={customAccountLabel}
+                                                                onChange={(event) => {
+                                                                    setCustomAccountLabel(event.currentTarget.value);
+                                                                }}
+                                                            />
+                                                        </Field>
                                                     </div>
                                                     <Button
                                                         type="submit"
                                                         tone="compact"
+                                                        className="connect-app-connect-btn"
                                                         aria-label="Connect custom app"
                                                         disabled={selectedBotId === undefined || startingAppName !== undefined}
                                                     >

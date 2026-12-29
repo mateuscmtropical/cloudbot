@@ -4,6 +4,12 @@ import { signOutCodex } from '../codexAuth/signOutCodex.ts';
 import { startCodexLogin } from '../codexAuth/startCodexLogin.ts';
 import type { CodexLoginFailureReason } from '../codexAuth/startCodexLogin.ts';
 import type { ProviderSignIn } from '../setup/SetupConversation.ts';
+import type { ProviderAccountId } from './providerAccounts.ts';
+
+interface ChatgptSignInOptions extends CodexAppServerOptions {
+    id?: ProviderAccountId | undefined;
+    label?: string | undefined;
+}
 
 const FAILURES: Record<CodexLoginFailureReason, string> = {
     timeout: 'ChatGPT sign-in timed out.',
@@ -14,10 +20,10 @@ const FAILURES: Record<CodexLoginFailureReason, string> = {
 };
 
 // The ChatGPT subscription signs in by device code in CloudBot's own Codex home, never in the owner's ~/.codex.
-function createChatgptSignIn(options: CodexAppServerOptions): ProviderSignIn {
+function createChatgptSignIn(options: ChatgptSignInOptions): ProviderSignIn {
     return {
-        id: 'chatgpt',
-        label: 'ChatGPT',
+        id: options.id ?? 'chatgpt',
+        label: options.label ?? 'ChatGPT',
         site: 'OpenAI',
         signOut: () => signOutCodex(options),
         start: () => {
@@ -41,3 +47,4 @@ function createChatgptSignIn(options: CodexAppServerOptions): ProviderSignIn {
 }
 
 export { createChatgptSignIn };
+export type { ChatgptSignInOptions };

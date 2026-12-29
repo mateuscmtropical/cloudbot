@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 
 import type { EffortChoices, ModelChoices } from '../models/modelChoices.ts';
 import { toEffortChoice } from '../models/modelChoices.ts';
-import type { ProviderId } from '../providers/providerIds.ts';
+import type { ProviderAccountId } from '../providers/providerAccounts.ts';
 import { botModels, botProviderModels } from './schema.ts';
 import type { AppDatabase } from './types.ts';
 
@@ -94,7 +94,7 @@ class ModelStore {
             .onConflictDoUpdate({ target: botModels.botId, set: changes });
     }
 
-    async getProviderChoice(botId: string, provider: ProviderId): Promise<ProviderModelChoice | undefined> {
+    async getProviderChoice(botId: string, provider: ProviderAccountId): Promise<ProviderModelChoice | undefined> {
         const botCondition = eq(botProviderModels.botId, botId);
         const providerCondition = eq(botProviderModels.provider, provider);
         const condition = and(botCondition, providerCondition);
@@ -110,7 +110,7 @@ class ModelStore {
         return { model: foundRow.model, effort: foundRow.effort, defaultModel: foundRow.defaultModel, defaultEffort: foundRow.defaultEffort };
     }
 
-    async setProviderChoice(botId: string, provider: ProviderId, choice: ProviderModelChoice): Promise<void> {
+    async setProviderChoice(botId: string, provider: ProviderAccountId, choice: ProviderModelChoice): Promise<void> {
         const changes = {
             model: choice.model,
             effort: choice.effort,

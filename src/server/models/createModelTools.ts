@@ -5,8 +5,9 @@ import type { CloudbotTool } from '../agent/createProfileToolServer.ts';
 import { PROFILE_SERVER_NAME } from '../agent/createProfileToolServer.ts';
 import type { ModelStore } from '../store/ModelStore.ts';
 import type { EffortChoices, EffortLevel, ModelChoices } from './modelChoices.ts';
-import { MODEL_KINDS, isModelInputError, parseEffortInput, parseModelInput } from './modelChoices.ts';
-import type { ProviderId } from '../providers/providerIds.ts';
+import { EFFORT_LEVELS, MODEL_KINDS, isClaudeModel, isEffortLevel, isModelInputError, isValidModel, parseEffortInput, parseModelInput } from './modelChoices.ts';
+import { baseProviderOf } from '../providers/providerAccounts.ts';
+import type { ProviderAccountId } from '../providers/providerAccounts.ts';
 import type { ProviderModelCatalog, ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
 
 interface ModelToolResult {
@@ -57,7 +58,7 @@ interface ModelToolStore extends Pick<ModelStore, 'get' | 'set' | 'getEfforts' |
 }
 
 interface ModelToolOptions {
-    providerFor?: (() => Promise<ProviderId>) | undefined;
+    providerFor?: (() => Promise<ProviderAccountId>) | undefined;
     modelCatalogs?: ProviderModelCatalogs | undefined;
 }
 
@@ -137,7 +138,7 @@ function describeOffered(catalog: ProviderModelCatalog): string {
         .join(', ');
 }
 
-async function setProviderModelChoice(store: ModelToolStore, botId: string, provider: ProviderId, catalog: ProviderModelCatalog | undefined, changes: ModelChangeArguments): Promise<ModelToolResult> {
+async function setProviderModelChoice(store: ModelToolStore, botId: string, provider: ProviderAccountId, catalog: ProviderModelCatalog | undefined, changes: ModelChangeArguments): Promise<ModelToolResult> {
     if (catalog === undefined || catalog.models.length === 0) {
         return textResult(`${provider} does not advertise selectable models, so its default stays in use.`, true);
     }
@@ -185,6 +186,39 @@ async function setProviderModelChoice(store: ModelToolStore, botId: string, prov
     return textResult(`Models saved for ${provider}: ${describeProviderModel(selectedModelId, catalog)} (${effort ?? 'default effort'}).`);
 }
 
+async function setExtraClaudeModelChoice(store: ModelToolStore, botId: string, provider: ProviderAccountId, changes: ModelChangeArguments): Promise<ModelToolResult> {
+    if (store.getProviderChoice === undefined || store.setProviderChoice === undefined) {
+        return textResult('Provider model settings are not available.', true);
+    }
+
+    if (hasUnsupportedProviderFields(changes)) {
+        return textResult(`On ${provider}, models_set accepts chat and chatEffort only.`, true);
+    }
+
+    const stored = await store.getProviderChoice(botId, provider);
+    const nextModel = changes.chat === undefined ? stored?.model ?? null : changes.chat;
+    const nextEffort = changes.chatEffort === undefined ? stored?.effort ?? null : changes.chatEffort;
+
+    if (nextModel !== null && (!isValidModel(nextModel) || !isClaudeModel(nextModel))) {
+        return textResult(`The ${provider} model must be a Claude alias (opus, sonnet, haiku) or a claude-* model ID.`, true);
+    }
+
+    if (nextEffort !== null && !isEffortLevel(nextEffort)) {
+        const offered = EFFORT_LEVELS.join(', ');
+
+        return textResult(`The ${provider} effort must be one of: ${offered}.`, true);
+    }
+
+    await store.setProviderChoice(botId, provider, {
+        model: nextModel,
+        effort: nextEffort,
+        defaultModel: stored?.defaultModel ?? null,
+        defaultEffort: stored?.defaultEffort ?? null,
+    });
+
+    return textResult(`Models saved for ${provider}: ${nextModel ?? 'default model'} (${nextEffort ?? 'default effort'}).`);
+}
+
 // The bot id is fixed when the tool is built. The merged choices go through the same parsers as the web API,
 // and nothing is saved unless both parts are valid.
 function createModelTools(store: ModelToolStore, botId: string, options: ModelToolOptions = {}): CloudbotTool[] {
@@ -196,6 +230,10 @@ function createModelTools(store: ModelToolStore, botId: string, options: ModelTo
             const provider = await options.providerFor?.() ?? 'claude';
 
             if (provider !== 'claude') {
+                if (baseProviderOf(provider) === 'claude') {
+                    return setExtraClaudeModelChoice(store, botId, provider, args);
+                }
+
                 return setProviderModelChoice(store, botId, provider, options.modelCatalogs?.get(provider), args);
             }
 

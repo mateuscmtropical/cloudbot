@@ -22,6 +22,7 @@ import { codexAgentLaunch } from './codexAgentLaunch.ts';
 import { writeCodexTurnImages } from './writeCodexTurnImages.ts';
 import type { CodexTurnImages } from './writeCodexTurnImages.ts';
 import { childPath } from '../childEnvironment.ts';
+import type { ProviderAccountId } from '../providers/providerAccounts.ts';
 import type { ProviderModelCatalog, ProviderModelCatalogs } from '../providers/ProviderModelCatalogs.ts';
 import { readCliCommands, readCommandName } from '../providers/cliCommands.ts';
 import { readCodexModelCatalog } from './readCodexModelCatalog.ts';
@@ -49,6 +50,8 @@ interface CodexEngineOptions {
     // An API key Codex signs in with before each turn. CloudBot passes a placeholder here, and openai_base_url in
     // extraConfig points Codex at the key proxy, which adds the real key. The app server ignores CODEX_API_KEY.
     apiKeyLogin?: string | undefined;
+    // The provider account id whose model catalog this engine reports. Defaults to "chatgpt".
+    provider?: ProviderAccountId | undefined;
     modelCatalogs?: ProviderModelCatalogs | undefined;
     // Tests inject fakes here. Production spawns the binary and signals its process group.
     spawnFunction?: SpawnFunction | undefined;
@@ -648,7 +651,8 @@ class CodexEngine implements AgentRunner {
                 }
             }
 
-            const modelRevision = request.providerModelRevision ?? this.options.modelCatalogs?.revision('chatgpt');
+            const catalogProvider = this.options.provider ?? 'chatgpt';
+            const modelRevision = request.providerModelRevision ?? this.options.modelCatalogs?.revision(catalogProvider);
             const listSkills = async (): Promise<Record<string, unknown>[]> => {
                 const answer = await call('skills/list', { cwds: [request.workspaceDir] });
 
@@ -659,7 +663,7 @@ class CodexEngine implements AgentRunner {
 
                 // An error answer has no skills. It leaves the last list.
                 if (commands.length > 0 && modelRevision !== undefined) {
-                    this.options.modelCatalogs?.setCommands('chatgpt', commands, modelRevision);
+                    this.options.modelCatalogs?.setCommands(catalogProvider, commands, modelRevision);
                 }
             };
 
@@ -672,17 +676,17 @@ class CodexEngine implements AgentRunner {
             }
 
             let modelCatalog = modelRevision === undefined
-                ? this.options.modelCatalogs?.get('chatgpt')
-                : this.options.modelCatalogs?.getIfRevision('chatgpt', modelRevision);
+                ? this.options.modelCatalogs?.get(catalogProvider)
+                : this.options.modelCatalogs?.getIfRevision(catalogProvider, modelRevision);
 
             if (modelCatalog === undefined) {
                 modelCatalog = await readAllModelCatalog(call);
 
                 if (modelCatalog !== undefined) {
                     if (modelRevision === undefined) {
-                        this.options.modelCatalogs?.set('chatgpt', modelCatalog);
+                        this.options.modelCatalogs?.set(catalogProvider, modelCatalog);
                     } else {
-                        this.options.modelCatalogs?.setIfRevision('chatgpt', modelCatalog, modelRevision);
+                        this.options.modelCatalogs?.setIfRevision(catalogProvider, modelCatalog, modelRevision);
                     }
                 }
             }

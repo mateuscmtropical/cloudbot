@@ -4,7 +4,7 @@ import { z } from 'zod/v4';
 import type { CloudbotTool } from '../agent/createProfileToolServer.ts';
 import { PROFILE_SERVER_NAME } from '../agent/createProfileToolServer.ts';
 import type { WorkChange, WorkSettings } from '../providers/WorkSettings.ts';
-import { PROVIDER_IDS } from '../providers/providerIds.ts';
+import { isProviderAccountId } from '../providers/providerAccounts.ts';
 import type { RoutineStore, RoutineWork } from '../store/RoutineStore.ts';
 import { MAX_INTERVAL_MINUTES, MIN_INTERVAL_MINUTES, parseSchedule } from './schedule.ts';
 
@@ -67,7 +67,8 @@ const CREATE_SHAPE = {
         minute: z.number()
             .optional(),
     }),
-    provider: z.enum(PROVIDER_IDS)
+    provider: z.string()
+        .refine(isProviderAccountId, 'Choose a valid provider account id.')
         .nullable()
         .optional(),
     model: z.string()
@@ -82,7 +83,8 @@ const ID_SHAPE = { id: z.string() };
 const SET_ENABLED_SHAPE = { id: z.string(), isEnabled: z.boolean() };
 const SET_WORK_SHAPE = {
     id: z.string(),
-    provider: z.enum(PROVIDER_IDS)
+    provider: z.string()
+        .refine(isProviderAccountId, 'Choose a valid provider account id.')
         .nullable(),
     model: z.string()
         .nullable()
