@@ -12,7 +12,9 @@ interface RenderOptions {
     isUploading?: boolean;
     attachments?: DraftAttachment[];
     onSend?: (text: string) => void;
+    onAttach?: (files: File[]) => void;
     onRemoveAttachment?: (attachmentId: string) => void;
+    canAttach?: boolean;
     sentHistory?: string[];
     mentionNames?: string[];
     loadCommands?: () => Promise<SlashCommandSummary[]>;
@@ -32,8 +34,9 @@ function renderComposer(options: RenderOptions = {}): HTMLTextAreaElement {
             attachments={options.attachments ?? []}
             onSend={options.onSend ?? vi.fn()}
             onStop={vi.fn()}
-            onAttach={vi.fn()}
+            onAttach={options.onAttach ?? vi.fn()}
             onRemoveAttachment={options.onRemoveAttachment ?? vi.fn()}
+            canAttach={options.canAttach ?? true}
             sentHistory={options.sentHistory}
             mentionNames={options.mentionNames}
             loadCommands={options.loadCommands}
@@ -1098,5 +1101,121 @@ describe('Composer persisted drafts', () => {
         render(renderDraftComposer('Ana', 'thread-1'));
         expect(screen.getByPlaceholderText<HTMLTextAreaElement>('Ask Ana...').value)
             .toBe('Thread follow-up');
+    });
+});
+
+describe('Composer clipboard file paste', () => {
+    afterEach(() => {
+        cleanup();
+    });
+
+    it('attaches files pasted from clipboardData.files and prevents dumping their filename into the text box', () => {
+        const onAttach = vi.fn<(files: File[]) => void>();
+        const textarea = renderComposer({ onAttach });
+        const pdf = new File(['%PDF-1.4'], 'report.pdf', { type: 'application/pdf' });
+        const pasteEvent = new Event('paste', { bubbles: true, cancelable: true });
+
+        Object.defineProperty(pasteEvent, 'clipboardData', {
+            value: { files: [pdf], items: [] },
+        });
+
+        const wasNotCancelled = textarea.dispatchEvent(pasteEvent);
+
+        expect(wasNotCancelled)
+            .toBe(false);
+        expect(onAttach)
+            .toHaveBeenCalledTimes(1);
+        expect(onAttach.mock.calls[0]?.[0].map(file => file.name))
+            .toEqual(['report.pdf']);
+    });
+
+    it('attaches unnamed pasted images from clipboardData.items with a default image filename', () => {
+        const onAttach = vi.fn<(files: File[]) => void>();
+        const textarea = renderComposer({ onAttach });
+        const unnamedPng = new File(['png-bytes'], '', { type: 'image/png' });
+        const pasteEvent = new Event('paste', { bubbles: true, cancelable: true });
+
+        Object.defineProperty(pasteEvent, 'clipboardData', {
+            value: {
+                files: [],
+                items: [{ kind: 'file', getAsFile: () => unnamedPng }],
+            },
+        });
+
+        textarea.dispatchEvent(pasteEvent);
+
+        expect(onAttach)
+            .toHaveBeenCalledTimes(1);
+        expect(onAttach.mock.calls[0]?.[0][0]?.name)
+            .toBe('pasted-image.png');
+    });
+
+    it('leaves plain text paste alone and ignores pasted files when attaching is off', () => {
+        const onAttach = vi.fn();
+        const textarea = renderComposer({ onAttach, canAttach: false });
+        const image = new File(['bytes'], 'pic.png', { type: 'image/png' });
+        const filePaste = new Event('paste', { bubbles: true, cancelable: true });
+
+        Object.defineProperty(filePaste, 'clipboardData', {
+            value: { files: [image], items: [] },
+        });
+        expect(textarea.dispatchEvent(filePaste))
+            .toBe(true);
+        expect(onAttach)
+            .not.toHaveBeenCalled();
+
+        cleanup();
+        const attachable = renderComposer({ onAttach, canAttach: true });
+        const textPaste = new Event('paste', { bubbles: true, cancelable: true });
+
+        Object.defineProperty(textPaste, 'clipboardData', {
+            value: { files: [], items: [{ kind: 'string', getAsFile: () => null }] },
+        });
+        expect(attachable.dispatchEvent(textPaste))
+            .toBe(true);
+        expect(onAttach)
+            .not.toHaveBeenCalled();
+    });
+
+    it('attaches files pasted on the window outside other inputs', () => {
+        const onAttach = vi.fn<(files: File[]) => void>();
+
+        renderComposer({ onAttach });
+
+        const doc = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+        const windowPaste = new Event('paste', { bubbles: true, cancelable: true });
+
+        Object.defineProperty(windowPaste, 'clipboardData', {
+            value: { files: [doc], items: [] },
+        });
+
+        window.dispatchEvent(windowPaste);
+
+        expect(onAttach)
+            .toHaveBeenCalledTimes(1);
+        expect(onAttach.mock.calls[0]?.[0][0]?.name)
+            .toBe('notes.txt');
+    });
+
+    it('does not hijack window paste while a native open dialog modal is visible', () => {
+        const onAttach = vi.fn<(files: File[]) => void>();
+        const dialog = document.createElement('dialog');
+
+        dialog.setAttribute('open', '');
+        document.body.append(dialog);
+        try {
+            renderComposer({ onAttach });
+            const doc = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+            const windowPaste = new Event('paste', { bubbles: true, cancelable: true });
+
+            Object.defineProperty(windowPaste, 'clipboardData', {
+                value: { files: [doc], items: [] },
+            });
+            window.dispatchEvent(windowPaste);
+            expect(onAttach)
+                .not.toHaveBeenCalled();
+        } finally {
+            dialog.remove();
+        }
     });
 });

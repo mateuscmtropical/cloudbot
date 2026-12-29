@@ -1,8 +1,18 @@
 import { Hono } from 'hono';
+import { streamSSE } from 'hono/streaming';
 
 import { isPermissionMode } from '../../shared/permissionModes.ts';
 import type { PermissionMode } from '../../shared/permissionModes.ts';
-import type { BotProviderSummary, LiveRuntimeSummary, ProviderChoiceSummary, ProviderConnectResponse, SlashCommandSummary } from '../../shared/providerTypes.ts';
+import type {
+    BotProviderSummary,
+    LiveRuntimeSummary,
+    ProviderChoiceSummary,
+    ProviderConnectResponse,
+    ProviderStreamSnapshotEvent,
+    ProviderStreamUpdateEvent,
+    ProviderUsageStreamPlanEvent,
+    SlashCommandSummary,
+} from '../../shared/providerTypes.ts';
 import { shortModelName } from '../../shared/shortModelName.ts';
 import { EFFORT_LEVELS, isClaudeModel, isEffortLevel, isValidModel } from '../models/modelChoices.ts';
 import { ProviderDisconnectError } from '../setup/SetupConversation.ts';
@@ -157,6 +167,41 @@ async function summarizeClaude(options: ProviderRoutesOptions, botId: string, pr
     };
 }
 
+interface StreamAbortHandle {
+    promise: Promise<void>;
+    isAborted: () => boolean;
+    dispose: () => void;
+}
+
+function createStreamAbort(stream: { aborted: boolean; onAbort: (listener: () => void) => void }, requestSignal: AbortSignal): StreamAbortHandle {
+    const state = {
+        aborted: requestSignal.aborted || stream.aborted,
+        resolve: (): void => undefined,
+    };
+    const promise = new Promise<void>((resolve) => {
+        state.resolve = resolve;
+    });
+    const markAborted = (): void => {
+        state.aborted = true;
+        state.resolve();
+    };
+
+    if (state.aborted) {
+        state.resolve();
+    } else {
+        stream.onAbort(markAborted);
+        requestSignal.addEventListener('abort', markAborted, { once: true });
+    }
+
+    return {
+        promise,
+        isAborted: () => state.aborted || requestSignal.aborted || stream.aborted,
+        dispose: () => {
+            requestSignal.removeEventListener('abort', markAborted);
+        },
+    };
+}
+
 async function saveClaudeChoice(
     options: ProviderRoutesOptions,
     botId: string,
@@ -251,24 +296,148 @@ async function summarize(options: ProviderRoutesOptions, botId: string): Promise
 function createProviderRoutes(options: ProviderRoutesOptions): Hono {
     const routes = new Hono();
     const askProviders = (): Promise<ProviderAccountId[]> => options.providers.checkConnected?.() ?? options.providers.connected();
-    const connectedProviders = new ConnectedProviders(askProviders, () => options.providers.connectionVersion?.() ?? 0);
+    const connectedProviders = options.providers.connectedProviders ?? new ConnectedProviders(askProviders, () => options.providers.connectionVersion?.() ?? 0);
+
+    const listAccountChoices = async (): Promise<Array<{ id: ProviderAccountId; baseProvider: string; label: string; accountLabel: string | undefined; isAdditionalAccount: boolean }>> => {
+        if (options.providers.listAccounts === undefined) {
+            return options.providers.available.map(id => ({ id, baseProvider: id, label: PROVIDER_LABELS[id], accountLabel: undefined, isAdditionalAccount: false }));
+        }
+
+        const listed = await options.providers.listAccounts();
+
+        return listed.map(account => ({ ...account, accountLabel: account.accountLabel }));
+    };
+
+    const toProviderSummary = (
+        account: { id: ProviderAccountId; baseProvider: string; label: string; accountLabel: string | undefined; isAdditionalAccount: boolean },
+        isConnected: boolean,
+    ): ProviderChoiceSummary => ({
+        id: account.id,
+        ...(account.baseProvider === account.id ? {} : { baseProvider: account.baseProvider }),
+        ...(account.accountLabel === undefined ? {} : { accountLabel: account.accountLabel }),
+        ...(account.isAdditionalAccount ? { isAdditionalAccount: true } : {}),
+        label: account.label,
+        isConnected,
+    });
 
     // Whether a provider is connected is checked with its CLI, which takes time. So the list is its own route, read when the menu opens.
     routes.get('/api/providers', async (context) => {
         const connected = await connectedProviders.read();
-        const accounts = options.providers.listAccounts === undefined
-            ? options.providers.available.map(id => ({ id, baseProvider: id, label: PROVIDER_LABELS[id], accountLabel: undefined, isAdditionalAccount: false }))
-            : await options.providers.listAccounts();
-        const providers: ProviderChoiceSummary[] = accounts.map(account => ({
-            id: account.id,
-            ...(account.baseProvider === account.id ? {} : { baseProvider: account.baseProvider }),
-            ...(account.accountLabel === undefined ? {} : { accountLabel: account.accountLabel }),
-            ...(account.isAdditionalAccount ? { isAdditionalAccount: true } : {}),
-            label: account.label,
-            isConnected: connected.includes(account.id),
-        }));
+        const accounts = await listAccountChoices();
+        const providers: ProviderChoiceSummary[] = accounts.map((account) => {
+            const isConnected = connected.includes(account.id);
+
+            return toProviderSummary(account, isConnected);
+        });
 
         return context.json(providers);
+    });
+
+    // Streams provider statuses as each CLI check finishes so the menu can render immediately instead of blocking on the slowest CLI.
+    routes.get('/api/providers/stream', (context) => {
+        const requestSignal = context.req.raw.signal;
+
+        return streamSSE(context, async (stream) => {
+            const abort = createStreamAbort(stream, requestSignal);
+
+            if (abort.isAborted()) {
+                abort.dispose();
+
+                return;
+            }
+
+            let subscription: ReturnType<ConnectedProviders['observe']> | undefined;
+
+            try {
+                const accounts = await listAccountChoices();
+
+                if (abort.isAborted()) {
+                    return;
+                }
+
+                const accountIds = accounts.map(account => account.id);
+                const knownIds = new Set(accountIds);
+                const emitted = new Map<string, boolean>();
+                let writeChain = Promise.resolve();
+                const enqueue = (eventName: string, data: unknown): void => {
+                    if (abort.isAborted()) {
+                        return;
+                    }
+
+                    const serialized = JSON.stringify(data);
+
+                    writeChain = writeChain.then(() => stream.writeSSE({ event: eventName, data: serialized }))
+                        .catch(() => undefined);
+                };
+
+                subscription = connectedProviders.observe((accountId, isConnected) => {
+                    if (!knownIds.has(accountId)) {
+                        return;
+                    }
+
+                    emitted.set(accountId, isConnected);
+                    const update: ProviderStreamUpdateEvent = { id: accountId, isConnected };
+
+                    enqueue('update', update);
+                });
+
+                subscription.known.forEach((isConnected, accountId) => {
+                    if (knownIds.has(accountId)) {
+                        emitted.set(accountId, isConnected);
+                    }
+                });
+
+                const knownMap = subscription.known;
+                const pendingAccounts = accounts.filter(account => !knownMap.has(account.id));
+                const pendingIds = subscription.isComplete ? [] : pendingAccounts.map(account => account.id);
+                const snapshot: ProviderStreamSnapshotEvent = {
+                    providers: accounts.map((account) => {
+                        const isConnected = knownMap.get(account.id) === true;
+
+                        return toProviderSummary(account, isConnected);
+                    }),
+                    pendingIds,
+                };
+
+                enqueue('snapshot', snapshot);
+
+                if (!subscription.isComplete) {
+                    const abortedUndefined = abort.promise.then(() => undefined);
+                    const finalConnected = await Promise.race([
+                        subscription.done,
+                        abortedUndefined,
+                    ]);
+
+                    if (finalConnected === undefined || abort.isAborted()) {
+                        return;
+                    }
+
+                    accounts.forEach((account) => {
+                        const isConnected = finalConnected.includes(account.id);
+
+                        if (emitted.get(account.id) !== isConnected) {
+                            emitted.set(account.id, isConnected);
+                            const update: ProviderStreamUpdateEvent = { id: account.id, isConnected };
+
+                            enqueue('update', update);
+                        }
+                    });
+                }
+
+                enqueue('done', {});
+                await writeChain;
+            } catch {
+                if (!abort.isAborted()) {
+                    const serializedError = JSON.stringify({ error: 'The providers could not be loaded.' });
+
+                    await stream.writeSSE({ event: 'error', data: serializedError })
+                        .catch(() => undefined);
+                }
+            } finally {
+                subscription?.unsubscribe();
+                abort.dispose();
+            }
+        });
     });
 
     routes.patch('/api/providers/accounts/:id', async (context) => {
@@ -356,6 +525,123 @@ function createProviderRoutes(options: ProviderRoutesOptions): Hono {
         } catch {
             return context.json(USAGE_NOT_READ, 500);
         }
+    });
+
+    // Streams each connected provider's plan usage as soon as its CLI finishes, prioritizing the active chat's provider.
+    routes.get('/api/providers/usage/stream', (context) => {
+        const requestSignal = context.req.raw.signal;
+        const priority = context.req.query('priority');
+        const shouldRefreshEmpty = context.req.query('refresh') === '1';
+
+        return streamSSE(context, async (stream) => {
+            const abort = createStreamAbort(stream, requestSignal);
+
+            if (abort.isAborted()) {
+                abort.dispose();
+
+                return;
+            }
+
+            let writeChain = Promise.resolve();
+            const enqueue = (eventName: string, data: unknown): void => {
+                if (abort.isAborted()) {
+                    return;
+                }
+
+                const serialized = JSON.stringify(data);
+
+                writeChain = writeChain.then(() => stream.writeSSE({ event: eventName, data: serialized }))
+                    .catch(() => undefined);
+            };
+
+            try {
+                if (options.providers.usageStream === undefined && options.providers.usage === undefined) {
+                    const emptyPlan: ProviderUsageStreamPlanEvent = { providers: [] };
+
+                    enqueue('plan', emptyPlan);
+                    enqueue('done', {});
+                    await writeChain;
+
+                    return;
+                }
+
+                if (options.providers.usageStream !== undefined) {
+                    const readConnected = connectedProviders.read();
+                    const abortedUndefined = abort.promise.then(() => undefined);
+                    const connected = await Promise.race([
+                        readConnected,
+                        abortedUndefined,
+                    ]);
+
+                    if (connected === undefined || abort.isAborted()) {
+                        return;
+                    }
+
+                    const ordered = priority !== undefined && connected.includes(priority)
+                        ? [priority, ...connected.filter(provider => provider !== priority)]
+                        : connected;
+                    const plan: ProviderUsageStreamPlanEvent = {
+                        providers: ordered.map(provider => ({
+                            provider,
+                            ...accountMetaOf(options, provider),
+                            label: labelOf(options, provider),
+                        })),
+                    };
+
+                    enqueue('plan', plan);
+
+                    const streaming = options.providers.usageStream(
+                        ordered,
+                        (summary) => {
+                            enqueue('usage', summary);
+                        },
+                        { refreshEmpty: shouldRefreshEmpty },
+                    );
+
+                    await Promise.race([streaming, abort.promise]);
+
+                    if (abort.isAborted()) {
+                        return;
+                    }
+                } else if (options.providers.usage !== undefined) {
+                    const readUsage = options.providers.usage();
+                    const abortedUndefined = abort.promise.then(() => undefined);
+                    const summaries = await Promise.race([
+                        readUsage,
+                        abortedUndefined,
+                    ]);
+
+                    if (summaries === undefined || abort.isAborted()) {
+                        return;
+                    }
+
+                    const ordered = priority !== undefined
+                        ? [...summaries.filter(summary => summary.provider === priority), ...summaries.filter(summary => summary.provider !== priority)]
+                        : summaries;
+                    const plan: ProviderUsageStreamPlanEvent = {
+                        providers: ordered.map(summary => ({
+                            provider: summary.provider,
+                            ...(summary.baseProvider === undefined ? {} : { baseProvider: summary.baseProvider }),
+                            ...(summary.accountLabel === undefined ? {} : { accountLabel: summary.accountLabel }),
+                            label: summary.label,
+                        })),
+                    };
+
+                    enqueue('plan', plan);
+                    ordered.forEach((summary) => {
+                        enqueue('usage', summary);
+                    });
+                }
+
+                enqueue('done', {});
+                await writeChain;
+            } catch {
+                enqueue('error', USAGE_NOT_READ);
+                await writeChain;
+            } finally {
+                abort.dispose();
+            }
+        });
     });
 
     // The plan usage of the provider the bot runs on now, for the line under the message box.

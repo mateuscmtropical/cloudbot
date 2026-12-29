@@ -12,7 +12,7 @@ describe('getClaudeUsageText', () => {
         expect(text)
             .toBe('Current session: 25% used');
         expect(runCommand.mock.calls[0]?.[1])
-            .toEqual(['-p', '/usage', '--output-format', 'json', '--no-session-persistence']);
+            .toEqual(['-p', '/usage', '--output-format', 'json', '--no-session-persistence', '--strict-mcp-config', '--setting-sources', '']);
         expect(runCommand.mock.calls[0]?.[2])
             .toMatchObject({ CLAUDE_CONFIG_DIR: '/data/claude-config' });
     });

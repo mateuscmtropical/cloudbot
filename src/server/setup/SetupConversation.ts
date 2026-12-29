@@ -165,6 +165,43 @@ const LOGIN_FAILURES = {
     cancelled: 'Sign-in was cancelled.',
 };
 
+const MAX_CONCURRENT_PROVIDER_CHECKS = 2;
+
+function runChecksWithConcurrency<Item>(
+    items: readonly Item[],
+    concurrency: number,
+    worker: (item: Item) => Promise<void>,
+): Promise<void> {
+    if (items.length === 0) {
+        return Promise.resolve();
+    }
+
+    let nextIndex = 0;
+
+    const runWorker = async (): Promise<void> => {
+        if (nextIndex >= items.length) {
+            return;
+        }
+
+        const currentIndex = nextIndex;
+
+        nextIndex += 1;
+        const item = items[currentIndex];
+
+        if (item !== undefined) {
+            await worker(item);
+        }
+
+        await runWorker();
+    };
+
+    const workerCount = Math.min(concurrency, items.length);
+    const workers = Array.from({ length: workerCount }, () => runWorker());
+
+    return Promise.all(workers)
+        .then(() => undefined);
+}
+
 class SetupAnswerError extends Error {}
 
 type ProviderDisconnectFailure = 'setupUnavailable' | 'signInInProgress' | 'connectionUnknown' | 'logoutUnavailable' | 'logoutFailed';
@@ -434,34 +471,78 @@ class SetupConversation {
         return apiKey !== undefined && this.options.vault.has(apiKey.secretName);
     }
 
-    private async connectedExtraIds(): Promise<ProviderAccountId[]> {
+    private async connectedExtraIds(onChecked?: (accountId: ProviderAccountId, isConnected: boolean) => void): Promise<ProviderAccountId[]> {
         if (this.options.extraAccounts === undefined) {
             return [];
         }
 
         const accounts = await this.options.extraAccounts();
-        const checks = accounts.map(account => this.isExtraAccountConnected(account)
-            .catch(() => false));
-        const results = await Promise.all(checks);
+        const connectedSet = new Set<ProviderAccountId>();
 
-        return accounts.filter((_account, index) => results[index] === true)
+        await runChecksWithConcurrency(accounts, MAX_CONCURRENT_PROVIDER_CHECKS, async (account) => {
+            const isAccountConnected = await this.isExtraAccountConnected(account)
+                .catch(() => false);
+
+            if (isAccountConnected) {
+                connectedSet.add(account.id);
+            }
+
+            onChecked?.(account.id, isAccountConnected);
+        });
+
+        return accounts.filter(account => connectedSet.has(account.id))
             .map(account => account.id);
     }
 
     // A provider counts as connected with its sign-in or with its key in the vault.
-    private async signedInIds(): Promise<ProviderAccountId[]> {
-        const signIns = (this.options.signIns ?? []).filter(login => !this.isDisconnected(login.id));
-        const checks = signIns.map(signIn => signIn.isSignedIn()
-            .catch(() => undefined));
-        const statuses = await Promise.all(checks);
-        const signedIn = signIns.filter((_signIn, index) => statuses[index] === true)
-            .map(signIn => signIn.id);
+    private async signedInIds(onChecked?: (accountId: ProviderAccountId, isConnected: boolean) => void): Promise<ProviderAccountId[]> {
+        const allSignIns = this.options.signIns ?? [];
         const apiKeys = this.options.apiKeys ?? [];
-        const withKey = apiKeys.filter(apiKey => this.options.vault.has(apiKey.secretName) && !signedIn.includes(apiKey.id))
+        const withKeyIds = apiKeys.filter(apiKey => this.options.vault.has(apiKey.secretName))
             .map(apiKey => apiKey.id);
-        const extraIds = await this.connectedExtraIds();
+        const withKey = new Set<ProviderAccountId>(withKeyIds);
 
-        return [...signedIn, ...withKey, ...extraIds];
+        // Vault-backed API keys and explicitly disconnected providers resolve at once without spawning a CLI.
+        withKey.forEach((accountId) => {
+            onChecked?.(accountId, true);
+        });
+
+        allSignIns.forEach((login) => {
+            if (this.isDisconnected(login.id) && !withKey.has(login.id)) {
+                onChecked?.(login.id, false);
+            }
+        });
+
+        apiKeys.forEach((apiKey) => {
+            const hasSignIn = allSignIns.some(login => login.id === apiKey.id);
+
+            if (!hasSignIn && !withKey.has(apiKey.id)) {
+                onChecked?.(apiKey.id, false);
+            }
+        });
+
+        const signInsToCheck = allSignIns.filter(login => !this.isDisconnected(login.id) && !withKey.has(login.id));
+        const signedInSet = new Set<ProviderAccountId>();
+
+        await runChecksWithConcurrency(signInsToCheck, MAX_CONCURRENT_PROVIDER_CHECKS, async (signIn) => {
+            const status = await signIn.isSignedIn()
+                .catch(() => undefined);
+            const isAccountConnected = status === true;
+
+            if (isAccountConnected) {
+                signedInSet.add(signIn.id);
+            }
+
+            onChecked?.(signIn.id, isAccountConnected);
+        });
+
+        const signedIn = allSignIns.filter(signIn => signedInSet.has(signIn.id))
+            .map(signIn => signIn.id);
+        const keyOnly = apiKeys.filter(apiKey => withKey.has(apiKey.id) && !signedInSet.has(apiKey.id))
+            .map(apiKey => apiKey.id);
+        const extraIds = await this.connectedExtraIds(onChecked);
+
+        return [...signedIn, ...keyOnly, ...extraIds];
     }
 
     // The first provider that is signed in, in the order of the list. The checks run together and the wait ends at the first hit, so a slow provider further down does not hold the start.
@@ -509,12 +590,16 @@ class SetupConversation {
         return this.state.claudeMode !== undefined || (this.state.step === 'done' && this.state.mode !== undefined);
     }
 
-    // The provider accounts that are signed in now, for the bot's provider tools.
-    async connectedProviders(): Promise<ProviderAccountId[]> {
+    // The provider accounts that are signed in now, for the bot's provider tools and progressive provider loading.
+    async connectedProviders(onChecked?: (accountId: ProviderAccountId, isConnected: boolean) => void): Promise<ProviderAccountId[]> {
         const claude = await this.isConnected(this.state.claudeMode);
-        const signedIn = await this.signedInIds();
+        const isClaudeConnected = claude === true;
 
-        return claude === true ? ['claude', ...signedIn] : signedIn;
+        onChecked?.('claude', isClaudeConnected);
+
+        const signedIn = await this.signedInIds(onChecked);
+
+        return isClaudeConnected ? ['claude', ...signedIn] : signedIn;
     }
 
     // Goes up each time the saved setup changes, which includes every sign-in and sign-out.

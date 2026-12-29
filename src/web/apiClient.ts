@@ -18,7 +18,17 @@ import type { BotWebhook, CreatedBotWebhook } from '../shared/webhookTypes.ts';
 import type { TurnLimits } from '../shared/limitTypes.ts';
 import type { ChannelDetail, ChannelPostView, ChannelSettings, ChannelSummary } from '../shared/channelTypes.ts';
 import type { PermissionMode } from '../shared/permissionModes.ts';
-import type { BotProviderSummary, ProviderChoiceSummary, ProviderConnectResponse, ProviderUsageSummary, SlashCommandSummary, WorkKindSummary } from '../shared/providerTypes.ts';
+import type {
+    BotProviderSummary,
+    ProviderChoiceSummary,
+    ProviderConnectResponse,
+    ProviderStreamSnapshotEvent,
+    ProviderStreamUpdateEvent,
+    ProviderUsageStreamPlanEvent,
+    ProviderUsageSummary,
+    SlashCommandSummary,
+    WorkKindSummary,
+} from '../shared/providerTypes.ts';
 
 // A null provider follows the chat. A null model or effort uses the provider default.
 interface WorkChoiceInput {
@@ -619,14 +629,214 @@ function disconnectProvider(provider: string): Promise<{ ok: boolean }> {
     return postJson(`${API_ROOT}/providers/disconnect`, { provider });
 }
 
+interface ProviderStreamHandlers {
+    onSnapshot: (snapshot: ProviderStreamSnapshotEvent) => void;
+    onUpdate: (update: ProviderStreamUpdateEvent) => void;
+    onDone: () => void;
+    onError: () => void;
+}
+
+interface ProviderUsageStreamHandlers {
+    onPlan: (plan: ProviderUsageStreamPlanEvent) => void;
+    onUsage: (summary: ProviderUsageSummary) => void;
+    onDone: () => void;
+    onError: () => void;
+}
+
+function parseSseBlock(block: string): { event: string; data: string } | undefined {
+    const lines = block.split('\n');
+    let eventName = 'message';
+    const dataLines: string[] = [];
+
+    lines.forEach((rawLine) => {
+        const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+
+        if (line.startsWith('event:')) {
+            eventName = line.slice(6)
+                .trim();
+        } else if (line.startsWith('data:')) {
+            const payload = line.slice(5)
+                .trimStart();
+
+            dataLines.push(payload);
+        }
+    });
+
+    if (dataLines.length === 0) {
+        return undefined;
+    }
+
+    return { event: eventName, data: dataLines.join('\n') };
+}
+
+async function consumeSseStream(
+    path: string,
+    signal: AbortSignal,
+    onEvent: (eventName: string, data: string) => void,
+): Promise<void> {
+    const response = await fetch(path, {
+        headers: { Accept: 'text/event-stream' },
+        cache: 'no-store',
+        signal,
+    });
+
+    if (!response.ok || response.body === null) {
+        throw new RequestFailedError(path, response.status);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    const pump = async (): Promise<void> => {
+        const chunk = await reader.read();
+
+        if (chunk.done) {
+            const trailing = `${buffer}${decoder.decode()}`
+                .trim();
+
+            if (trailing !== '') {
+                const parsed = parseSseBlock(trailing);
+
+                if (parsed !== undefined) {
+                    onEvent(parsed.event, parsed.data);
+                }
+            }
+
+            return;
+        }
+
+        buffer += decoder.decode(chunk.value, { stream: true });
+        const normalized = buffer.replaceAll('\r\n', '\n');
+        const parts = normalized.split('\n\n');
+
+        buffer = parts.pop() ?? '';
+        parts.forEach((part) => {
+            const parsed = parseSseBlock(part);
+
+            if (parsed !== undefined) {
+                onEvent(parsed.event, parsed.data);
+            }
+        });
+
+        await pump();
+    };
+
+    try {
+        await pump();
+    } finally {
+        reader.releaseLock();
+    }
+}
+
 // The providers of the server and which ones the owner connected. The server checks each sign-in, so this call can take a moment.
 function listProviders(): Promise<ProviderChoiceSummary[]> {
     return requestJson<ProviderChoiceSummary[]>(`${API_ROOT}/providers`, {});
 }
 
+// Streams provider account statuses as each CLI check resolves, returning a cancel function.
+function streamProviders(handlers: ProviderStreamHandlers): () => void {
+    const controller = new AbortController();
+    let didFinish = false;
+
+    void consumeSseStream(`${API_ROOT}/providers/stream`, controller.signal, (eventName, data) => {
+        if (controller.signal.aborted) {
+            return;
+        }
+
+        try {
+            if (eventName === 'snapshot') {
+                handlers.onSnapshot(JSON.parse(data) as ProviderStreamSnapshotEvent);
+            } else if (eventName === 'update') {
+                handlers.onUpdate(JSON.parse(data) as ProviderStreamUpdateEvent);
+            } else if (eventName === 'done') {
+                didFinish = true;
+                handlers.onDone();
+            } else if (eventName === 'error') {
+                didFinish = true;
+                handlers.onError();
+            }
+        } catch {
+            // Ignore malformed chunks and let the stream finish or fail cleanly.
+        }
+    })
+        .then(() => {
+            if (!controller.signal.aborted && !didFinish) {
+                handlers.onDone();
+            }
+        })
+        .catch(() => {
+            if (!controller.signal.aborted && !didFinish) {
+                handlers.onError();
+            }
+        });
+
+    return () => {
+        controller.abort();
+    };
+}
+
 // The plan usage of the connected providers. The server asks each CLI, so this call can take several seconds.
 function getProviderUsage(): Promise<ProviderUsageSummary[]> {
     return requestJson<ProviderUsageSummary[]>(`${API_ROOT}/providers/usage`, {});
+}
+
+// Streams each connected provider's plan usage as soon as its CLI answers, prioritizing the active provider.
+function streamProviderUsage(
+    handlers: ProviderUsageStreamHandlers,
+    priorityProvider?: string,
+    options?: { refresh?: boolean },
+): () => void {
+    const controller = new AbortController();
+    const params = new URLSearchParams();
+
+    if (priorityProvider !== undefined && priorityProvider !== '') {
+        params.set('priority', priorityProvider);
+    }
+
+    if (options?.refresh === true) {
+        params.set('refresh', '1');
+    }
+
+    const queryText = params.toString();
+    const query = queryText === '' ? '' : `?${queryText}`;
+    let didFinish = false;
+
+    void consumeSseStream(`${API_ROOT}/providers/usage/stream${query}`, controller.signal, (eventName, data) => {
+        if (controller.signal.aborted) {
+            return;
+        }
+
+        try {
+            if (eventName === 'plan') {
+                handlers.onPlan(JSON.parse(data) as ProviderUsageStreamPlanEvent);
+            } else if (eventName === 'usage') {
+                handlers.onUsage(JSON.parse(data) as ProviderUsageSummary);
+            } else if (eventName === 'done') {
+                didFinish = true;
+                handlers.onDone();
+            } else if (eventName === 'error') {
+                didFinish = true;
+                handlers.onError();
+            }
+        } catch {
+            // Ignore malformed chunks and let the stream finish or fail cleanly.
+        }
+    })
+        .then(() => {
+            if (!controller.signal.aborted && !didFinish) {
+                handlers.onDone();
+            }
+        })
+        .catch(() => {
+            if (!controller.signal.aborted && !didFinish) {
+                handlers.onError();
+            }
+        });
+
+    return () => {
+        controller.abort();
+    };
 }
 
 // The plan usage of the provider a bot runs on now.
@@ -1059,7 +1269,9 @@ export {
     getModelSettings,
     getBotUsage,
     getProviderUsage,
+    streamProviderUsage,
     listProviders,
+    streamProviders,
     disconnectProvider,
     renameProviderAccount,
     startProviderConnect,

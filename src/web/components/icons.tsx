@@ -240,6 +240,16 @@ function EditIcon(): ReactElement {
     );
 }
 
+function DisconnectIcon(): ReactElement {
+    return (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 8H7a4 4 0 0 0 0 8h2" />
+            <path d="M15 8h2a4 4 0 0 1 0 8h-2" />
+            <path d="m14.5 5.5-5 13" />
+        </svg>
+    );
+}
+
 function TrashIcon(): ReactElement {
     return (
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -308,6 +318,7 @@ export {
     ClockIcon,
     CloseIcon,
     CodeIcon,
+    DisconnectIcon,
     DownloadIcon,
     EditIcon,
     FileIcon,

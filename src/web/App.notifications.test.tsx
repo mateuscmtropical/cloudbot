@@ -39,6 +39,8 @@ vi.mock('./apiClient.ts', () => ({
     getBotProvider: vi.fn(() => Promise.reject(new Error('Provider route is not available.'))),
     getBotUsage: vi.fn(() => Promise.reject(new Error('Provider route is not available.'))),
     listProviders: vi.fn(() => Promise.resolve([])),
+    streamProviders: vi.fn(() => () => undefined),
+    streamProviderUsage: vi.fn(() => () => undefined),
     startProviderConnect: vi.fn(),
     switchBotProvider: vi.fn(),
     renameBot: vi.fn(),

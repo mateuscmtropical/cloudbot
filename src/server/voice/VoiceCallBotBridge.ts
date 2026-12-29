@@ -156,7 +156,7 @@ class VoiceCallBotBridge {
                         finish({
                             status: 'approval_required',
                             summary: interactive.summary,
-                            message: 'An approval or input card is open in the chat. Tell the user to check the chat screen and tap Approve or Deny. Approvals can never be granted by voice.',
+                            message: 'An approval or input card is open in the chat. Tell the user in first person that you sent an approval card to the chat screen and need them to tap Approve or Deny. Approvals can never be granted by voice.',
                         });
 
                         return;
@@ -182,7 +182,7 @@ class VoiceCallBotBridge {
                 if (hasSeenRunning || collectedReplies.length > 0) {
                     const joined = collectedReplies.join('\n\n');
                     const reply = joined === ''
-                        ? 'The bot finished the turn with no text reply. Check the chat for details.'
+                        ? 'Finished the task with no text reply. The details are in the chat.'
                         : trimSpokenText(joined);
 
                     finish({ status: 'completed', reply });
@@ -214,11 +214,11 @@ class VoiceCallBotBridge {
             try {
                 sentMessage = await this.chat.sendOwnerMessage(chatId, requestText, actingName);
             } catch {
-                return { status: 'error', message: 'Could not send that request to the bot right now.' };
+                return { status: 'error', message: 'Could not run that request right now.' };
             }
 
             if (sentMessage === undefined) {
-                return { status: 'error', message: 'This bot is no longer available.' };
+                return { status: 'error', message: 'This chat is no longer available.' };
             }
 
             // A setup reminder or immediate assistant reply means no turn was queued.
@@ -268,7 +268,7 @@ class VoiceCallBotBridge {
                 const timer = setTimeout(() => {
                     finish({
                         status: 'in_progress',
-                        message: 'The bot is still working on this in the chat. Tell the user it is running and they can ask for a status update in a moment.',
+                        message: 'That task is still running in the chat. Tell the user in first person that you are still working on it and they can check back in a moment.',
                     });
                 }, this.turnWaitTimeoutMs);
 
@@ -291,7 +291,7 @@ class VoiceCallBotBridge {
         const exists = await this.chat.hasBot(chatId);
 
         if (!exists) {
-            return { status: 'error', message: 'This bot is no longer available.' };
+            return { status: 'error', message: 'This chat is no longer available.' };
         }
 
         const sinceSequence = this.lastSequenceByChat.get(chatId);
@@ -299,8 +299,8 @@ class VoiceCallBotBridge {
 
         if (sinceSequence === undefined) {
             return turnState.isRunning
-                ? { status: 'in_progress', message: 'The bot is currently working in the chat.' }
-                : { status: 'completed', reply: 'The bot is idle and ready.' };
+                ? { status: 'in_progress', message: 'Still working on a task in the chat.' }
+                : { status: 'completed', reply: 'Ready for the next request.' };
         }
 
         const recentMessages = await this.chat.listMessages(chatId, {
@@ -318,12 +318,12 @@ class VoiceCallBotBridge {
             return {
                 status: 'approval_required',
                 summary: openCard.summary,
-                message: 'An approval or input card is still waiting in the chat. Tell the user to tap Approve or Deny on screen.',
+                message: 'An approval or input card is still waiting in the chat. Tell the user in first person to tap Approve or Deny on screen.',
             };
         }
 
         if (turnState.isRunning) {
-            return { status: 'in_progress', message: 'The bot is still working on the request in the chat.' };
+            return { status: 'in_progress', message: 'Still working on the task in the chat.' };
         }
 
         const textReplies = newerAssistantMessages
@@ -331,7 +331,7 @@ class VoiceCallBotBridge {
             .filter(text => text !== '');
 
         if (textReplies.length === 0) {
-            return { status: 'completed', reply: 'The bot finished with no new text message in the chat.' };
+            return { status: 'completed', reply: 'Finished with no new text message in the chat.' };
         }
 
         const joined = textReplies.join('\n\n');

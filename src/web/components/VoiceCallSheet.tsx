@@ -38,7 +38,7 @@ function describeExpandedStatus(call: VoiceCallController): string {
     }
 
     if (call.botActivity === 'working') {
-        return 'Checking with your bot...';
+        return 'Working on it...';
     }
 
     if (call.status === 'connecting') {

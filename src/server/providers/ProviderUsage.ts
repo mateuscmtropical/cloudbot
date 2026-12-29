@@ -7,6 +7,10 @@ type UsageSource = () => Promise<ProviderUsageWindow[]>;
 
 // Asking a CLI can take several seconds, and a page and the bot's tool may ask close together.
 const USAGE_FRESH_MS = 60_000;
+// A provider that previously returned real limits retries quickly after a transient empty read instead of staying empty for a minute.
+const EMPTY_RETRY_AFTER_GOOD_MS = 5_000;
+// Bounding simultaneous usage CLIs keeps a small VPS from timing them out under CPU contention.
+const MAX_CONCURRENT_USAGE_READS = 2;
 const MINUTES_PER_HOUR = 60;
 const MINUTES_PER_DAY = 1440;
 const MAX_RESET_TEXT = 80;
@@ -220,39 +224,147 @@ interface ProviderUsageOptions {
     accountLabelFor?: ((provider: ProviderAccountId) => string | undefined) | undefined;
 }
 
+interface KeptUsageEntry {
+    at: number;
+    ttlMs: number;
+    isEmpty: boolean;
+    windows: Promise<ProviderUsageWindow[]>;
+}
+
+interface ProviderUsageReadOptions {
+    // Re-reads providers whose cached entry resolved to no limits instead of returning the cached empty result.
+    refreshEmpty?: boolean | undefined;
+}
+
+function runWithConcurrency<Item>(
+    items: readonly Item[],
+    concurrency: number,
+    worker: (item: Item) => Promise<void>,
+): Promise<void> {
+    if (items.length === 0) {
+        return Promise.resolve();
+    }
+
+    let nextIndex = 0;
+
+    const runWorker = async (): Promise<void> => {
+        if (nextIndex >= items.length) {
+            return;
+        }
+
+        const currentIndex = nextIndex;
+
+        nextIndex += 1;
+        const item = items[currentIndex];
+
+        if (item !== undefined) {
+            await worker(item);
+        }
+
+        await runWorker();
+    };
+
+    const workerCount = Math.min(concurrency, items.length);
+    const workers = Array.from({ length: workerCount }, () => runWorker());
+
+    return Promise.all(workers)
+        .then(() => undefined);
+}
+
 // Keeps the last usage of each provider account for a short time. A provider with no source and a source that fails both give no
 // windows, and hasSource tells them apart. A failure is not kept, so the next ask tries again.
 class ProviderUsage {
-    private readonly kept = new Map<ProviderAccountId, { at: number; windows: Promise<ProviderUsageWindow[]> }>();
+    private readonly kept = new Map<ProviderAccountId, KeptUsageEntry>();
+    private readonly seenNonEmpty = new Set<ProviderAccountId>();
+    private readonly concurrency: number;
 
     constructor(
         private readonly sources: Partial<Record<ProviderAccountId, UsageSource>>,
         private readonly options: ProviderUsageOptions = {},
-    ) {}
+    ) {
+        this.concurrency = MAX_CONCURRENT_USAGE_READS;
+    }
 
     clear(provider: ProviderAccountId): void {
         this.kept.delete(provider);
+        this.seenNonEmpty.delete(provider);
     }
 
-    read(providers: ProviderAccountId[]): Promise<ProviderUsageSummary[]> {
-        const summaries = providers.map(async (provider) => {
-            const source = this.sourceOf(provider);
-            const windows = await this.windowsOf(provider, source);
-            const baseProvider = baseProviderOf(provider);
-            const label = this.options.labelFor?.(provider) ?? fallbackProviderAccountLabel(provider);
-            const accountLabel = this.options.accountLabelFor?.(provider);
+    async read(providers: ProviderAccountId[]): Promise<ProviderUsageSummary[]> {
+        const byProvider = new Map<ProviderAccountId, ProviderUsageSummary>();
 
-            return {
-                provider,
-                ...(baseProvider === undefined || baseProvider === provider ? {} : { baseProvider }),
-                ...(accountLabel === undefined ? {} : { accountLabel }),
-                label,
-                hasSource: source !== undefined,
-                windows,
-            };
+        await this.readStream(providers, (summary) => {
+            byProvider.set(summary.provider, summary);
         });
 
-        return Promise.all(summaries);
+        return providers.flatMap((provider) => {
+            const summary = byProvider.get(provider);
+
+            return summary === undefined ? [] : [summary];
+        });
+    }
+
+    // Emits each provider's summary as soon as it finishes, in bounded parallel batches so a small VPS is not overwhelmed.
+    async readStream(
+        providers: ProviderAccountId[],
+        onSummary: (summary: ProviderUsageSummary) => void,
+        readOptions: ProviderUsageReadOptions = {},
+    ): Promise<void> {
+        if (readOptions.refreshEmpty === true) {
+            providers.forEach((provider) => {
+                if (this.kept.get(provider)?.isEmpty === true) {
+                    this.kept.delete(provider);
+                }
+            });
+        }
+
+        const immediate: ProviderAccountId[] = [];
+        const queued: ProviderAccountId[] = [];
+
+        providers.forEach((provider) => {
+            if (this.hasFreshEntry(provider) || this.sourceOf(provider) === undefined) {
+                immediate.push(provider);
+            } else {
+                queued.push(provider);
+            }
+        });
+
+        const immediateRuns = immediate.map(async (provider) => {
+            const summary = await this.readOne(provider);
+
+            onSummary(summary);
+        });
+        const immediateDone = Promise.all(immediateRuns);
+        const queuedDone = runWithConcurrency(queued, this.concurrency, async (provider) => {
+            const summary = await this.readOne(provider);
+
+            onSummary(summary);
+        });
+
+        await Promise.all([immediateDone, queuedDone]);
+    }
+
+    private async readOne(provider: ProviderAccountId): Promise<ProviderUsageSummary> {
+        const source = this.sourceOf(provider);
+        const windows = await this.windowsOf(provider, source);
+        const baseProvider = baseProviderOf(provider);
+        const label = this.options.labelFor?.(provider) ?? fallbackProviderAccountLabel(provider);
+        const accountLabel = this.options.accountLabelFor?.(provider);
+
+        return {
+            provider,
+            ...(baseProvider === undefined || baseProvider === provider ? {} : { baseProvider }),
+            ...(accountLabel === undefined ? {} : { accountLabel }),
+            label,
+            hasSource: source !== undefined,
+            windows,
+        };
+    }
+
+    private hasFreshEntry(provider: ProviderAccountId): boolean {
+        const kept = this.kept.get(provider);
+
+        return kept !== undefined && Date.now() - kept.at < kept.ttlMs;
     }
 
     private sourceOf(provider: ProviderAccountId): UsageSource | undefined {
@@ -266,11 +378,32 @@ class ProviderUsage {
 
         const kept = this.kept.get(provider);
 
-        if (kept !== undefined && Date.now() - kept.at < USAGE_FRESH_MS) {
+        if (kept !== undefined && Date.now() - kept.at < kept.ttlMs) {
             return kept.windows;
         }
 
+        const entry: KeptUsageEntry = {
+            at: Date.now(),
+            ttlMs: USAGE_FRESH_MS,
+            isEmpty: false,
+            windows: Promise.resolve([]),
+        };
         const windows = source()
+            .then((loaded) => {
+                if (loaded.length > 0) {
+                    this.seenNonEmpty.add(provider);
+                    entry.ttlMs = USAGE_FRESH_MS;
+                    entry.isEmpty = false;
+                } else {
+                    entry.isEmpty = true;
+                    if (this.seenNonEmpty.has(provider)) {
+                        // A provider that previously reported real limits should retry soon after a transient empty read.
+                        entry.ttlMs = EMPTY_RETRY_AFTER_GOOD_MS;
+                    }
+                }
+
+                return loaded;
+            })
             .catch(() => {
                 // The CLI could not answer, for example while signed out. The caller shows "not available".
                 if (this.kept.get(provider)?.windows === windows) {
@@ -280,7 +413,8 @@ class ProviderUsage {
                 return [];
             });
 
-        this.kept.set(provider, { at: Date.now(), windows });
+        entry.windows = windows;
+        this.kept.set(provider, entry);
 
         return windows;
     }
@@ -311,4 +445,4 @@ function describeProviderUsage(summaries: ProviderUsageSummary[]): string {
 }
 
 export { ProviderUsage, describeProviderUsage, parseAgyUsage, parseClaudeUsage, parseClaudeUsageData, parseCodexRateLimits, parseCopilotUsage, parseKimiUsage };
-export type { ProviderUsageOptions, UsageSource };
+export type { ProviderUsageOptions, ProviderUsageReadOptions, UsageSource };

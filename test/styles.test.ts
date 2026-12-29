@@ -14,13 +14,22 @@ describe('web stylesheet layout rules', () => {
             .toBe(openCount);
     });
 
-    it('uses the composer insets for a single usage row at every width', () => {
+    it('centers the usage row within the composer insets and wraps with clear gaps on narrow screens', () => {
         expect(stylesheet)
             .toMatch(/\.composer\s*\{[^}]*margin:[^;]*var\(--composer-inset\);?/);
         expect(stylesheet)
-            .toMatch(/\.usage-strip\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*align-self:\s*stretch;[^}]*margin:\s*0\s+var\(--composer-inset\)/);
+            .toMatch(/\.usage-strip\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*align-self:\s*center;[^}]*justify-content:\s*center;[^}]*margin:\s*0\s+var\(--composer-inset\)/);
+        expect(stylesheet)
+            .toMatch(/@container\s*\(max-width:\s*440px\)\s*\{\s*\.usage-strip\s*\{[^}]*flex-wrap:\s*wrap;[^}]*gap:\s*var\(--space-1\)\s+var\(--space-3\)/);
         expect(stylesheet)
             .toMatch(/\.usage-strip-reading\s*\{[^}]*white-space:\s*nowrap;/);
+    });
+
+    it('widens the settings panel and inverts provider action icons on mobile sheets', () => {
+        expect(stylesheet)
+            .toMatch(/\.popover-menu-anchor\.is-panel\s+\.popover-menu-popover\s*\{[^}]*width:\s*380px;/);
+        expect(stylesheet)
+            .toMatch(/@media\s*\(max-width:\s*720px\)\s*\{\s*\.provider-action-group\s*\{[^}]*flex-direction:\s*row-reverse;/);
     });
 
     it('animates the bot list floating bubbles with staggered open and close delays and respects reduced motion', () => {

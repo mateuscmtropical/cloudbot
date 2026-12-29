@@ -92,6 +92,7 @@ type ProcessPurpose = 'logout' | 'turn' | 'check' | 'commands';
 const ACP_PROTOCOL_VERSION = 1;
 const DEFAULT_REVIEW_TIMEOUT_MS = 65 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 120 * 1000;
+const CHECK_REQUEST_TIMEOUT_MS = 15 * 1000;
 const AUTHENTICATE_TIMEOUT_MS = 30 * 1000;
 // How long an agent may take to list its slash commands after it opened a session. They come within a second.
 const COMMANDS_TIMEOUT_MS = 10 * 1000;
@@ -452,7 +453,8 @@ class AcpEngine implements AgentRunner {
             child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
         };
         // A prompt runs as long as the turn and its reviews, so it passes 0 for no answer timeout.
-        const call = (method: string, params: Record<string, unknown>, timeoutMs = REQUEST_TIMEOUT_MS): Promise<AcpMessage> => {
+        const defaultCallTimeoutMs = purpose === 'check' ? CHECK_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+        const call = (method: string, params: Record<string, unknown>, timeoutMs = defaultCallTimeoutMs): Promise<AcpMessage> => {
             const id = nextId;
 
             nextId += 1;
@@ -726,7 +728,8 @@ class AcpEngine implements AgentRunner {
                     methodId: this.options.authMethodId,
                     ...(this.options.headlessAuth === true ? { _meta: { headless: true } } : {}),
                 };
-                const authenticated = await call('authenticate', authParams, AUTHENTICATE_TIMEOUT_MS);
+                const authTimeoutMs = purpose === 'check' ? CHECK_REQUEST_TIMEOUT_MS : AUTHENTICATE_TIMEOUT_MS;
+                const authenticated = await call('authenticate', authParams, authTimeoutMs);
 
                 if (authenticated.error !== undefined) {
                     push({ type: 'turn_error', message: notSignedIn, isUsageLimit: false });
