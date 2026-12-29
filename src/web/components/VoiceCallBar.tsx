@@ -16,7 +16,7 @@ function describeBarStatus(call: VoiceCallController): string | undefined {
     }
 
     if (call.botActivity === 'working') {
-        return 'Asking bot...';
+        return 'Working...';
     }
 
     if (call.status === 'connecting') {

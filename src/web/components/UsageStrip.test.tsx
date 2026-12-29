@@ -156,6 +156,37 @@ describe('UsageStrip', () => {
             .toBe('ClaudeWeek 78%');
     });
 
+    it('keeps the last numbers across a single transient empty read and retries quickly before showing an error', async () => {
+        render(strip({ isRunning: true }));
+        await pass();
+        expect(shownText())
+            .toBe('ClaudeWeek 78%');
+
+        vi.mocked(getBotUsage)
+            .mockResolvedValueOnce({ provider: 'claude', label: 'Claude', hasSource: true, windows: [] })
+            .mockResolvedValueOnce(claudeAt(81));
+
+        await pass(MINUTE_MS);
+        // Keeps the last known limits instead of flashing an error on one transient miss.
+        expect(shownText())
+            .toBe('ClaudeWeek 78%');
+
+        // Retries after 15 seconds and recovers cleanly.
+        await pass(15_000);
+        expect(shownText())
+            .toBe('ClaudeWeek 81%');
+
+        // Two consecutive empty reads do surface the error honestly.
+        vi.mocked(getBotUsage)
+            .mockResolvedValue({ provider: 'claude', label: 'Claude', hasSource: true, windows: [] });
+        await pass(MINUTE_MS);
+        expect(shownText())
+            .toBe('ClaudeWeek 81%');
+        await pass(15_000);
+        expect(shownText())
+            .toBe('Claude: the plan usage could not be read now');
+    });
+
     it('asks for nothing while the page is hidden and reads at once when it is back', async () => {
         render(strip({ isRunning: true }));
         await pass();

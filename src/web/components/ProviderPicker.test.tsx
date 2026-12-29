@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { BotProviderSummary, ProviderChoiceSummary } from '../../shared/providerTypes.ts';
-import { disconnectProvider, getBotProvider, getProviderUsage, getWorkSettings, listProviders, renameProviderAccount, savePermissionMode, saveProviderModel, startProviderConnect, switchBotProvider } from '../apiClient.ts';
+import type { BotProviderSummary, ProviderChoiceSummary, ProviderStreamSnapshotEvent, ProviderStreamUpdateEvent } from '../../shared/providerTypes.ts';
+import { disconnectProvider, getBotProvider, getProviderUsage, getWorkSettings, listProviders, renameProviderAccount, savePermissionMode, saveProviderModel, startProviderConnect, streamProviderUsage, streamProviders, switchBotProvider } from '../apiClient.ts';
 import { ProviderPicker } from './ProviderPicker.tsx';
 
 vi.mock('../apiClient.ts', () => ({
@@ -11,7 +11,9 @@ vi.mock('../apiClient.ts', () => ({
     getBotProvider: vi.fn(),
     getWorkSettings: vi.fn(),
     getProviderUsage: vi.fn(),
+    streamProviderUsage: vi.fn(),
     listProviders: vi.fn(),
+    streamProviders: vi.fn(),
     renameProviderAccount: vi.fn(),
     startProviderConnect: vi.fn(),
     switchBotProvider: vi.fn(),
@@ -38,6 +40,18 @@ const PROVIDERS: ProviderChoiceSummary[] = [
     { id: 'chatgpt', label: 'ChatGPT', isConnected: false },
 ];
 
+function mockImmediateProviderStream(rows: ProviderChoiceSummary[]): void {
+    vi.mocked(streamProviders)
+        .mockImplementation((handlers) => {
+            queueMicrotask(() => {
+                handlers.onSnapshot({ providers: rows, pendingIds: [] });
+                handlers.onDone();
+            });
+
+            return () => undefined;
+        });
+}
+
 function renderPicker(onOpenSetupChat: (setupBotId: string) => void = () => {}, onClose: () => void = () => {}): void {
     render(<ProviderPicker botId="bot-1" isOpen={true} onOpenSetupChat={onOpenSetupChat} onClose={onClose} />);
 }
@@ -52,7 +66,17 @@ async function expandProviderSection(): Promise<HTMLElement> {
     return toggle;
 }
 
-async function expandProvider(brandName: string): Promise<HTMLElement> {
+async function expandAvailableSection(): Promise<void> {
+    await expandProviderSection();
+
+    const toggle = await screen.findByRole('button', { name: /Available to connect/ });
+
+    if (toggle.getAttribute('aria-expanded') !== 'true') {
+        fireEvent.click(toggle);
+    }
+}
+
+async function expandProviderGroup(brandName: string): Promise<HTMLElement> {
     await expandProviderSection();
 
     const toggle = await screen.findByRole('button', { name: new RegExp(`^${brandName}\\b`) });
@@ -70,10 +94,20 @@ describe('ProviderPicker', () => {
             .mockResolvedValue(CLAUDE_SUMMARY);
         vi.mocked(listProviders)
             .mockResolvedValue(PROVIDERS);
+        mockImmediateProviderStream(PROVIDERS);
         vi.mocked(getWorkSettings)
             .mockResolvedValue([]);
         vi.mocked(getProviderUsage)
             .mockResolvedValue([]);
+        vi.mocked(streamProviderUsage)
+            .mockImplementation((handlers) => {
+                queueMicrotask(() => {
+                    handlers.onPlan({ providers: [] });
+                    handlers.onDone();
+                });
+
+                return () => undefined;
+            });
     });
 
     afterEach(() => {
@@ -82,7 +116,7 @@ describe('ProviderPicker', () => {
         vi.resetAllMocks();
     });
 
-    it('requires confirmation inside the manage tray and offers reconnect for the active chat', async () => {
+    it('shows direct select, rename, add account and disconnect icon controls for single-account providers without an accordion', async () => {
         const confirm = vi.fn<() => boolean>()
             .mockReturnValueOnce(false)
             .mockReturnValueOnce(true);
@@ -90,29 +124,68 @@ describe('ProviderPicker', () => {
         vi.stubGlobal('confirm', confirm);
         vi.mocked(disconnectProvider)
             .mockResolvedValue({ ok: true });
+        vi.mocked(renameProviderAccount)
+            .mockResolvedValue({ id: 'claude', accountLabel: 'Personal', label: 'Claude (Personal)', isConnected: true });
         renderPicker();
-        await expandProvider('Claude');
-        fireEvent.click(await screen.findByRole('button', { name: 'Manage Claude' }));
-        const button = await screen.findByRole('button', { name: 'Disconnect Claude' });
+        await expandProviderSection();
 
-        expect(button.className)
-            .toContain('provider-disconnect-btn');
+        // Single-account providers render directly without a collapsible accordion or Manage tray.
+        expect(screen.queryByRole('button', { name: 'Manage Claude' }))
+            .toBeNull();
+        expect(screen.queryByText('1 account'))
+            .toBeNull();
 
-        fireEvent.click(button);
+        const claudeRow = await screen.findByRole('button', { name: 'Claude sonnet' });
+        const geminiRow = screen.getByRole('button', { name: 'Gemini' });
+        const renameButton = screen.getByRole('button', { name: 'Rename Claude' });
+        const addButton = screen.getByRole('button', { name: 'Add account for Claude' });
+        const disconnectButton = screen.getByRole('button', { name: 'Disconnect Claude' });
+
+        expect(claudeRow.getAttribute('aria-pressed'))
+            .toBe('true');
+        expect(geminiRow.getAttribute('aria-pressed'))
+            .toBe('false');
+        expect(renameButton.className)
+            .toContain('provider-icon-btn');
+        expect(addButton.className)
+            .toContain('provider-icon-btn');
+        expect(disconnectButton.className)
+            .toContain('is-danger');
+
+        // Clicking Rename opens the inline rename form directly and saves.
+        fireEvent.click(renameButton);
+        fireEvent.change(screen.getByLabelText('Account name for Claude'), { target: { value: 'Personal' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => {
+            expect(renameProviderAccount)
+                .toHaveBeenCalledWith('claude', 'Personal');
+        });
+
+        const disconnectAfterRename = await screen.findByRole('button', { name: 'Disconnect Claude (Personal)' });
+
+        // Clicking Add account opens the inline form without toggling or switching providers.
+        fireEvent.click(addButton);
+        expect(screen.getByLabelText('New Claude account name'))
+            .toBeTruthy();
+
+        fireEvent.click(disconnectAfterRename);
         expect(disconnectProvider)
             .not.toHaveBeenCalled();
-        vi.mocked(listProviders)
-            .mockResolvedValue(PROVIDERS.map(row => ({ ...row, isConnected: false })));
-        fireEvent.click(button);
+
+        vi.mocked(getBotProvider)
+            .mockResolvedValue({ ...CLAUDE_SUMMARY, accountLabel: 'Personal', label: 'Claude (Personal)' });
+        mockImmediateProviderStream(PROVIDERS.map(row => ({ ...row, isConnected: false })));
+        fireEvent.click(disconnectAfterRename);
         expect(await screen.findByRole('button', { name: 'Connect Claude' }))
             .toBeTruthy();
-        expect(screen.getByText(/Claude is disconnected/))
+        expect(screen.getByText(/Claude \(Personal\) is disconnected/))
             .toBeTruthy();
         expect(disconnectProvider)
             .toHaveBeenCalledWith('claude');
     });
 
-    it('starts with the Provider section collapsed showing active provider and model, and expands on click', async () => {
+    it('starts with the Provider section and Available to connect collapsed, and expands each on click', async () => {
         renderPicker();
 
         const sectionToggle = await screen.findByRole('button', { name: /Provider Claude · sonnet/ });
@@ -130,48 +203,91 @@ describe('ProviderPicker', () => {
         expect(sectionToggle.getAttribute('aria-expanded'))
             .toBe('true');
 
-        const claudeToggle = await screen.findByRole('button', { name: /Claude 1 account Active: Default · sonnet/ });
-        const geminiToggle = screen.getByRole('button', { name: /Gemini 1 account/ });
-
-        expect(claudeToggle.getAttribute('aria-expanded'))
-            .toBe('false');
-        expect(geminiToggle.getAttribute('aria-expanded'))
-            .toBe('false');
-        expect(screen.queryByRole('button', { name: 'Claude sonnet' }))
-            .toBeNull();
-        expect(screen.queryByRole('button', { name: 'Gemini' }))
-            .toBeNull();
-
-        // Clicking + Account must not accidentally open the collapsed card.
-        fireEvent.click(screen.getByRole('button', { name: 'Add account for Claude' }));
-        expect(claudeToggle.getAttribute('aria-expanded'))
-            .toBe('false');
-        expect(screen.getByLabelText('New Claude account name'))
+        // Single-account providers are immediately selectable once Provider opens.
+        expect(await screen.findByRole('button', { name: 'Claude sonnet' }))
             .toBeTruthy();
-        expect(screen.queryByRole('button', { name: 'Claude sonnet' }))
-            .toBeNull();
+        expect(screen.getByRole('button', { name: 'Gemini' }))
+            .toBeTruthy();
 
-        fireEvent.click(claudeToggle);
-        expect(claudeToggle.getAttribute('aria-expanded'))
-            .toBe('true');
-        const current = await screen.findByRole('button', { pressed: true });
+        // Available to connect starts collapsed when connected providers exist.
+        const availableToggle = screen.getByRole('button', { name: /Available to connect 1/ });
 
-        expect(current.getAttribute('aria-label'))
-            .toContain('Claude');
-        expect(current.textContent)
-            .toContain('sonnet');
-
-        fireEvent.click(claudeToggle);
-        expect(claudeToggle.getAttribute('aria-expanded'))
+        expect(availableToggle.getAttribute('aria-expanded'))
             .toBe('false');
-        expect(screen.queryByRole('button', { name: 'Claude sonnet' }))
+        expect(screen.queryByRole('button', { name: 'Connect ChatGPT' }))
             .toBeNull();
+
+        fireEvent.click(availableToggle);
+        expect(availableToggle.getAttribute('aria-expanded'))
+            .toBe('true');
+        expect(screen.getByRole('button', { name: 'Connect ChatGPT' }))
+            .toBeTruthy();
 
         fireEvent.click(sectionToggle);
         expect(sectionToggle.getAttribute('aria-expanded'))
             .toBe('false');
         expect(screen.queryByRole('group', { name: 'Connected providers' }))
             .toBeNull();
+    });
+
+    it('streams providers progressively as each check resolves instead of blocking on all providers', async () => {
+        let captureHandlers: {
+            onSnapshot: (snapshot: ProviderStreamSnapshotEvent) => void;
+            onUpdate: (update: ProviderStreamUpdateEvent) => void;
+            onDone: () => void;
+            onError: () => void;
+        } | undefined;
+
+        vi.mocked(streamProviders)
+            .mockImplementation((handlers) => {
+                captureHandlers = handlers;
+
+                return () => undefined;
+            });
+
+        renderPicker();
+        await expandProviderSection();
+
+        expect(screen.getByText('Loading...'))
+            .toBeTruthy();
+
+        act(() => {
+            captureHandlers?.onSnapshot({
+                providers: [
+                    { id: 'claude', label: 'Claude', isConnected: true },
+                    { id: 'gemini', label: 'Gemini', isConnected: false },
+                    { id: 'chatgpt', label: 'ChatGPT', isConnected: false },
+                ],
+                pendingIds: ['gemini', 'chatgpt'],
+            });
+        });
+
+        // Claude shows immediately while the remaining providers are still checking.
+        expect(screen.getByRole('button', { name: 'Claude sonnet' }))
+            .toBeTruthy();
+        expect(screen.getByText('Checking other providers...'))
+            .toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Gemini' }))
+            .toBeNull();
+
+        act(() => {
+            captureHandlers?.onUpdate({ id: 'gemini', isConnected: true });
+        });
+
+        expect(screen.getByRole('button', { name: 'Gemini' }))
+            .toBeTruthy();
+        expect(screen.getByText('Checking other providers...'))
+            .toBeTruthy();
+
+        act(() => {
+            captureHandlers?.onUpdate({ id: 'chatgpt', isConnected: false });
+            captureHandlers?.onDone();
+        });
+
+        expect(screen.queryByText('Checking other providers...'))
+            .toBeNull();
+        expect(screen.getByRole('button', { name: /Available to connect 1/ }))
+            .toBeTruthy();
     });
 
     it('saves the permission choice and warns about YOLO', async () => {
@@ -219,8 +335,7 @@ describe('ProviderPicker', () => {
     it('lists the providers, marks the one in use and offers Connect for the others', async () => {
         renderPicker();
 
-        await expandProvider('Claude');
-        await expandProvider('Gemini');
+        await expandAvailableSection();
         const current = await screen.findByRole('button', { name: 'Claude sonnet' });
         const other = screen.getByRole('button', { name: 'Gemini' });
 
@@ -239,7 +354,7 @@ describe('ProviderPicker', () => {
 
         renderPicker(() => {}, onClose);
 
-        await expandProvider('Gemini');
+        await expandProviderSection();
         fireEvent.click(await screen.findByRole('button', { name: 'Gemini' }));
 
         expect(screen.getByRole('button', { name: 'Gemini' })
@@ -261,7 +376,7 @@ describe('ProviderPicker', () => {
 
         render(<ProviderPicker botId="bot-1" isOpen={true} onOpenSetupChat={vi.fn()} onProviderChanged={onProviderChanged} onClose={vi.fn()} />);
 
-        await expandProvider('Gemini');
+        await expandProviderSection();
         fireEvent.click(await screen.findByRole('button', { name: 'Gemini' }));
         await screen.findByText('The provider could not be changed.');
         expect(onProviderChanged)
@@ -277,7 +392,7 @@ describe('ProviderPicker', () => {
     it('does nothing when the owner taps the provider in use', async () => {
         renderPicker();
 
-        await expandProvider('Claude');
+        await expandProviderSection();
         fireEvent.click(await screen.findByRole('button', { name: 'Claude sonnet' }));
 
         expect(switchBotProvider)
@@ -292,7 +407,7 @@ describe('ProviderPicker', () => {
 
         renderPicker(onOpenSetupChat, onClose);
 
-        await expandProviderSection();
+        await expandAvailableSection();
         fireEvent.click(await screen.findByRole('button', { name: 'Connect ChatGPT' }));
 
         await waitFor(() => {
@@ -327,7 +442,7 @@ describe('ProviderPicker', () => {
 
         renderPicker();
 
-        await expandProviderSection();
+        await expandAvailableSection();
         const availableGroup = await screen.findByRole('group', { name: 'Available to connect' });
         const connectButton = within(availableGroup)
             .getByRole('button', { name: 'Connect ChatGPT' });
@@ -343,7 +458,7 @@ describe('ProviderPicker', () => {
             .toHaveBeenCalledWith('chatgpt');
     });
 
-    it('groups multiple accounts under one provider, switches, renames, adds and disconnects one account', async () => {
+    it('groups multiple accounts under an expandable provider card, and switches, renames, adds and disconnects one account', async () => {
         const multiProviders: ProviderChoiceSummary[] = [
             { id: 'claude', baseProvider: 'claude', accountLabel: 'Personal', label: 'Claude (Personal)', isConnected: true },
             { id: 'claude--work', baseProvider: 'claude', accountLabel: 'Work', isAdditionalAccount: true, label: 'Claude (Work)', isConnected: true },
@@ -353,8 +468,7 @@ describe('ProviderPicker', () => {
             .mockReturnValue(true);
 
         vi.stubGlobal('confirm', confirm);
-        vi.mocked(listProviders)
-            .mockResolvedValue(multiProviders);
+        mockImmediateProviderStream(multiProviders);
         vi.mocked(getBotProvider)
             .mockResolvedValue({ ...CLAUDE_SUMMARY, accountLabel: 'Personal', label: 'Claude (Personal)' });
         vi.mocked(switchBotProvider)
@@ -377,7 +491,10 @@ describe('ProviderPicker', () => {
             .toBeTruthy();
         expect(screen.getByText('Personal · sonnet'))
             .toBeTruthy();
-        await expandProvider('Claude');
+        await expandProviderGroup('Claude');
+
+        expect(screen.queryByRole('button', { name: 'Manage Claude (Work)' }))
+            .toBeNull();
 
         fireEvent.click(screen.getByRole('button', { name: 'Claude (Work)' }));
         await waitFor(() => {
@@ -385,7 +502,6 @@ describe('ProviderPicker', () => {
                 .toHaveBeenCalledWith('bot-1', 'claude--work');
         });
 
-        fireEvent.click(screen.getByRole('button', { name: 'Manage Claude (Work)' }));
         fireEvent.click(screen.getByRole('button', { name: 'Rename Claude (Work)' }));
         fireEvent.change(screen.getByLabelText('Account name for Claude (Work)'), { target: { value: 'Team' } });
         fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -409,8 +525,7 @@ describe('ProviderPicker', () => {
         expect(onOpenSetupChat)
             .toHaveBeenCalledWith('setup-bot');
 
-        vi.mocked(listProviders)
-            .mockResolvedValue([multiProviders[0]!, multiProviders[2]!]);
+        mockImmediateProviderStream([multiProviders[0]!, multiProviders[2]!]);
         fireEvent.click(screen.getByRole('button', { name: 'Disconnect Claude (Team)' }));
         await waitFor(() => {
             expect(disconnectProvider)
@@ -418,7 +533,7 @@ describe('ProviderPicker', () => {
         });
         expect(screen.queryByRole('button', { name: 'Claude (Team)' }))
             .toBeNull();
-        expect(screen.getByRole('button', { name: 'Claude (Personal)' }))
+        expect(await screen.findByRole('button', { name: /^Claude \(Personal\)/ }))
             .toBeTruthy();
     });
 
@@ -428,8 +543,7 @@ describe('ProviderPicker', () => {
 
         renderPicker();
 
-        await expandProvider('Claude');
-        await expandProvider('Gemini');
+        await expandProviderSection();
         fireEvent.click(await screen.findByRole('button', { name: 'Gemini' }));
 
         expect(await screen.findByText('The provider could not be changed.'))
@@ -440,8 +554,7 @@ describe('ProviderPicker', () => {
     });
 
     it('saves the effort as soon as it changes', async () => {
-        vi.mocked(listProviders)
-            .mockResolvedValue(PROVIDERS.map(row => ({ ...row, isConnected: true })));
+        mockImmediateProviderStream(PROVIDERS.map(row => ({ ...row, isConnected: true })));
         vi.mocked(getBotProvider)
             .mockResolvedValue(CHATGPT_SUMMARY);
         vi.mocked(saveProviderModel)
@@ -459,8 +572,7 @@ describe('ProviderPicker', () => {
     });
 
     it('drops an effort the new model does not offer', async () => {
-        vi.mocked(listProviders)
-            .mockResolvedValue(PROVIDERS.map(row => ({ ...row, isConnected: true })));
+        mockImmediateProviderStream(PROVIDERS.map(row => ({ ...row, isConnected: true })));
         vi.mocked(getBotProvider)
             .mockResolvedValue(CHATGPT_SUMMARY);
         vi.mocked(saveProviderModel)
@@ -535,10 +647,16 @@ describe('ProviderPicker', () => {
                     note: 'Takes effect when the current session and its background work finish.',
                 },
             });
-        vi.mocked(getProviderUsage)
-            .mockResolvedValue([
-                { provider: 'claude', label: 'Claude', hasSource: true, windows: [{ label: 'Session', usedPercent: 70, resetsAt: null, resetsText: null }] },
-            ]);
+        vi.mocked(streamProviderUsage)
+            .mockImplementation((handlers) => {
+                queueMicrotask(() => {
+                    handlers.onPlan({ providers: [{ provider: 'claude', label: 'Claude' }] });
+                    handlers.onUsage({ provider: 'claude', label: 'Claude', hasSource: true, windows: [{ label: 'Session', usedPercent: 70, resetsAt: null, resetsText: null }] });
+                    handlers.onDone();
+                });
+
+                return () => undefined;
+            });
 
         renderPicker();
 

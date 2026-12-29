@@ -59,4 +59,40 @@ describe('ConnectedProviders', () => {
         expect(connected.last())
             .toEqual(['gemini']);
     });
+
+    it('streams incremental account statuses through observe as each check resolves', async () => {
+        const finishGemini = Promise.withResolvers<undefined>();
+        const updates: Array<[string, boolean]> = [];
+        const connected = new ConnectedProviders(async (onChecked) => {
+            onChecked?.('claude', true);
+            await finishGemini.promise;
+            onChecked?.('gemini', false);
+
+            return ['claude'];
+        });
+
+        const subscription = connected.observe((id, isConnected) => {
+            updates.push([id, isConnected]);
+        });
+
+        expect(subscription.isComplete)
+            .toBe(false);
+        expect(subscription.known.get('claude'))
+            .toBe(true);
+
+        finishGemini.resolve(undefined);
+        expect(await subscription.done)
+            .toEqual(['claude']);
+        expect(updates)
+            .toEqual([['gemini', false]]);
+        subscription.unsubscribe();
+
+        // A second observer after completion gets the full snapshot immediately.
+        const second = connected.observe(() => undefined);
+
+        expect(second.isComplete)
+            .toBe(true);
+        expect(second.known.get('claude'))
+            .toBe(true);
+    });
 });

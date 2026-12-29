@@ -14,10 +14,23 @@ const ASK_ARGUMENTS = ['-p', '--input-format', 'stream-json', '--output-format',
 const ASK_TIMEOUT_MS = 30_000;
 const ASK_MAX_BUFFER = 1024 * 1024;
 
+function hasControlResponse(stdout: string): boolean {
+    return stdout.split('\n')
+        .map(readLine)
+        .some(message => message.type === 'control_response');
+}
+
 function runWithInput(command: string, commandArguments: string[], environment: Record<string, string> | undefined, input: string): Promise<string> {
     return new Promise((resolve, reject) => {
         const child = execFile(command, commandArguments, { env: environment, encoding: 'utf8', timeout: ASK_TIMEOUT_MS, maxBuffer: ASK_MAX_BUFFER, windowsHide: true }, (error, stdout) => {
             if (error) {
+                // Closing stdin right after the control request can make some CLI builds exit non-zero after answering.
+                if (typeof stdout === 'string' && hasControlResponse(stdout)) {
+                    resolve(stdout);
+
+                    return;
+                }
+
                 reject(new Error('The Claude CLI did not answer.'));
 
                 return;

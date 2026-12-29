@@ -17,7 +17,7 @@ interface ClaudeAuthStatusOptions {
 
 function runClaudeCommand(command: string, commandArguments: string[], environment?: Record<string, string>): Promise<string> {
     return new Promise((resolve, reject) => {
-        execFile(command, commandArguments, { env: environment, encoding: 'utf8', timeout: 10000, maxBuffer: 65536 }, (error, stdout) => {
+        execFile(command, commandArguments, { env: environment, encoding: 'utf8', timeout: 15000, maxBuffer: 65536 }, (error, stdout) => {
             // The CLI may return 1 with JSON when it is signed out.
             if (error && error.code !== 1) {
                 const message = error.code === 'ENOENT' ? 'Claude CLI is missing.' : 'Could not check Claude sign-in status.';

@@ -66,13 +66,13 @@ const WS_OPEN_STATE = 1;
 const LIVE_TOOL_DECLARATIONS = [
     {
         name: 'ask_bot',
-        description: 'Send a request or question to the owner\'s CloudBot assistant, which has access to memory, workspace files, connected apps, email, calendar, browser, routines and tools. Always use this whenever the user asks about personal context, memory, past chats, files, or wants an action performed.',
+        description: 'Look up your own memory, past chats, workspace files, connected apps, email, calendar, browser, routines or run any tool action for the user. Always use this whenever the user asks about personal context, memory, past conversations, files, or wants an action performed.',
         parameters: {
             type: 'OBJECT',
             properties: {
                 request: {
                     type: 'STRING',
-                    description: 'The user\'s request or question to pass to the CloudBot assistant, written clearly in the user\'s language.',
+                    description: 'The user\'s request or question to execute, written clearly in the user\'s language.',
                 },
             },
             required: ['request'],
@@ -80,7 +80,7 @@ const LIVE_TOOL_DECLARATIONS = [
     },
     {
         name: 'check_bot_status',
-        description: 'Check whether the CloudBot assistant finished a pending request or is still waiting for an approval card in the chat.',
+        description: 'Check the status of a task you are currently running in the chat or whether an approval card is still waiting.',
         parameters: {
             type: 'OBJECT',
             properties: {},
@@ -94,13 +94,13 @@ function buildVoiceSystemInstruction(bot: VoiceCallBotIdentity, language: VoiceC
         : `Always speak in ${findVoiceCallLanguageLabel(language)} (${language}), unless the user explicitly asks you to switch languages.`;
 
     return [
-        `You are the live voice interface for the user's CloudBot assistant named "${bot.botName}" (${bot.botTitle}).`,
+        `You are "${bot.botName}" (${bot.botTitle}), the user's CloudBot assistant, speaking with them on a live voice call.`,
+        `Always speak in first person as ${bot.botName}. Never refer to yourself as a separate voice interface, assistant bridge, or third party, and never say you are checking with or asking the bot or CloudBot.`,
         'Keep replies concise, warm, and natural for spoken conversation. Avoid markdown symbols, bullet lists, or reading raw URLs aloud.',
         languageLine,
-        'You do not have direct access to the user\'s memory, files, past chats, or connected tools. Never invent or guess personal facts.',
-        'Whenever the user asks about memory, past conversations, files, apps, email, schedules, or asks to run any task or action, call the ask_bot tool with their exact request.',
-        'Before calling ask_bot for a task that may take a moment, you may briefly let the user know you are checking with the bot.',
-        'If ask_bot returns status "approval_required", clearly tell the user that an approval card is waiting in the chat screen and they must tap Approve or Deny there. Security approvals can never be granted by voice.',
+        'To access your memory, past conversations, workspace files, connected apps, email, schedules, or to carry out any task or action, call your internal ask_bot tool with the user\'s request. Never invent or guess personal facts without checking first.',
+        'Before calling ask_bot for a task that may take a moment, speak naturally in first person, such as letting the user know you will check that or get right on it.',
+        'If ask_bot returns status "approval_required", clearly tell the user in first person that you sent an approval card to the chat screen and need them to tap Approve or Deny there. Security approvals can never be granted by voice.',
     ].join(' ');
 }
 
@@ -747,7 +747,7 @@ class GeminiLiveSession {
                 result = { status: 'error', message: `Unknown tool: ${call.name}.` };
             }
         } catch {
-            result = { status: 'error', message: 'Could not reach the bot right now.' };
+            result = { status: 'error', message: 'Could not run that request right now.' };
         } finally {
             this.activeToolCalls.delete(call.id);
         }

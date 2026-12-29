@@ -104,6 +104,12 @@ describe('GeminiLiveSession', () => {
             .toBe('Kore');
         expect(setupMessage.setup.systemInstruction.parts[0]?.text)
             .toContain('Portuguese (Brazil)');
+        expect(setupMessage.setup.systemInstruction.parts[0]?.text)
+            .toContain('You are "Atlas"');
+        expect(setupMessage.setup.systemInstruction.parts[0]?.text)
+            .toContain('Always speak in first person as Atlas');
+        expect(setupMessage.setup.systemInstruction.parts[0]?.text)
+            .not.toContain('live voice interface for');
         expect(setupMessage.setup.tools[0]?.functionDeclarations.map(tool => tool.name))
             .toEqual(['ask_bot', 'check_bot_status']);
 

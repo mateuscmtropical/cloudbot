@@ -10,6 +10,7 @@ import {
     ClockIcon,
     CloseIcon,
     CodeIcon,
+    DisconnectIcon,
     EditIcon,
     FilterIcon,
     FolderIcon,
@@ -48,6 +49,7 @@ describe('icons', () => {
             <ImageIcon key="image" />,
             <CodeIcon key="code" />,
             <EditIcon key="edit" />,
+            <DisconnectIcon key="disconnect" />,
             <ClockIcon key="clock" />,
             <LibraryIcon key="library" />,
             <MonitorIcon key="monitor" />,
@@ -58,6 +60,6 @@ describe('icons', () => {
         const { container } = render(<>{icons}</>);
 
         expect(container.querySelectorAll('svg[aria-hidden="true"]'))
-            .toHaveLength(22);
+            .toHaveLength(23);
     });
 });

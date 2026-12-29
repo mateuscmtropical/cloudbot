@@ -306,6 +306,100 @@ describe('ProviderUsage', () => {
         expect((await usage.read(['claude']))[0]?.windows)
             .toEqual([window]);
     });
+
+    it('streams each provider summary as soon as it finishes and bounds concurrent reads', async () => {
+        const slow = Promise.withResolvers<typeof window[]>();
+        const secondSlow = Promise.withResolvers<typeof window[]>();
+        let activeReads = 0;
+        let maxConcurrentReads = 0;
+        const track = (work: () => Promise<typeof window[]>): (() => Promise<typeof window[]>) => async () => {
+            activeReads += 1;
+            maxConcurrentReads = Math.max(maxConcurrentReads, activeReads);
+            try {
+                return await work();
+            } finally {
+                activeReads -= 1;
+            }
+        };
+        const usage = new ProviderUsage({
+            claude: track(() => Promise.resolve([window])),
+            chatgpt: track(() => slow.promise),
+            gemini: track(() => secondSlow.promise),
+            kimi: track(() => Promise.resolve([window])),
+        });
+        const emitted: string[] = [];
+        const streaming = usage.readStream(['claude', 'chatgpt', 'gemini', 'kimi'], (summary) => {
+            emitted.push(summary.provider);
+        });
+
+        await vi.waitFor(() => {
+            expect(emitted)
+                .toEqual(['claude']);
+        });
+
+        slow.resolve([window]);
+        secondSlow.resolve([window]);
+        await streaming;
+
+        expect(emitted)
+            .toContain('kimi');
+        expect(maxConcurrentReads)
+            .toBeLessThanOrEqual(2);
+    });
+
+    it('retries quickly after a transient empty read on a provider that previously reported limits', async () => {
+        vi.useFakeTimers();
+        const claude = vi.fn()
+            .mockResolvedValueOnce([window])
+            .mockResolvedValueOnce([])
+            .mockResolvedValueOnce([window]);
+        const usage = new ProviderUsage({ claude });
+
+        await usage.read(['claude']);
+        vi.advanceTimersByTime(61_000);
+        expect((await usage.read(['claude']))[0]?.windows)
+            .toEqual([]);
+
+        // Retries after 5 seconds instead of caching the transient empty response for a full minute.
+        vi.advanceTimersByTime(6_000);
+        expect((await usage.read(['claude']))[0]?.windows)
+            .toEqual([window]);
+        expect(claude)
+            .toHaveBeenCalledTimes(3);
+    });
+
+    it('bypasses cached empty usage when refreshEmpty is set and does not block priority reads behind slow in-flight entries', async () => {
+        const slowGemini = Promise.withResolvers<typeof window[]>();
+        const claude = vi.fn()
+            .mockResolvedValueOnce([])
+            .mockResolvedValueOnce([window]);
+        const usage = new ProviderUsage({
+            claude,
+            gemini: () => slowGemini.promise,
+        });
+
+        await usage.read(['claude']);
+        expect(claude)
+            .toHaveBeenCalledTimes(1);
+
+        // Start a slow gemini read so it sits in-flight in the cache.
+        const geminiPending = usage.read(['gemini']);
+        const emitted: string[] = [];
+        const streamDone = usage.readStream(['claude', 'gemini'], (summary) => {
+            emitted.push(summary.provider);
+        }, { refreshEmpty: true });
+
+        // Priority claude must refresh and emit immediately without waiting for slow in-flight gemini.
+        await vi.waitFor(() => {
+            expect(emitted)
+                .toEqual(['claude']);
+        });
+        expect(claude)
+            .toHaveBeenCalledTimes(2);
+
+        slowGemini.resolve([window]);
+        await Promise.all([geminiPending, streamDone]);
+    });
 });
 
 describe('describeProviderUsage', () => {
