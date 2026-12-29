@@ -15,7 +15,7 @@ const PROFILE = {
 };
 
 describe('buildSystemPrompt memory guidance', () => {
-    it('keeps legacy MEMORY.md behavior when ai-memory is not connected', () => {
+    it('keeps legacy MEMORY.md behavior with memory-first defaults when ai-memory is not connected', () => {
         const prompt = buildSystemPrompt(PROFILE, {
             aiMemoryReminder: 'Should be ignored without ai-memory.',
         });
@@ -23,30 +23,37 @@ describe('buildSystemPrompt memory guidance', () => {
         expect(prompt)
             .toMatch(/Your memory lives in MEMORY\.md in your workspace/);
         expect(prompt)
-            .toMatch(/Write to it only when something durable is new or changed/);
+            .toMatch(/Before starting any non-trivial task, check your memory and existing workspace notes first/);
         expect(prompt)
-            .toMatch(/Skip it for small talk, status checks, routine or loop ticks, and facts already in context/);
+            .toMatch(/incrementally update MEMORY\.md when something durable is new or changed/);
+        expect(prompt)
+            .toMatch(/Skip memory lookup and writes for short small talk, simple status checks, routine or loop ticks, and facts already in context/);
+        expect(prompt)
+            .toMatch(/always run it in interactive mode .* never in single-prompt mode \(-p or --print\)/);
         expect(prompt).not.toMatch(/memory_query/);
         expect(prompt).not.toMatch(/_rules\//);
         expect(prompt).not.toMatch(/Should be ignored without ai-memory\./);
     });
 
-    it('emits one unified ai-memory section with selective read and write moments when connected', () => {
+    it('emits one unified ai-memory section with memory-first research, incremental updates and interactive external CLI rules', () => {
         const prompt = buildSystemPrompt(PROFILE, {
             aiMemoryProject: 'bot-1',
         });
 
         expect(prompt).not.toMatch(/Your memory lives in MEMORY\.md in your workspace/);
+        expect(prompt).not.toMatch(/Do not use memory on every turn/);
         expect(prompt)
             .toMatch(/workspace "cloudbot" and project "bot-1"/);
         expect(prompt)
-            .toMatch(/Do not use memory on every turn/);
+            .toMatch(/Before starting any non-trivial task, search memory first/);
         expect(prompt)
-            .toMatch(/Read it only at the start of a new topic or task that depends on past work, or when the owner refers to something not in the conversation/);
+            .toMatch(/As you work and when you finish, incrementally record or update what is new and durable/);
         expect(prompt)
-            .toMatch(/Write only when something durable is new or changed/);
+            .toMatch(/Skip memory lookup and writes for short small talk, simple status checks, routine or loop ticks, and facts already in context/);
         expect(prompt)
-            .toMatch(/Skip memory for small talk, status checks, routine or loop ticks, and facts already in context/);
+            .toMatch(/always run it in interactive mode .* never in single-prompt mode \(-p or --print\)/);
+        expect(prompt)
+            .toMatch(/Pass this rule to every subagent and helper you start/);
         expect(prompt)
             .toMatch(/standing wish as the explicit request the memory server asks for/);
         expect(prompt)
@@ -68,7 +75,7 @@ describe('buildSystemPrompt memory guidance', () => {
         expect(prompt)
             .toMatch(/Keep MEMORY\.md under 64 KB for short always-needed notes and pointers/);
         expect(prompt)
-            .toMatch(/Subagents and helpers return findings for you to merge/);
+            .toMatch(/Instruct every subagent and helper \(including across providers\) to search memory first before non-trivial tasks and return durable findings for you to merge and save/);
         expect(prompt)
             .toMatch(/Never save .*secrets, passwords, tokens, keys, card numbers, CPF or SSN numbers/);
         expect(prompt)

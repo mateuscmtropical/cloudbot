@@ -109,7 +109,7 @@ function readMemoryToolCall(name: string, args: unknown): ToolCall | undefined {
     return normalizeAiMemoryToolCall(name, args);
 }
 
-// Reads the local loopback memory server URL from the turn's MCP config. Helper turns omit it.
+// Reads the local loopback memory server URL from the turn's MCP config (read-only proxy for helper turns).
 function readMemoryServerUrl(request: TurnRequest): string | undefined {
     const server = request.mcpServers?.[AI_MEMORY_SERVER_NAME];
 

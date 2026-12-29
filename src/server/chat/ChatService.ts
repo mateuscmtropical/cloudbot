@@ -125,6 +125,7 @@ import {
     AI_MEMORY_CAPTURE_OWNER_ENV,
     AI_MEMORY_CAPTURE_OWNER_VALUE,
     AI_MEMORY_LINEAGE_ENV,
+    AI_MEMORY_READ_ONLY_FULL_NAMES,
     AI_MEMORY_SERVER_NAME,
     AI_MEMORY_SESSION_ORIGIN_ENV,
     AI_MEMORY_TOOL_PREFIX,
@@ -5139,6 +5140,7 @@ class ChatService {
         const liveMemory = { isAttached: false, isAttaching: false, needsAttach: false, lastAttemptAt: 0, projectId: botId };
         let unsubscribeMemoryReady: (() => void) | undefined;
         let memoryGate: ProxyCallGate | undefined;
+        let helperMemoryGate: ProxyCallGate | undefined;
         const memoryReviewLifetime = new AbortController();
         const memoryReviewSignal = AbortSignal.any([abortController.signal, memoryReviewLifetime.signal]);
         const turnMemoryConfig = (config: McpServerConfig | undefined): McpServerConfig | undefined => {
@@ -5558,6 +5560,7 @@ class ChatService {
                         disallowedTools,
                         hasBrowser: this.browser !== undefined,
                         efforts: { search: efforts?.search ?? null, browsing: cliBrowsingEffort, documents: cliDocumentsEffort },
+                        aiMemoryProject: gatedMemory === undefined ? undefined : sharedId,
                     });
             const helperKinds = Object.keys(helperAgents) as HelperKind[];
             const turnHelperWork: [HelperKind, WorkChoice][] = [
@@ -5645,8 +5648,63 @@ class ChatService {
                 helpers: helperKinds,
                 turnHelpers: turnHelperKinds,
             });
+            const helperReadOnlyMemoryTools = new Set<string>(AI_MEMORY_READ_ONLY_FULL_NAMES);
+
+            if (turnHelperWork.length > 0 && memoryServer !== undefined && this.openMemoryGate !== undefined) {
+                helperMemoryGate = this.openMemoryGate(async (name, input) => {
+                    if (isAborted(memoryReviewSignal)) {
+                        return 'The turn ended before the memory call could run.';
+                    }
+
+                    const toolName = `${AI_MEMORY_TOOL_PREFIX}${name}`;
+
+                    if (!helperReadOnlyMemoryTools.has(toolName)) {
+                        return 'Helpers may only read memory. Return durable findings for the main bot to save.';
+                    }
+
+                    if (disallowedTools.includes(`mcp__${AI_MEMORY_SERVER_NAME}`) || disallowedTools.includes(toolName)) {
+                        return 'The owner blocked this tool.';
+                    }
+
+                    const verdict = await reviewToolCall({ toolName, input }, memoryReviewSignal);
+
+                    if (verdict.isAllowed && isAborted(memoryReviewSignal)) {
+                        return 'The turn ended before the memory call could run.';
+                    }
+
+                    return verdict.isAllowed ? undefined : verdict.reason;
+                });
+            }
+
+            const helperMemoryConfig: McpServerConfig | undefined = this.openMemoryGate !== undefined
+                ? (helperMemoryGate === undefined ? undefined : { type: 'http', url: helperMemoryGate.address })
+                : memoryServer;
+            const helperReviewToolCall: NonNullable<TurnRequest['reviewToolCall']> = (call, signal) => {
+                if (call.toolName.startsWith(AI_MEMORY_TOOL_PREFIX)) {
+                    if (!helperReadOnlyMemoryTools.has(call.toolName)) {
+                        return Promise.resolve({
+                            isAllowed: false,
+                            reason: 'Helpers may only read memory. Return durable findings for the main bot to save.',
+                        });
+                    }
+
+                    if (disallowedTools.includes(`mcp__${AI_MEMORY_SERVER_NAME}`) || disallowedTools.includes(call.toolName)) {
+                        return Promise.resolve({
+                            isAllowed: false,
+                            reason: 'The owner blocked this tool.',
+                        });
+                    }
+
+                    if (helperMemoryGate !== undefined) {
+                        return Promise.resolve({ isAllowed: true });
+                    }
+                }
+
+                return reviewToolCall(call, signal);
+            };
+            const helperMemoryServers = helperMemoryConfig === undefined ? undefined : { [AI_MEMORY_SERVER_NAME]: helperMemoryConfig };
             const helperPlans: HelperPlan[] = turnHelperWork.map(([kind, work]) => {
-                const parts = helperTurnParts(kind);
+                const parts = helperTurnParts(kind, { aiMemoryProject: helperMemoryConfig === undefined ? undefined : sharedId });
                 const helperTools = profileTools.filter((profileTool) => {
                     const fullName = `mcp__${PROFILE_SERVER_NAME}__${profileTool.name}`;
 
@@ -5661,8 +5719,9 @@ class ChatService {
                         workspaceDir,
                         systemPrompt: parts.prompt,
                         tools: helperTools,
-                        allowedTools: [...parts.toolNames, ...parts.builtInToolNames],
-                        disallowedTools,
+                        allowedTools: [...parts.toolNames, ...parts.builtInToolNames, ...parts.memoryReadToolNames],
+                        disallowedTools: [...disallowedTools, ...parts.disallowedMemoryTools],
+                        ...(helperMemoryServers === undefined ? {} : { mcpServers: helperMemoryServers }),
                         permissionMode,
                         additionalDirectories,
                         abortSignal: abortController.signal,
@@ -5670,7 +5729,7 @@ class ChatService {
                         ...(work.effort === null ? {} : { effort: work.effort }),
                         ...(turnLimit.steps === null ? {} : { maxSteps: turnLimit.steps }),
                         ...(turnLimit.usd === null ? {} : { maxSpendUsd: turnLimit.usd }),
-                        reviewToolCall,
+                        reviewToolCall: helperReviewToolCall,
                     },
                 };
             });
@@ -5840,6 +5899,7 @@ class ChatService {
         } finally {
             memoryReviewLifetime.abort();
             memoryGate?.close();
+            helperMemoryGate?.close();
             unsubscribeMemoryReady?.();
             this.liveMemoryRetries.delete(botId);
             this.pendingMemoryNotes.delete(botId);

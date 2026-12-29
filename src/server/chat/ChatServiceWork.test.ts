@@ -328,4 +328,102 @@ describe('ChatService work on its own provider', () => {
         expect(JSON.stringify(result))
             .toContain('routines: Claude, model claude-opus-5-5');
     });
+
+    it('gives a cross-provider helper a dedicated read-only ai-memory gate, memory-first instructions and blocks direct memory writes', async () => {
+        const bot = await botStore.create({ name: 'Ana', title: 'Assistant', description: '' });
+        const aiMemory = {
+            serverConfig: () => ({ type: 'http' as const, url: 'http://127.0.0.1:9226/mcp' }),
+        };
+        const gateReviews: Array<(toolName: string, input: unknown) => Promise<string | undefined>> = [];
+        const openMemoryGate = (review: (toolName: string, input: unknown) => Promise<string | undefined>): { address: string; allowCall: () => void; close: () => void } => {
+            const index = gateReviews.length;
+
+            gateReviews.push(review);
+
+            return {
+                address: `http://127.0.0.1:9226/gate-${String(index)}`,
+                allowCall: () => undefined,
+                close: () => undefined,
+            };
+        };
+
+        await botStore.setPermissionMode(bot.id, 'yolo');
+        await workSettings.save(bot.id, 'documents', { provider: 'gemini', model: 'flash', effort: null });
+
+        let helperWriteVerdict: string | undefined;
+        let helperReadVerdict: string | undefined;
+        let helperHookWriteAllowed: boolean | undefined;
+        let mainRequest: Parameters<FakeAgentRunner['runTurn']>[0] | undefined;
+        let helperRequest: Parameters<FakeAgentRunner['runTurn']>[0] | undefined;
+
+        const runner = {
+            async* runTurn(request: Parameters<FakeAgentRunner['runTurn']>[0]): AsyncGenerator<AgentEvent> {
+                if (request.provider === undefined) {
+                    mainRequest = request;
+                    const helperGate = gateReviews[1];
+
+                    helperWriteVerdict = await helperGate?.('memory_write_page', { workspace: 'cloudbot', project: bot.id, path: 'notes/a.md', content: '# Hi' });
+                    helperReadVerdict = await helperGate?.('memory_query', { workspace: 'cloudbot', project: bot.id, query: 'report' });
+
+                    const helperTool = request.tools?.find(tool => tool.name === 'helper_run');
+
+                    await helperTool?.handler({ helper: 'documents', task: 'Create the report PDF.' }, undefined);
+                } else {
+                    helperRequest = request;
+                    const writeDecision = await request.reviewToolCall?.({
+                        toolName: 'mcp__memory__memory_write_page',
+                        input: { workspace: 'cloudbot', project: bot.id, path: 'notes/a.md', content: '# Hi' },
+                    }, request.abortSignal);
+
+                    helperHookWriteAllowed = writeDecision?.isAllowed;
+                }
+
+                yield { type: 'session', sessionId: 'gemini:new-session' };
+                yield { type: 'text', text: 'Done.' };
+                yield { type: 'turn_finished' };
+            },
+        };
+
+        const service = new ChatService({
+            botStore,
+            messageStore,
+            runner,
+            dataDir,
+            modelStore,
+            providerTools,
+            workSettings,
+            routineStore,
+            aiMemory,
+            openMemoryGate,
+        });
+        const finished = waitForTurnFinish(service, bot.id);
+
+        await service.sendMessage(bot.id, 'Build the weekly report', 'chat');
+        await finished;
+
+        expect(gateReviews)
+            .toHaveLength(2);
+        expect(helperWriteVerdict)
+            .toContain('Helpers may only read memory');
+        expect(helperReadVerdict)
+            .toBeUndefined();
+        expect(helperRequest?.provider)
+            .toBe('gemini');
+        expect(helperRequest?.mcpServers?.memory)
+            .toEqual({ type: 'http', url: 'http://127.0.0.1:9226/gate-1' });
+        expect(helperRequest?.mcpServers?.memory)
+            .not.toEqual(mainRequest?.mcpServers?.memory);
+        expect(helperRequest?.allowedTools)
+            .toContain('mcp__memory__memory_query');
+        expect(helperRequest?.disallowedTools)
+            .toContain('mcp__memory__memory_write_page');
+        expect(helperRequest?.disallowedTools)
+            .toContain('mcp__memory__memory_auto_improve');
+        expect(helperRequest?.systemPrompt)
+            .toMatch(/Before non-trivial work, search memory first/);
+        expect(helperRequest?.systemPrompt)
+            .toMatch(/always run it in interactive mode.*never in single-prompt mode \(-p or --print\)/);
+        expect(helperHookWriteAllowed)
+            .toBe(false);
+    });
 });
