@@ -175,33 +175,56 @@ interface SessionSocketOptions {
     server: Server;
     access: SetupAccess;
     hubSecret?: string | undefined;
-    // The only upgrade path this socket serves. Other paths get a 404.
+    // The upgrade path this socket serves. Unregistered paths on the server get a 404.
     path: string;
-    accept: (webSocket: WebSocket) => void;
+    accept: (webSocket: WebSocket, request: IncomingMessage) => void;
     // CLOUDBOT_PUBLIC_URL, when set. Its host may open the socket too.
     publicUrl?: string | undefined;
 }
 
-// Upgrades one path for a signed-in owner only. The desktop views share it.
-function attachSessionSocket(options: SessionSocketOptions): void {
-    const webSocketServer = new WebSocketServer({ noServer: true, maxPayload: MAX_CLIENT_MESSAGE_BYTES });
-    const publicHost = readPublicHost(options.publicUrl);
+type SessionUpgradeHandler = (request: IncomingMessage, socket: Duplex, head: Buffer) => void;
 
-    options.server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+// One upgrade dispatcher per HTTP server so desktop and voice sockets coexist without 404ing each other.
+const SERVER_SOCKET_ROUTES = new WeakMap<Server, Map<string, SessionUpgradeHandler>>();
+
+function registerSocketRoute(server: Server, path: string, handler: SessionUpgradeHandler): void {
+    const existingRoutes = SERVER_SOCKET_ROUTES.get(server);
+
+    if (existingRoutes !== undefined) {
+        existingRoutes.set(path, handler);
+
+        return;
+    }
+
+    const routes = new Map<string, SessionUpgradeHandler>([[path, handler]]);
+
+    SERVER_SOCKET_ROUTES.set(server, routes);
+    server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
         // Node removes its own error listener before this event. A reset during the session lookup would crash the server.
         socket.on('error', () => {
             socket.destroy();
         });
 
-        const requestPath = (request.url ?? '').split('?')[0];
+        const requestPath = (request.url ?? '').split('?')[0] ?? '';
+        const routeHandler = routes.get(requestPath);
 
-        if (requestPath !== options.path) {
+        if (routeHandler === undefined) {
             // Other upgrade paths are not served.
             refuse(socket, '404 Not Found');
 
             return;
         }
 
+        routeHandler(request, socket, head);
+    });
+}
+
+// Upgrades one path for a signed-in owner only. Desktop views and live voice calls share it.
+function attachSessionSocket(options: SessionSocketOptions): void {
+    const webSocketServer = new WebSocketServer({ noServer: true, maxPayload: MAX_CLIENT_MESSAGE_BYTES });
+    const publicHost = readPublicHost(options.publicUrl);
+
+    registerSocketRoute(options.server, options.path, (request: IncomingMessage, socket: Duplex, head: Buffer) => {
         if (!isOwnOrigin(request, publicHost)) {
             refuse(socket, '403 Forbidden');
 
@@ -223,7 +246,9 @@ function attachSessionSocket(options: SessionSocketOptions): void {
                     return;
                 }
 
-                webSocketServer.handleUpgrade(request, socket, head, options.accept);
+                webSocketServer.handleUpgrade(request, socket, head, (webSocket) => {
+                    options.accept(webSocket, request);
+                });
             })
             .catch(() => {
                 refuse(socket, '500 Internal Server Error');

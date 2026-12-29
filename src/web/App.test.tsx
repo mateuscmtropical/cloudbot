@@ -2039,4 +2039,22 @@ describe('App thinking bubble', () => {
         expect(container.querySelector('.message.is-thinking'))
             .toBeNull();
     });
+
+    it('keeps existing history state when updating the bot query parameter', async () => {
+        window.history.replaceState({ cloudbotLayers: 1 }, '', '/');
+
+        try {
+            await renderApp();
+
+            await waitFor(() => {
+                expect(window.location.search)
+                    .toContain('bot=bot-1');
+            });
+
+            expect(window.history.state)
+                .toEqual({ cloudbotLayers: 1 });
+        } finally {
+            window.history.replaceState(null, '', '/');
+        }
+    });
 });

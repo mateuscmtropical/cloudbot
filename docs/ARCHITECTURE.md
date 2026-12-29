@@ -901,7 +901,8 @@ The proxy forwards only three kinds of address: git smart HTTP for `github.com`,
 constants, so a request path cannot pick another host. It replaces any `Authorization` header with the
 token, as Basic auth for git and as Bearer for the API. Redirects are not followed.
 
-Reads pass without a card: clones, fetches, GET requests and GraphQL queries. A push (`POST` to
+Reads pass without a card: clones, fetches, GET requests and GraphQL queries. So does the lone flush
+packet git posts to `git-receive-pack` before a push over 1 MiB, which changes nothing. A push (`POST` to
 `git-receive-pack`), a REST `POST`, `PUT`, `PATCH` or `DELETE`, and a GraphQL mutation wait for the
 owner in the chat. The card names the change. A push lists each ref as "create", "update" (with the old
 and new short hashes, since a force push cannot be told apart) or "delete", read from the ref commands at
@@ -2208,3 +2209,14 @@ After a successful exit, the caller must use `getClaudeAuthStatus` to confirm
 sign-in. It returns only login state and the authentication method. These
 helpers do not read credential files or persist terminal output or codes.
 The setup conversation calls these helpers and exposes only fixed status messages.
+
+## Live voice calls
+
+Live voice calls use Google's Gemini Live API (`models/gemini-live-1` over `BidiGenerateContent` `v1beta`) through a server-side WebSocket proxy at `/api/voice/live` (`src/server/voice/`).
+
+- The Google AI Studio API key stays in `Vault` under `GEMINI_VOICE_API_KEY`, with automatic read fallback to `GEMINI_API_KEY`. It never goes to the browser, the agent user or server logs. `VoiceCallConfig` validates new keys before saving them through `PUT /api/voice/live/key`, which only the owner can call in a shared group.
+- `attachSessionSocket` in `src/server/desktop/attachVncProxy.ts` dispatches upgrade paths per HTTP server, so `/api/voice/live` coexists with `/api/desktop/vnc` and `/api/desktop/screencast` behind the same origin, session cookie and hub trust checks.
+- The browser captures microphone audio with a static `'self'` AudioWorklet (`/voice-call-worklet.js`, keeping the strict Content Security Policy intact), streams 16 kHz PCM16 binary frames to the server and plays back 24 kHz PCM16 binary frames with overlap-add speed control (`0.75x` to `2x`) and immediate barge-in interruption.
+- Because Gemini Live fixes `speechConfig` at session setup, switching voice (`Kore`, `Aoede`, `Leda` and others) or language mid-call opens a fresh upstream socket using `sessionResumption`. If Google rejects the resumed handle after a config change, `GeminiLiveSession` retries cleanly and replays only the spoken turns from the current call.
+- CloudBot never sends `MEMORY.md`, long-term memory or chat history to Google automatically. When the owner asks for memory, files or bot actions by voice, Gemini Live calls `ask_bot` or `check_bot_status` on the server (`VoiceCallBotBridge`), which forwards the request through `ChatService.sendOwnerMessage`. Existing rules, permission modes and `ApprovalGate` cards still apply and can never be approved by voice.
+

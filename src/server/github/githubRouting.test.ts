@@ -98,6 +98,15 @@ describe('classifyGithubRequest', () => {
             .toMatchObject({ statusCode: 403 });
     });
 
+    it('passes the probe git posts before a large push without a card', () => {
+        const plan = requirePlan(classifyGithubRequest('POST', '/owner/repo/git-receive-pack', Buffer.from('0000')));
+
+        expect(plan)
+            .toMatchObject({ isWrite: false, needsToken: true, isGit: true, method: 'POST' });
+        expect(plan.upstream.href)
+            .toBe('https://github.com/owner/repo/git-receive-pack');
+    });
+
     it('refuses a push with no ref command', () => {
         const classification = classifyGithubRequest('POST', '/owner/repo/git-receive-pack', Buffer.from('0000PACK-DATA'));
 

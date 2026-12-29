@@ -248,11 +248,63 @@ function TrashIcon(): ReactElement {
     );
 }
 
+function PhoneIcon(): ReactElement {
+    return (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6.6 3.6 9.3 3a1.5 1.5 0 0 1 1.7.9l1.1 2.7a1.5 1.5 0 0 1-.4 1.7l-1.5 1.3a12.5 12.5 0 0 0 4.2 4.2l1.3-1.5a1.5 1.5 0 0 1 1.7-.4l2.7 1.1a1.5 1.5 0 0 1 .9 1.7l-.6 2.7a1.8 1.8 0 0 1-1.8 1.4C10.1 19.6 4.4 13.9 5.2 5.4a1.8 1.8 0 0 1 1.4-1.8z" />
+        </svg>
+    );
+}
+
+function PhoneOffIcon(): ReactElement {
+    return (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3.5 14.5c4.8-3.8 12.2-3.8 17 0l-1.4 2.4a1.5 1.5 0 0 1-1.9.6l-2.4-1a1.5 1.5 0 0 1-.9-1.4v-1.2a9.8 9.8 0 0 0-3.8 0v1.2a1.5 1.5 0 0 1-.9 1.4l-2.4 1a1.5 1.5 0 0 1-1.9-.6z" />
+        </svg>
+    );
+}
+
+function MicOffIcon(): ReactElement {
+    return (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 5a3 3 0 0 1 6 0v5.5M9 9.5V12a3 3 0 0 0 4.8 2.4" />
+            <path d="M5.5 11a6.5 6.5 0 0 0 10.6 5M18.5 11a6.4 6.4 0 0 1-.7 2.9M12 18v3m-4 0h8M3 3l18 18" />
+        </svg>
+    );
+}
+
+function SettingsIcon(): ReactElement {
+    return (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+        </svg>
+    );
+}
+
+function ChevronUpIcon(): ReactElement {
+    return (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m18 15-6-6-6 6" />
+        </svg>
+    );
+}
+
+function ChevronUpDownIcon(): ReactElement {
+    return (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m8 9 4-4 4 4M8 15l4 4 4-4" />
+        </svg>
+    );
+}
+
 export {
     AppsGridIcon,
     BackIcon,
     CameraIcon,
     ChevronIcon,
+    ChevronUpDownIcon,
+    ChevronUpIcon,
     ClockIcon,
     CloseIcon,
     CodeIcon,
@@ -264,7 +316,11 @@ export {
     ImageIcon,
     LibraryIcon,
     MicIcon,
+    MicOffIcon,
     MonitorIcon,
+    PhoneIcon,
+    PhoneOffIcon,
+    SettingsIcon,
     TriggerIcon,
     WebhookIcon,
     MoreIcon,

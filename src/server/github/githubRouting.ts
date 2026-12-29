@@ -28,6 +28,7 @@ const COMMENT_PATH = /^\/repos\/([^/]+)\/([^/]+)\/(?:issues|pulls)\/(\d+)\/comme
 const MUTATION_PATTERN = /\bmutation\b/i;
 const PKT_HEADER_PATTERN = /^[0-9a-f]{4}$/;
 const FLUSH_PACKET = '0000';
+const PUSH_PROBE = Buffer.from(FLUSH_PACKET);
 const PKT_HEADER_BYTES = 4;
 const COMMAND_PATTERN = /^([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64}) (\S+)$/;
 const ZERO_HASH_PATTERN = /^0+$/;
@@ -300,6 +301,17 @@ function classifyGit(method: string, target: URL, groups: GitGroups, body: Buffe
 
     const owner = groups.owner ?? '';
     const repo = groups.repo ?? '';
+
+    // Before a push over http.postBuffer (1 MiB), git posts a lone flush packet to test the sign-in.
+    // It names no ref and changes nothing, so it passes without a card. The real push still waits for the owner.
+    if (service === 'git-receive-pack' && body.equals(PUSH_PROBE)) {
+        const probeUpstream = new URL(`${GITHUB_GIT_ORIGIN}${target.pathname}`);
+
+        return {
+            isAllowed: true,
+            plan: { method, upstream: probeUpstream, isGit: true, isWrite: false, needsToken: true, summary: '', detail: undefined },
+        };
+    }
 
     if (service === 'git-receive-pack') {
         return classifyPush(owner, repo, target, body);
