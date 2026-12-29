@@ -76,8 +76,9 @@ image, memory stays off and nothing changes.
 - Claude, Codex, agy (Gemini), and ACP providers (when the provider supports HTTP
   MCP) get a per-turn proxy address for the memory server. The proxy reviews each
   call in every permission mode. CloudBot keeps the memory service bearer on the
-  server side. `agy` registers the gated address with `agy mcp add` on non-helper
-  turns, and both `agy` and ACP normalize memory tool names.
+  server side. `agy` registers the gated address with `agy mcp add` (using a
+  dedicated read-only proxy gate on helper turns), and both `agy` and ACP
+  normalize memory tool names.
 - Eleven everyday deterministic tools run without a card: `memory_query`,
   `memory_read_page`, `memory_write_page`, `memory_patch_page`,
   `memory_briefing`, `memory_recent`, `memory_feedback`,
@@ -97,8 +98,10 @@ image, memory stays off and nothing changes.
   the system prompt after 8 turns without a memory write, and once on the next
   turn after a compaction or conversation restart. It never wakes an idle bot,
   never appears as an owner message in the chat, and never changes message labels.
-- Subagents and helpers do not write to `ai-memory`. They return durable findings
-  to the main bot so only one writer updates each topic page.
+- Subagents and helpers (including cross-provider helpers) get read-only access
+  to `ai-memory` through a dedicated read-only proxy gate so they can search
+  existing context before non-trivial work, and return durable findings for the
+  main bot to save. They never write to `ai-memory` directly.
 
 ## Backups and restore
 
@@ -155,4 +158,5 @@ image, memory stays off and nothing changes.
 - Vault values never reach the chat. Secrets, passwords, tokens, keys, card
   numbers, CPF, and SSN numbers must never be saved in memory or `MEMORY.md`.
   Use `request_secret` so secrets go to the vault.
-- Helper turns, such as search, browsing and documents, get no memory server.
+- Helper turns, such as search, browsing and documents, receive only a
+  read-only memory proxy gate and can never mutate memory pages directly.

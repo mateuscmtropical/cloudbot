@@ -3,9 +3,9 @@ import { isAiMemoryWriteToolCall } from '../../shared/aiMemory.ts';
 // Eight turns is long enough for durable decisions to pile up without nagging during short exchanges.
 const DEFAULT_MEMORY_REMINDER_INTERVAL = 8;
 
-const PERIODIC_MEMORY_REMINDER = 'Memory check: only if something durable changed (standing order, preference, correction, decision with reason, or project milestone), update the matching page (_rules/, decisions/, or notes/<project>.md) and remove stale notes, never secrets. Skip this for small talk, status checks, routine or loop ticks, or when nothing durable changed.';
+const PERIODIC_MEMORY_REMINDER = 'Memory check: if you learned or changed anything durable during recent work (standing order, preference, correction, decision with reason, gotcha, or project milestone), update the matching page (_rules/, decisions/, gotchas/, procedures/, or notes/<project>.md) and remove stale notes, never secrets. Skip this for small talk, status checks, routine or loop ticks, or when nothing durable changed.';
 
-const POST_COMPACT_MEMORY_REMINDER = 'Memory check: this conversation was compacted or restarted. Read memory only if the task depends on past work or missing context (do not claim a handoff after compaction), and write only if durable facts changed, never secrets.';
+const POST_COMPACT_MEMORY_REMINDER = 'Memory check: this conversation was compacted or restarted. Before any non-trivial task, search memory first to recover relevant context (do not claim a handoff after compaction), and incrementally record durable facts as you work, never secrets. Skip this for small talk or simple status checks.';
 
 const SESSION_RESET_COMMAND = /^\/(?:compact|clear|new)(?:\s|$)/i;
 const COMPACTION_COMMAND = /^\/compact(?:\s|$)/i;

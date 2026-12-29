@@ -21,6 +21,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- Default bot, subagent and helper instructions across all providers now require searching memory (`ai-memory` or workspace notes) before non-trivial tasks, incrementally recording durable findings as work progresses and running manually launched shell CLI agents (`agy`, `codex`, `claude` and others) in interactive mode instead of single-prompt (`-p`) mode. Subagents and cross-provider helpers get read-only `ai-memory` access and return durable findings for the main bot to save, while short small talk and status checks skip memory lookup.
 - You can now paste copied files and screenshots directly into the chat composer to attach them.
 - The provider options menu now uses a wider desktop panel and direct rename, add account and disconnect icon actions across both single-account and multi-account cards, with disconnect placed on the left and edit on the right on mobile sheets. Single-account providers render directly without an accordion, multi-account providers stay expandable and Available to connect is collapsible.
 - Provider status and plan usage now stream progressively as each CLI finishes, share one cached status check with bounded concurrency and recover cleanly from transient empty usage reads.

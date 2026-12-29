@@ -130,4 +130,33 @@ describe('helperTurnParts', () => {
         expect(parts.builtInToolNames)
             .toEqual([]);
     });
+
+    it('adds read-only ai-memory tools, blocks memory writes and instructs helpers to search memory first when ai-memory is connected', () => {
+        const agents = buildHelperAgents(
+            { search: 'haiku', browsing: null, documents: 'sonnet' },
+            { disallowedTools: NO_BLOCKS, hasBrowser: false, aiMemoryProject: 'bot-1' },
+        );
+
+        expect(agents.search?.tools)
+            .toContain('mcp__memory__memory_query');
+        expect(agents.search?.disallowedTools)
+            .toContain('mcp__memory__memory_write_page');
+        expect(agents.search?.prompt)
+            .toMatch(/Before non-trivial work, search memory first.*project "bot-1"/);
+        expect(agents.search?.prompt)
+            .toMatch(/Never write to memory directly/);
+        expect(agents.documents?.prompt)
+            .toMatch(/always run it in interactive mode.*never in single-prompt mode \(-p or --print\)/);
+
+        const parts = helperTurnParts('documents', { aiMemoryProject: 'bot-1' });
+
+        expect(parts.memoryReadToolNames)
+            .toContain('mcp__memory__memory_query');
+        expect(parts.disallowedMemoryTools)
+            .toContain('mcp__memory__memory_write_page');
+        expect(parts.prompt)
+            .toMatch(/Before non-trivial work, search memory first.*project "bot-1"/);
+        expect(parts.prompt)
+            .toMatch(/always run it in interactive mode.*never in single-prompt mode \(-p or --print\)/);
+    });
 });

@@ -285,11 +285,17 @@ describe('buildSystemPrompt', () => {
             .toBe(true);
     });
 
-    it('says nothing about helpers when none is active', () => {
+    it('says nothing about delegating to active helpers when none is active', () => {
         const prompt = buildSystemPrompt({ name: 'Ana', title: 'Assistant', description: '' });
 
         expect(prompt)
-            .not.toContain('helper');
+            .not.toContain('Hand web searches');
+        expect(prompt)
+            .not.toContain('Hand web browsing');
+        expect(prompt)
+            .not.toContain('Hand making spreadsheets');
+        expect(prompt)
+            .not.toContain('helper_run');
     });
 
     it('includes the bot name, title and description', () => {
@@ -319,20 +325,20 @@ describe('buildSystemPrompt', () => {
             .toContain('send them with share_file');
     });
 
-    it('tells the bot its memory lives in MEMORY.md and is written only for durable changes', () => {
+    it('tells the bot its memory lives in MEMORY.md and is written incrementally for durable changes', () => {
         const prompt = buildSystemPrompt({ name: 'Ana', title: 'Assistant', description: '' });
 
         expect(prompt)
             .toContain('MEMORY.md in your workspace');
         expect(prompt)
-            .toContain('only when something durable is new or changed');
+            .toContain('incrementally update MEMORY.md when something durable is new or changed');
     });
 
     it('tells the bot what to save to its memory and what to leave out', () => {
         const prompt = buildSystemPrompt({ name: 'Ana', title: 'Assistant', description: '' });
 
         expect(prompt)
-            .toContain('Skip it for small talk, status checks, routine or loop ticks');
+            .toContain('Skip memory lookup and writes for short small talk, simple status checks, routine or loop ticks');
         expect(prompt)
             .toContain('Never save repo facts you can look up');
         expect(prompt)

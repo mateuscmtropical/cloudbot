@@ -2,7 +2,7 @@
 // gives the switch to each instance it starts, so one setting covers every person on the server.
 
 const AI_MEMORY_ENV = 'CLOUDBOT_AI_MEMORY';
-// Passed to the agy wrapper on non-helper turns when the memory server is listening.
+// Passed to the agy wrapper on turns when the memory server is listening (read-only proxy for helper turns).
 const AI_MEMORY_URL_ENV = 'CLOUDBOT_AI_MEMORY_URL';
 // Tells any native CLI hooks that CloudBot owns lifecycle capture so events are not captured twice.
 const AI_MEMORY_CAPTURE_OWNER_ENV = 'AI_MEMORY_CAPTURE_OWNER';
@@ -15,6 +15,35 @@ const AI_MEMORY_AUTOMATION_ORIGIN = 'automation';
 // The name of the memory server in each turn's MCP config, so its tools are named mcp__memory__<tool>.
 const AI_MEMORY_SERVER_NAME = 'memory';
 const AI_MEMORY_TOOL_PREFIX = `mcp__${AI_MEMORY_SERVER_NAME}__`;
+// Read-only memory tools safe for subagents and helpers to search existing context before non-trivial work.
+const AI_MEMORY_READ_ONLY_TOOLS = [
+    'memory_query',
+    'memory_read_page',
+    'memory_briefing',
+    'memory_recent',
+    'memory_handoff_list',
+    'memory_read_session_observations',
+] as const;
+const AI_MEMORY_READ_ONLY_FULL_NAMES: readonly string[] = AI_MEMORY_READ_ONLY_TOOLS.map(
+    tool => `${AI_MEMORY_TOOL_PREFIX}${tool}`,
+);
+// Memory tools that mutate state or send outbound actions and stay reserved for the main bot rather than subagents or helpers.
+const AI_MEMORY_HELPER_DISALLOWED_TOOLS = [
+    'memory_write_page',
+    'memory_write_pages_batch',
+    'memory_patch_page',
+    'memory_delete_page',
+    'memory_restore_page',
+    'memory_handoff_begin',
+    'memory_handoff_accept',
+    'memory_feedback',
+    'memory_auto_improve',
+    'memory_message_send',
+    'memory_forget_sweep',
+] as const;
+const AI_MEMORY_HELPER_DISALLOWED_FULL_NAMES: readonly string[] = AI_MEMORY_HELPER_DISALLOWED_TOOLS.map(
+    tool => `${AI_MEMORY_TOOL_PREFIX}${tool}`,
+);
 // Only these eleven everyday deterministic memory tools run without a card.
 const AI_MEMORY_AUTO_ALLOWED_TOOLS = [
     'memory_query',
@@ -291,7 +320,11 @@ export {
     AI_MEMORY_CAPTURE_OWNER_ENV,
     AI_MEMORY_CAPTURE_OWNER_VALUE,
     AI_MEMORY_ENV,
+    AI_MEMORY_HELPER_DISALLOWED_FULL_NAMES,
+    AI_MEMORY_HELPER_DISALLOWED_TOOLS,
     AI_MEMORY_LINEAGE_ENV,
+    AI_MEMORY_READ_ONLY_FULL_NAMES,
+    AI_MEMORY_READ_ONLY_TOOLS,
     AI_MEMORY_SERVER_NAME,
     AI_MEMORY_SESSION_ORIGIN_ENV,
     AI_MEMORY_TOOL_PREFIX,
