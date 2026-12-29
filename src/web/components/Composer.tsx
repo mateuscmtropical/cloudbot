@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent, KeyboardEvent, ReactElement, SyntheticEvent } from 'react';
+import type { ChangeEvent, ClipboardEvent as ReactClipboardEvent, KeyboardEvent, ReactElement, SyntheticEvent } from 'react';
 
 import type { SlashCommandSummary } from '../../shared/providerTypes.ts';
 import { clearComposerDraft, loadComposerDraft, saveComposerDraft } from '../composerDrafts.ts';
@@ -69,6 +69,57 @@ function findMentionMatches(draft: string, names: string[]): string[] {
 }
 // A phone or tablet keyboard. There Enter adds a line and only the send button sends.
 const TOUCH_KEYBOARD_QUERY = '(pointer: coarse)';
+
+const MIME_EXTENSION_MAP: Record<string, string> = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+    'application/pdf': 'pdf',
+    'text/plain': 'txt',
+};
+
+function normalizePastedFile(file: File): File {
+    if (file.name.trim() !== '') {
+        return file;
+    }
+
+    const extension = MIME_EXTENSION_MAP[file.type];
+    const baseName = file.type.startsWith('image/') ? 'pasted-image' : 'pasted-file';
+    const fileName = extension === undefined ? baseName : `${baseName}.${extension}`;
+
+    return new File([file], fileName, { type: file.type, lastModified: file.lastModified });
+}
+
+function extractClipboardFiles(clipboardData: DataTransfer | null): File[] {
+    if (clipboardData === null) {
+        return [];
+    }
+
+    const directFiles = Array.from(clipboardData.files);
+
+    if (directFiles.length > 0) {
+        return directFiles.map(normalizePastedFile);
+    }
+
+    const items = Array.from(clipboardData.items);
+
+    return items
+        .filter(item => item.kind === 'file')
+        .map(item => item.getAsFile())
+        .filter((file): file is File => file !== null)
+        .map(normalizePastedFile);
+}
+
+function isOtherEditableTarget(target: EventTarget | null, composerInput: HTMLTextAreaElement | null): boolean {
+    if (!(target instanceof HTMLElement) || target === composerInput) {
+        return false;
+    }
+
+    const tagName = target.tagName;
+
+    return tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT' || target.isContentEditable;
+}
 
 function readIsTouchKeyboard(): boolean {
     return typeof window.matchMedia === 'function' && window.matchMedia(TOUCH_KEYBOARD_QUERY).matches;
@@ -233,6 +284,38 @@ function Composer({ botName, draftKey, isRunning, attachments, isUploading, onSe
             window.removeEventListener('blur', endDrag);
         };
     }, [canDrop, onAttach]);
+
+    // Pasting a copied file or screenshot attaches it even when focus sits outside the message box.
+    useEffect(() => {
+        if (!canAttach) {
+            return undefined;
+        }
+
+        const takeWindowPaste = (event: ClipboardEvent): void => {
+            if (event.target === textAreaRef.current || isOtherEditableTarget(event.target, textAreaRef.current)) {
+                return;
+            }
+
+            if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]') !== null) {
+                return;
+            }
+
+            const pastedFiles = extractClipboardFiles(event.clipboardData);
+
+            if (pastedFiles.length === 0) {
+                return;
+            }
+
+            event.preventDefault();
+            onAttach(pastedFiles);
+        };
+
+        window.addEventListener('paste', takeWindowPaste);
+
+        return () => {
+            window.removeEventListener('paste', takeWindowPaste);
+        };
+    }, [canAttach, onAttach]);
 
     const trimmedDraft = draft.trim();
     const hasReadyAttachment = attachments.some(attachment => attachment.status === 'ready');
@@ -471,6 +554,21 @@ function Composer({ botName, draftKey, isRunning, attachments, isUploading, onSe
         event.target.value = '';
     }
 
+    function handlePaste(event: ReactClipboardEvent<HTMLTextAreaElement>): void {
+        if (!canAttach) {
+            return;
+        }
+
+        const pastedFiles = extractClipboardFiles(event.clipboardData);
+
+        if (pastedFiles.length === 0) {
+            return;
+        }
+
+        event.preventDefault();
+        onAttach(pastedFiles);
+    }
+
     function openFilePicker(accept?: string, capture?: string): void {
         const fileInput = fileInputRef.current;
 
@@ -600,6 +698,7 @@ function Composer({ botName, draftKey, isRunning, attachments, isUploading, onSe
                                 onTypingChange?.(value.trim().length > 0);
                             }}
                             onSelect={handleSelect}
+                            onPaste={handlePaste}
                             onKeyDown={handleKeyDown}
                         />
                     </div>
