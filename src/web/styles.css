@@ -1335,7 +1335,7 @@ svg {
 
 /* A panel holds settings sections. Top padding stays on the outer shell so scrolling content never clips under the top corners. */
 .popover-menu-anchor.is-panel .popover-menu-popover {
-    width: 320px;
+    width: 380px;
     max-width: calc(100vw - 24px);
     max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - var(--size-round-button) - 32px);
     padding: var(--space-4) 0 0;
@@ -2153,15 +2153,25 @@ button.list-row {
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 6px;
+    gap: var(--space-1);
     width: 100%;
-    padding: var(--space-1) var(--space-2);
-    border: 0;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid transparent;
     border-radius: var(--space-3);
-    background: transparent;
+    background: var(--color-surface);
     color: var(--color-text);
     text-align: left;
     cursor: pointer;
+    transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+
+.provider-section-toggle[aria-expanded='false'] {
+    border-color: color-mix(in srgb, var(--color-text) 9%, transparent);
+}
+
+.provider-section-toggle[aria-expanded='true'] {
+    padding: var(--space-1) var(--space-2);
+    background: transparent;
 }
 
 .provider-section-toggle:hover {
@@ -2232,6 +2242,7 @@ button.list-row {
 .provider-section-body {
     display: flex;
     flex-direction: column;
+    gap: var(--space-2);
     padding-top: var(--space-1);
 }
 
@@ -2242,17 +2253,17 @@ button.list-row {
 }
 
 .provider-subsection + .provider-subsection {
-    margin-top: var(--space-3);
-    padding-top: var(--space-3);
-    border-top: 1px solid var(--color-surface-border);
+    margin-top: var(--space-1);
+    padding-top: var(--space-2);
+    border-top: 1px solid color-mix(in srgb, var(--color-text) 9%, transparent);
 }
 
 .provider-subhead {
-    padding: var(--space-1) var(--space-2) 0;
+    padding: 0 var(--space-2);
     color: var(--color-text-muted);
-    font-size: 0.75rem;
+    font-size: 0.72rem;
     font-weight: 600;
-    letter-spacing: 0.03em;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
 }
 
@@ -2262,18 +2273,148 @@ button.list-row {
     gap: var(--space-2);
 }
 
+/* Single-account connected provider card with direct rename, add and disconnect icon actions. */
+.provider-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-1);
+    border: 1px solid color-mix(in srgb, var(--color-text) 9%, transparent);
+    border-radius: var(--space-3);
+    background: var(--color-surface);
+    transition: border-color 140ms ease-out, background-color 140ms ease-out;
+}
+
+.provider-card.is-active {
+    border-color: color-mix(in srgb, var(--color-accent) 48%, transparent);
+    background: color-mix(in srgb, var(--color-accent) 10%, var(--color-surface));
+}
+
+.provider-single-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.provider-row.provider-single-select,
+.provider-row.provider-account-select {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: var(--space-2);
+    min-height: 38px;
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--space-2);
+}
+
+.provider-card .provider-single-select[aria-pressed='true'],
+.provider-connected .provider-account-select[aria-pressed='true'] {
+    background: transparent;
+}
+
+.provider-card .provider-single-select[aria-pressed='true']:hover,
+.provider-connected .provider-account-select[aria-pressed='true']:hover {
+    background: var(--color-hover);
+}
+
+.provider-single-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.provider-single-meta {
+    overflow: hidden;
+    color: var(--color-text-muted);
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.25;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.provider-card.is-active .provider-single-meta,
+.provider-connected.is-active .provider-single-meta {
+    color: color-mix(in srgb, var(--color-accent) 45%, var(--color-text));
+}
+
+.provider-action-group {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex: none;
+    padding-right: var(--space-1);
+}
+
+.provider-icon-btn {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid color-mix(in srgb, var(--color-text) 14%, transparent);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-text-muted);
+    cursor: pointer;
+    transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.provider-icon-btn svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 2;
+}
+
+.provider-icon-btn:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--color-text) 28%, transparent);
+    background: var(--color-hover);
+    color: var(--color-text);
+}
+
+.provider-icon-btn[aria-expanded='true'] {
+    border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
+    background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+    color: var(--color-text);
+}
+
+.provider-icon-btn.is-danger {
+    margin-left: var(--space-1);
+    border-color: color-mix(in srgb, var(--color-danger) 38%, transparent);
+    color: color-mix(in srgb, var(--color-danger) 82%, var(--color-text));
+}
+
+.provider-icon-btn.is-danger:hover:not(:disabled) {
+    border-color: var(--color-danger);
+    background: color-mix(in srgb, var(--color-danger) 14%, transparent);
+    color: var(--color-danger);
+}
+
+.provider-icon-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
 .provider-group {
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
     padding: var(--space-2);
-    border: 1px solid var(--color-surface-border);
+    border: 1px solid color-mix(in srgb, var(--color-text) 9%, transparent);
     border-radius: var(--space-3);
     background: var(--color-surface);
 }
 
 .provider-group.is-active {
-    border-color: color-mix(in srgb, var(--color-accent) 55%, var(--color-surface-border));
+    border-color: color-mix(in srgb, var(--color-accent) 48%, transparent);
+    background: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface));
 }
 
 .provider-group-header {
@@ -2286,7 +2427,7 @@ button.list-row {
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 4px;
+    gap: var(--space-1);
     width: 100%;
     min-width: 0;
     min-height: 36px;
@@ -2311,11 +2452,11 @@ button.list-row {
 .provider-group-top-row {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-2);
     min-width: 0;
     min-height: 28px;
     /* Reserves space for the top-right "+ Account" button with clear breathing room. */
-    padding-right: 96px;
+    padding-right: 92px;
 }
 
 .provider-group-chevron {
@@ -2338,7 +2479,8 @@ button.list-row {
     stroke-width: 2;
 }
 
-.provider-group-toggle[aria-expanded='true'] .provider-group-chevron {
+.provider-group-toggle[aria-expanded='true'] .provider-group-chevron,
+.provider-available-toggle[aria-expanded='true'] .provider-group-chevron {
     transform: rotate(90deg);
     color: var(--color-text);
 }
@@ -2358,16 +2500,21 @@ button.list-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 10px;
+    gap: var(--space-1) var(--space-2);
     min-width: 0;
-    padding-left: 22px;
+    padding-left: 24px;
     padding-right: var(--space-1);
 }
 
-.provider-group-count {
+.provider-group-count,
+.provider-count-pill {
     flex: none;
+    padding: 1px var(--space-2);
+    border-radius: var(--radius-control);
+    background: color-mix(in srgb, var(--color-text) 8%, transparent);
     color: var(--color-text-muted);
-    font-size: 0.75rem;
+    font-size: 0.72rem;
+    font-weight: 500;
     white-space: nowrap;
 }
 
@@ -2376,7 +2523,7 @@ button.list-row {
     align-items: center;
     gap: 6px;
     min-width: 0;
-    color: color-mix(in srgb, var(--color-accent) 42%, var(--color-text));
+    color: color-mix(in srgb, var(--color-accent) 45%, var(--color-text));
     font-size: 0.75rem;
     font-weight: 500;
 }
@@ -2411,9 +2558,9 @@ button.list-row {
 .provider-account-list {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding-top: var(--space-1);
-    border-top: 1px solid var(--color-surface-border);
+    gap: var(--space-1);
+    padding-top: var(--space-2);
+    border-top: 1px solid color-mix(in srgb, var(--color-text) 9%, transparent);
 }
 
 .provider-add-account-btn {
@@ -2426,7 +2573,7 @@ button.list-row {
     flex: none;
     min-height: 28px;
     padding: 0 var(--space-2);
-    border: 1px solid var(--color-surface-border);
+    border: 1px solid color-mix(in srgb, var(--color-text) 14%, transparent);
     border-radius: var(--radius-control);
     background: var(--color-surface);
     color: var(--color-text-muted);
@@ -2454,58 +2601,26 @@ button.list-row {
 .provider-account {
     display: flex;
     flex-direction: column;
+    gap: var(--space-1);
 }
 
 .provider-connected {
     display: flex;
     align-items: center;
     gap: var(--space-1);
+    padding: var(--space-1) var(--space-1) var(--space-1) 0;
+    border: 1px solid transparent;
+    border-radius: var(--space-2);
+    transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+
+.provider-connected.is-active {
+    border-color: color-mix(in srgb, var(--color-accent) 34%, transparent);
+    background: color-mix(in srgb, var(--color-accent) 12%, transparent);
 }
 
 .provider-connected .provider-row {
     min-width: 0;
-}
-
-.provider-manage-btn {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 34px;
-    height: 34px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--color-text-muted);
-    cursor: pointer;
-}
-
-.provider-manage-btn svg {
-    width: 16px;
-    height: 16px;
-    fill: currentColor;
-    stroke: none;
-}
-
-.provider-manage-btn:hover,
-.provider-manage-btn[aria-expanded='true'] {
-    background: var(--color-hover);
-    color: var(--color-text);
-}
-
-.provider-account-tray {
-    padding: var(--space-2);
-    margin: var(--space-1) var(--space-1) var(--space-1) var(--space-1);
-    border-radius: var(--space-2);
-    background: var(--color-surface-raised);
-}
-
-.provider-account-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: var(--space-2);
 }
 
 .provider-inline-form {
@@ -2515,11 +2630,6 @@ button.list-row {
     padding: var(--space-2);
     border-radius: var(--space-2);
     background: var(--color-surface-raised);
-}
-
-.provider-inline-form.is-tray {
-    padding: 0;
-    background: transparent;
 }
 
 .provider-inline-input {
@@ -2545,9 +2655,9 @@ button.list-row {
     align-items: center;
     justify-content: center;
     flex: none;
-    min-height: 32px;
+    min-height: 30px;
     padding: 0 var(--space-3);
-    border: 1px solid var(--color-accent);
+    border: 1px solid color-mix(in srgb, var(--color-accent) 75%, transparent);
     border-radius: var(--radius-control);
     background: transparent;
     color: var(--color-accent);
@@ -2561,28 +2671,6 @@ button.list-row {
     background: color-mix(in srgb, var(--color-accent) 14%, transparent);
 }
 
-.provider-disconnect-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: none;
-    min-height: 32px;
-    padding: 0 var(--space-3);
-    border: 1px solid var(--color-danger);
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--color-danger);
-    font-size: 0.75rem;
-    font-weight: 600;
-    cursor: pointer;
-    white-space: nowrap;
-}
-
-.provider-disconnect-btn:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--color-danger) 14%, transparent);
-}
-
-.provider-disconnect-btn:disabled,
 .provider-connect-btn:disabled {
     opacity: 0.5;
     cursor: default;
@@ -2592,7 +2680,7 @@ button.list-row {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 32px;
+    min-height: 30px;
     padding: 0 var(--space-3);
     border: 1px solid var(--color-surface-border);
     border-radius: var(--radius-control);
@@ -2610,12 +2698,72 @@ button.list-row {
 }
 
 .provider-connect-btn:focus-visible,
-.provider-disconnect-btn:focus-visible,
 .provider-quiet-btn:focus-visible,
 .provider-add-account-btn:focus-visible,
-.provider-manage-btn:focus-visible {
+.provider-icon-btn:focus-visible,
+.provider-available-toggle:focus-visible {
     outline: 2px solid var(--color-accent);
     outline-offset: 2px;
+}
+
+/* On mobile sheets, place destructive disconnect on the left and safe edit on the right for one-handed reach. */
+@media (max-width: 720px) {
+    .provider-action-group {
+        flex-direction: row-reverse;
+        gap: var(--space-2);
+    }
+
+    .provider-icon-btn {
+        width: 38px;
+        height: 38px;
+    }
+
+    .provider-icon-btn svg {
+        width: 16px;
+        height: 16px;
+    }
+
+    .provider-icon-btn.is-danger {
+        margin-left: 0;
+        margin-right: var(--space-1);
+    }
+
+    .provider-row.provider-single-select,
+    .provider-row.provider-account-select {
+        min-height: 44px;
+    }
+}
+
+.provider-available-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    width: 100%;
+    min-height: 36px;
+    padding: var(--space-1) var(--space-2);
+    border: 0;
+    border-radius: var(--space-2);
+    background: transparent;
+    color: var(--color-text-muted);
+    text-align: left;
+    cursor: pointer;
+}
+
+.provider-available-toggle:hover {
+    background: var(--color-hover);
+    color: var(--color-text);
+}
+
+.provider-available-toggle-left {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.provider-available-toggle-left .provider-subhead {
+    padding: 0;
 }
 
 .provider-available-list {
@@ -2629,11 +2777,29 @@ button.list-row {
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    min-height: 44px;
+    min-height: 40px;
     padding: var(--space-1) var(--space-2);
-    border-radius: var(--space-3);
+    border-radius: var(--space-2);
     color: var(--color-text);
     font-size: 0.875rem;
+}
+
+.provider-retry-row,
+.usage-retry-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2) 0;
+}
+
+.provider-retry-row .provider-note,
+.usage-retry-row .provider-note {
+    padding: 0;
+}
+
+.provider-checking-note {
+    font-size: 0.75rem;
 }
 
 .provider-row {
@@ -2670,16 +2836,6 @@ button.list-row {
     white-space: nowrap;
 }
 
-.provider-row-model {
-    min-width: 0;
-    overflow: hidden;
-    color: var(--color-text-muted);
-    font-size: 0.75rem;
-    font-weight: 400;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
 /* Each provider is a card, like the grouped rows of the settings. */
 .usage-provider {
     display: flex;
@@ -2699,6 +2855,10 @@ button.list-row {
     align-items: baseline;
     justify-content: space-between;
     gap: var(--space-1) var(--space-3);
+}
+
+.usage-provider.is-loading {
+    opacity: 0.72;
 }
 
 .usage-provider-name {
@@ -3480,13 +3640,14 @@ button.list-row {
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
-    align-self: stretch;
-    justify-content: space-between;
-    gap: var(--space-1);
+    align-self: center;
+    justify-content: center;
+    gap: var(--space-4);
+    max-width: calc(100% - var(--composer-inset) * 2);
     min-width: 0;
     min-height: 32px;
     margin: 0 var(--composer-inset) var(--space-2);
-    padding: var(--space-1) 0;
+    padding: var(--space-1) var(--space-3);
     border: 0;
     border-radius: var(--space-3);
     background: transparent;
@@ -3547,10 +3708,27 @@ button.list-row {
     height: var(--space-1);
 }
 
+@container (max-width: 600px) {
+    .usage-strip {
+        gap: var(--space-3);
+        padding: var(--space-1) var(--space-2);
+    }
+}
+
+@container (max-width: 480px) {
+    .usage-strip {
+        gap: var(--space-2) var(--space-3);
+        padding: var(--space-1) var(--space-1);
+    }
+}
+
+/* On narrow phones, keep clear spacing between items and wrap neatly onto a second centered row when several limits appear. */
 @container (max-width: 440px) {
     .usage-strip {
-        gap: calc(var(--space-1) / 2);
-        letter-spacing: -0.035em;
+        flex-wrap: wrap;
+        gap: var(--space-1) var(--space-3);
+        padding: var(--space-1) var(--space-1);
+        font-size: 0.75rem;
     }
 
     .usage-strip-effort,
@@ -3559,13 +3737,9 @@ button.list-row {
     }
 }
 
-@container (max-width: 405px) {
+@container (max-width: 360px) {
     .usage-strip {
-        font-size: 0.75rem;
-    }
-
-    .usage-strip-reading {
-        gap: calc(var(--space-1) / 4);
+        gap: var(--space-1) var(--space-2);
     }
 }
 
