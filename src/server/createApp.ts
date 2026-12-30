@@ -50,7 +50,7 @@ import { createPushRoutes } from './push/createPushRoutes.ts';
 import type { PushRoutesOptions } from './push/createPushRoutes.ts';
 import { createRuleRoutes } from './rules/createRuleRoutes.ts';
 import { createAppRoutes } from './apps/createAppRoutes.ts';
-import type { AppSignInOptions } from './apps/createAppRoutes.ts';
+import type { AppRoutesOptions, AppSignInOptions } from './apps/createAppRoutes.ts';
 import { APP_OAUTH_CALLBACK_PATH } from '../shared/connectedApps.ts';
 import { createAppOAuthCallbackRoutes } from './apps/createAppOAuthCallbackRoutes.ts';
 import type { AppOAuth } from './apps/AppOAuth.ts';
@@ -58,7 +58,6 @@ import { createBitwardenRoutes } from './bitwarden/createBitwardenRoutes.ts';
 import { createGithubTokenRoutes } from './github/createGithubTokenRoutes.ts';
 import type { GithubTokenRoutesOptions } from './github/createGithubTokenRoutes.ts';
 import type { BitwardenVault } from './bitwarden/BitwardenVault.ts';
-import type { ConnectedApps } from './apps/ConnectedApps.ts';
 import { createLimitRoutes } from './limits/createLimitRoutes.ts';
 import { createModelRoutes } from './models/createModelRoutes.ts';
 import { createProviderRoutes } from './providers/createProviderRoutes.ts';
@@ -141,7 +140,7 @@ interface AppOptions {
     watchStore?: WatchStore;
     triggerStore?: AppTriggerStore;
     // The remote MCP servers the owner connected. Without it the owner's app routes are not served.
-    connectedApps?: ConnectedApps;
+    connectedApps?: AppRoutesOptions['connectedApps'];
     // The sign-in through the server's own page. The redirect address is the one the server sends the owner back to.
     appOAuth?: AppOAuth;
     // The owner's Bitwarden account of each bot. With the chat service, the routes that save and test it are served.

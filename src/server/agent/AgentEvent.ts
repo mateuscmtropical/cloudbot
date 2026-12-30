@@ -97,20 +97,20 @@ interface BackgroundWorkEvent {
  * the text_delta events of the same block and repeats their content in full,
  * so showing both doubles the output.
  */
-type AgentEvent
-    = | TextDeltaEvent
-        | TextEvent
-        | ToolStartedEvent
-        | ToolFinishedEvent
-        | SessionEvent
-        | RuntimeEvent
-        | TurnFinishedEvent
-        | TurnErrorEvent
-        | RateLimitEvent
-        | TurnLimitEvent
-        | ImageEvent
-        | ActivityEvent
-        | BackgroundWorkEvent;
+type AgentEvent =
+    | TextDeltaEvent
+    | TextEvent
+    | ToolStartedEvent
+    | ToolFinishedEvent
+    | SessionEvent
+    | RuntimeEvent
+    | TurnFinishedEvent
+    | TurnErrorEvent
+    | RateLimitEvent
+    | TurnLimitEvent
+    | ImageEvent
+    | ActivityEvent
+    | BackgroundWorkEvent;
 
 export type {
     AgentEvent,

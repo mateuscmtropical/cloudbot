@@ -140,8 +140,18 @@ class MeetingRecorder {
 
             const startedAt = this.now();
             const recording: MeetingRecording = {
-                botId, page, contextId, language, startedAt, segmentStartedAt: startedAt, lines: [], failedSegments: 0, quietSegments: 0,
-                transcribing: Promise.resolve(), timer: undefined, taking: undefined,
+                botId,
+                page,
+                contextId,
+                language,
+                startedAt,
+                segmentStartedAt: startedAt,
+                lines: [],
+                failedSegments: 0,
+                quietSegments: 0,
+                transcribing: Promise.resolve(),
+                timer: undefined,
+                taking: undefined,
             };
 
             recording.timer = setInterval(() => {

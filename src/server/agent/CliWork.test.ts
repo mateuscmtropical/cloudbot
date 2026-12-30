@@ -7,7 +7,13 @@ const START_TIME = 1_798_050_786_014;
 
 function started(taskId: string, description: string, isInBackground: boolean, parentId?: string): CliSystemMessage {
     return {
-        type: 'system', subtype: 'task_started', task_id: taskId, tool_use_id: `toolu_${taskId}`, description, task_type: 'local_agent', is_backgrounded: isInBackground,
+        type: 'system',
+        subtype: 'task_started',
+        task_id: taskId,
+        tool_use_id: `toolu_${taskId}`,
+        description,
+        task_type: 'local_agent',
+        is_backgrounded: isInBackground,
         ...(parentId === undefined ? {} : { parent_task_id: parentId }),
     };
 }

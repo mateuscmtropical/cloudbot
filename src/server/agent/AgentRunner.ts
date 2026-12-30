@@ -14,9 +14,9 @@ interface AgentDefinition {
 }
 
 // A remote MCP server of the owner or the local ai-memory server, written to the CLI as one entry of its MCP config.
-type McpServerConfig
-    = | { type?: 'stdio' | undefined; command: string; args?: string[] | undefined; env?: Record<string, string> | undefined }
-        | { type: 'http' | 'sse'; url: string; headers?: Record<string, string> | undefined };
+type McpServerConfig =
+    | { type?: 'stdio' | undefined; command: string; args?: string[] | undefined; env?: Record<string, string> | undefined }
+    | { type: 'http' | 'sse'; url: string; headers?: Record<string, string> | undefined };
 
 type TurnImageMediaType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
 

@@ -20,9 +20,9 @@ interface MemoryBackupPanelProps {
     onOpenConnectApps?: (() => void) | undefined;
 }
 
-type PendingRestore
-    = | { source: 'local'; fileName: string }
-        | { source: 'drive'; fileId: string; fileName: string };
+type PendingRestore =
+    | { source: 'local'; fileName: string }
+    | { source: 'drive'; fileId: string; fileName: string };
 
 const BYTES_PER_KIB = 1024;
 const BYTES_PER_MIB = 1024 * 1024;

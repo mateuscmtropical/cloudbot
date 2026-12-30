@@ -1,9 +1,8 @@
-import { EventEmitter } from 'node:events';
+import { ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import type { ChildProcess } from 'node:child_process';
 
 import { describe, expect, it } from 'vitest';
 
@@ -56,7 +55,7 @@ async function runAgyTurn(options: {
         launch: {
             spawnFunction: (_command, _args, spawnOptions) => {
                 capturedEnv = spawnOptions.env;
-                const child = new EventEmitter() as ChildProcess;
+                const child = new ChildProcess();
                 const stdin = new PassThrough();
                 const stdout = new PassThrough();
                 const stderr = new PassThrough();

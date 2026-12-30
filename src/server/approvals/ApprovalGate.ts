@@ -4,13 +4,13 @@ import type { AuditNote } from '../logs/ActionLog.ts';
 
 type PermissionMode = 'auto' | 'ask' | 'yolo';
 
-type ToolCallVerdict
-    = | { decision: 'allow' }
-        // The summary is one line for the owner, for example "Send an email to Ana".
-        // The detail, when set, is shown under it as it is written, with its line breaks.
-        // isElevated marks money or a bot delete, which only an admin or the owner of a shared group approves.
-        | { decision: 'ask'; summary: string; detail?: string; isElevated?: boolean }
-        | { decision: 'deny'; reason: string };
+type ToolCallVerdict =
+    | { decision: 'allow' }
+    // The summary is one line for the owner, for example "Send an email to Ana".
+    // The detail, when set, is shown under it as it is written, with its line breaks.
+    // isElevated marks money or a bot delete, which only an admin or the owner of a shared group approves.
+    | { decision: 'ask'; summary: string; detail?: string; isElevated?: boolean }
+    | { decision: 'deny'; reason: string };
 
 // Decides what happens to one tool call. A throw is treated as ask.
 // The permission mode decides whether the call runs or waits for the owner.

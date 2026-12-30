@@ -78,9 +78,14 @@ function createBot(name: string, id = 'bot-1'): BotSummary {
         id,
         name,
         title: 'Coworker',
-        mascotColor: 'blue', mascotShape: 'puff', mascotEyes: 'smile', mascotWeather: 'auto', mascotBolt: 'down',
+        mascotColor: 'blue',
+        mascotShape: 'puff',
+        mascotEyes: 'smile',
+        mascotWeather: 'auto',
+        mascotBolt: 'down',
         lastMessagePreview: '',
-        hasUnread: false, lastMessageSequence: 0,
+        hasUnread: false,
+        lastMessageSequence: 0,
     };
 }
 
@@ -414,7 +419,12 @@ describe('App quiet check-ins', () => {
     it('drops the messages the server removed and keeps the others', async () => {
         const emitEvent: { current: ((event: ChatEvent) => void) | undefined } = { current: undefined };
         const makeMessage = (id: string, text: string, sequence: number): ChatMessage => ({
-            id, botId: 'bot-1', role: 'user', createdAt: sequence, sequence, body: { kind: 'text', text },
+            id,
+            botId: 'bot-1',
+            role: 'user',
+            createdAt: sequence,
+            sequence,
+            body: { kind: 'text', text },
         });
 
         vi.mocked(listBots)
@@ -1606,7 +1616,11 @@ describe('App older messages', () => {
 describe('App setup reminder', () => {
     it('shows local input and the assistant reminder and clears Stop without a turn event', async () => {
         const reminder: ChatMessage = {
-            id: 'reminder', botId: 'bot-1', role: 'assistant', sequence: 2, createdAt: 1,
+            id: 'reminder',
+            botId: 'bot-1',
+            role: 'assistant',
+            sequence: 2,
+            createdAt: 1,
             body: { kind: 'text', text: 'Finish connecting an AI provider above to start chatting.' },
         };
 

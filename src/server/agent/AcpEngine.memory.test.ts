@@ -1,10 +1,9 @@
-import { EventEmitter } from 'node:events';
+import { ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { PassThrough } from 'node:stream';
-import type { ChildProcess } from 'node:child_process';
 
 import { describe, expect, it } from 'vitest';
 
@@ -44,7 +43,7 @@ async function runAcpMemoryTurn(options: {
             args: ['--acp'],
             homeFor: () => tempHome,
             spawnFunction: () => {
-                const child = new EventEmitter() as ChildProcess;
+                const child = new ChildProcess();
                 const stdin = new PassThrough();
                 const stdout = new PassThrough();
                 const stderr = new PassThrough();
@@ -230,8 +229,21 @@ describe('AcpEngine ai-memory MCP hookup', () => {
             ]);
         expect(result.permissionOutcomes)
             .toEqual([
-                'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow', 'allow',
-                'deny', 'deny', 'deny', 'deny',
+                'allow',
+                'allow',
+                'allow',
+                'allow',
+                'allow',
+                'allow',
+                'allow',
+                'allow',
+                'allow',
+                'allow',
+                'allow',
+                'deny',
+                'deny',
+                'deny',
+                'deny',
             ]);
         expect(result.reviewedCalls.map(call => call.toolName))
             .toEqual([

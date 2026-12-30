@@ -98,8 +98,22 @@ const MISMATCH_MESSAGE = 'The entry file does not match the sha256 in the reques
 const CHECK_FAILED_MESSAGE = 'The integration could not be checked.';
 // Names the process environment uses, or that make the interpreter load code or change its behavior.
 const RESERVED_SECRET_NAMES = new Set([
-    'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT', 'NODE_OPTIONS', 'NODE_PATH', 'BASH_ENV', 'ENV', 'PYTHONSTARTUP',
-    'PYTHONPATH', 'PYTHONHOME', 'PATH', 'HOME', 'IFS', 'PS4', 'SHELLOPTS', 'BASHOPTS',
+    'LD_PRELOAD',
+    'LD_LIBRARY_PATH',
+    'LD_AUDIT',
+    'NODE_OPTIONS',
+    'NODE_PATH',
+    'BASH_ENV',
+    'ENV',
+    'PYTHONSTARTUP',
+    'PYTHONPATH',
+    'PYTHONHOME',
+    'PATH',
+    'HOME',
+    'IFS',
+    'PS4',
+    'SHELLOPTS',
+    'BASHOPTS',
 ]);
 // Each interpreter reads its script from stdin, so the script is the exact content that was hashed.
 const COMMAND_ARGS: Record<IntegrationCommand, string[]> = {

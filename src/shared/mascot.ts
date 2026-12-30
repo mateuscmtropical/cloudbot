@@ -4,8 +4,27 @@
 // sheet of the project, pastel shades included. White has blue eyes, and the others keep white eyes like the sheet.
 // The old dark yellow read as brown and is gone. The pastel "sun" is the yellow of the sheet.
 const MASCOT_COLOR_NAMES = [
-    'blue', 'mint', 'purple', 'orange', 'cyan', 'pink', 'violet', 'red', 'green',
-    'white', 'azure', 'teal', 'lavender', 'navy', 'slate', 'rose', 'sun', 'tangerine', 'sky', 'blush', 'iris',
+    'blue',
+    'mint',
+    'purple',
+    'orange',
+    'cyan',
+    'pink',
+    'violet',
+    'red',
+    'green',
+    'white',
+    'azure',
+    'teal',
+    'lavender',
+    'navy',
+    'slate',
+    'rose',
+    'sun',
+    'tangerine',
+    'sky',
+    'blush',
+    'iris',
 ] as const;
 
 const MASCOT_SHAPES = ['puff', 'tall', 'wide', 'bubble', 'bubbles', 'curl', 'wisp'] as const;

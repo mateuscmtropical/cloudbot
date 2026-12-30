@@ -472,11 +472,22 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
         const signInEngine = spec.signIn === undefined || spec.signIn.usesAgy === true
             ? undefined
             : new AcpEngine({
-                    label: displayLabel, command, args, homeFor: () => home, loopback: options.loopback, launch,
-                    provider: accountId, modelCatalogs: options.modelCatalogs,
-                    authMethodId: spec.signIn.authMethodId, headlessAuth: spec.signIn.headlessAuth,
+                    label: displayLabel,
+                    command,
+                    args,
+                    homeFor: () => home,
+                    loopback: options.loopback,
+                    launch,
+                    provider: accountId,
+                    modelCatalogs: options.modelCatalogs,
+                    authMethodId: spec.signIn.authMethodId,
+                    headlessAuth: spec.signIn.headlessAuth,
                     environment: accountEnv,
-                    askModeId: spec.askModeId, runModeIds: spec.runModeIds, midTurnMethod: spec.midTurnMethod, workModeId: spec.workModeId, answersCommandsEarly: spec.answersCommandsEarly,
+                    askModeId: spec.askModeId,
+                    runModeIds: spec.runModeIds,
+                    midTurnMethod: spec.midTurnMethod,
+                    workModeId: spec.workModeId,
+                    answersCommandsEarly: spec.answersCommandsEarly,
                 });
         const keySpec = spec.apiKey;
         const secretName = keySpec === undefined ? undefined : accountApiKeySecretName(keySpec.secretName, accountId);
@@ -594,7 +605,12 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
             const loginArgs = launch === undefined ? LOCAL_LOGIN_ARGS[spec.id] : [spec.id, 'login'];
             const login: ProviderSignIn = signInSpec.isFree === true || loginArgs === undefined
                 ? {
-                        id: accountId, label: displayLabel, site: signInSpec.site, optionLabel: signInSpec.optionLabel, isFree: true, isSignedIn,
+                        id: accountId,
+                        label: displayLabel,
+                        site: signInSpec.site,
+                        optionLabel: signInSpec.optionLabel,
+                        isFree: true,
+                        isSignedIn,
                         // A free provider has nothing to sign in to, so its sign-in ends at once.
                         start: () => {
                             forgetAccount();
@@ -603,9 +619,17 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
                         },
                     }
                 : createCliSignIn({
-                        id: accountId, label: displayLabel, site: signInSpec.site, optionLabel: signInSpec.optionLabel, needsCode: signInSpec.needsCode,
-                        command, args: loginArgs, environment: { PATH: childPath(), HOME: home, ...accountEnv }, isSignedIn: checkFreshSignIn,
-                        spawnFunction: launch?.spawnFunction, signalProcess: signalLocal,
+                        id: accountId,
+                        label: displayLabel,
+                        site: signInSpec.site,
+                        optionLabel: signInSpec.optionLabel,
+                        needsCode: signInSpec.needsCode,
+                        command,
+                        args: loginArgs,
+                        environment: { PATH: childPath(), HOME: home, ...accountEnv },
+                        isSignedIn: checkFreshSignIn,
+                        spawnFunction: launch?.spawnFunction,
+                        signalProcess: signalLocal,
                     });
 
             const signOut = async (): Promise<void> => {
@@ -639,7 +663,10 @@ async function createAcpProviders(options: AcpProvidersOptions): Promise<AcpProv
 
         if (keySpec !== undefined && secretName !== undefined && keyRunner !== undefined) {
             apiKey = {
-                id: accountId, label: displayLabel, site: keySpec.site, secretName,
+                id: accountId,
+                label: displayLabel,
+                site: keySpec.site,
+                secretName,
                 checkKey: key => checkKeyAt(keySpec.checkUrl, keySpec.keyHeader, key, keySpec.badKeyStatus),
                 ...(keySpec.variants === undefined
                     ? {}

@@ -1151,7 +1151,10 @@ class SetupConversation {
 
                 const label = formatProviderAccountLabel('claude', this.state.targetAccountId === targetAccountId ? this.state.targetAccountLabel : undefined);
                 const link = await this.post({
-                    kind: 'link', text: 'Sign in on the Anthropic page.', label: `Sign in to ${label}`, url,
+                    kind: 'link',
+                    text: 'Sign in on the Anthropic page.',
+                    label: `Sign in to ${label}`,
+                    url,
                 });
 
                 this.state = { ...this.kept(), ...this.activeTarget(), step: 'code', mode: 'subscription', ...(link ? { linkMessageId: link.id } : {}) };
@@ -1283,7 +1286,8 @@ class SetupConversation {
 
     private async askSignOut(): Promise<void> {
         await this.ask({
-            kind: 'choice', prompt: 'This signs out only CloudBot\'s Claude login. Your own Claude Code login is not touched.',
+            kind: 'choice',
+            prompt: 'This signs out only CloudBot\'s Claude login. Your own Claude Code login is not touched.',
             options: [{ id: 'signOut', label: 'Sign out' }],
         });
     }

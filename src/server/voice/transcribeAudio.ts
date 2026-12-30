@@ -126,14 +126,44 @@ function createVoiceTranscriber(options: VoiceTranscriberOptions): TranscribeAud
         await mkdir(workDir, { recursive: true, mode: 0o700 });
         await writeFile(inputPath, audio, { mode: 0o600 });
         await runProgram(programs.ffmpeg, [
-            '-nostdin', '-hide_banner', '-loglevel', 'error', '-threads', '1',
-            '-protocol_whitelist', 'file', '-f', format, '-i', inputPath,
-            '-vn', '-t', String(MAX_AUDIO_SECONDS), '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wavPath,
+            '-nostdin',
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-threads',
+            '1',
+            '-protocol_whitelist',
+            'file',
+            '-f',
+            format,
+            '-i',
+            inputPath,
+            '-vn',
+            '-t',
+            String(MAX_AUDIO_SECONDS),
+            '-ac',
+            '1',
+            '-ar',
+            '16000',
+            '-c:a',
+            'pcm_s16le',
+            wavPath,
         ], CONVERT_TIMEOUT_MS);
 
         const output = await runProgram(programs.whisper, [
-            '-m', programs.model, '-f', wavPath, '-l', whisperLanguage(language), '-t', String(WHISPER_THREADS),
-            '-nt', '-np', '--vad', '-vm', programs.vadModel,
+            '-m',
+            programs.model,
+            '-f',
+            wavPath,
+            '-l',
+            whisperLanguage(language),
+            '-t',
+            String(WHISPER_THREADS),
+            '-nt',
+            '-np',
+            '--vad',
+            '-vm',
+            programs.vadModel,
         ], TRANSCRIBE_TIMEOUT_MS);
 
         return cleanTranscript(output);

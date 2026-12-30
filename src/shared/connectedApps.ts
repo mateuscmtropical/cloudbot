@@ -29,11 +29,11 @@ const APP_OAUTH_CALLBACK_PATH = '/api/apps/oauth/callback';
 // unsupported: the server has no sign-in page for apps, so the bot asks for a token in the chat instead.
 // google_not_configured: a Google app, and the admin has not set the Google client of this server yet.
 // failed: the sign-in could not start.
-type AppSignInStart
-    = | { status: 'redirect'; authorizationUrl: string }
-        | { status: 'unsupported' }
-        | { status: 'google_not_configured' }
-        | { status: 'failed'; problem: string };
+type AppSignInStart =
+    | { status: 'redirect'; authorizationUrl: string }
+    | { status: 'unsupported' }
+    | { status: 'google_not_configured' }
+    | { status: 'failed'; problem: string };
 
 const MAX_APP_NAME_LENGTH = 31;
 const MAX_ACCOUNT_LABEL_LENGTH = 40;

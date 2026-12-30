@@ -16,11 +16,11 @@ interface VoiceCallBotIdentity {
     botTitle: string;
 }
 
-type VoiceCallBotResult
-    = | { status: 'completed'; reply: string }
-        | { status: 'approval_required'; summary: string; message: string }
-        | { status: 'in_progress'; message: string }
-        | { status: 'error'; message: string };
+type VoiceCallBotResult =
+    | { status: 'completed'; reply: string }
+    | { status: 'approval_required'; summary: string; message: string }
+    | { status: 'in_progress'; message: string }
+    | { status: 'error'; message: string };
 
 interface VoiceCallBotBridgeOptions {
     chat: VoiceCallChatAdapter;

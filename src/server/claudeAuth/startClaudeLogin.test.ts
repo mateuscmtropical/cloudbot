@@ -47,7 +47,11 @@ describe('startClaudeLogin', () => {
             SESSIONS.push(session);
             expect(spawnProcess)
                 .toHaveBeenCalledExactlyOnceWith('script', [
-                    '-q', '-e', '-c', '\'/usr/bin/sudo\' \'-n\' \'-u\' \'bot\' \'--\' \'/home/bot/.local/bin/claude\' \'auth\' \'login\' \'--claudeai\'', '/dev/null',
+                    '-q',
+                    '-e',
+                    '-c',
+                    '\'/usr/bin/sudo\' \'-n\' \'-u\' \'bot\' \'--\' \'/home/bot/.local/bin/claude\' \'auth\' \'login\' \'--claudeai\'',
+                    '/dev/null',
                 ], { env: { HOME: '/home/bot', PATH: '/usr/local/bin:/usr/bin:/bin', DISABLE_AUTOUPDATER: '1' } });
             await session.signInUrl;
             session.cancel();
@@ -122,7 +126,11 @@ describe('startClaudeLogin', () => {
         SESSIONS.push(session);
         expect(spawnProcess)
             .toHaveBeenCalledWith('script', [
-                '-q', '-e', '-c', '\'/opt/Claude\'"\'"\'s tools/$(unsafe)/claude\' auth login --claudeai', '/dev/null',
+                '-q',
+                '-e',
+                '-c',
+                '\'/opt/Claude\'"\'"\'s tools/$(unsafe)/claude\' auth login --claudeai',
+                '/dev/null',
             ]);
         await session.signInUrl;
         session.cancel();
@@ -131,7 +139,8 @@ describe('startClaudeLogin', () => {
     it('waits for the full first URL across output chunks', async () => {
         const session = startClaudeLogin({
             claudePath: 'claude',
-            spawnProcess: () => spawn(process.execPath, ['-e',
+            spawnProcess: () => spawn(process.execPath, [
+                '-e',
                 'process.stdout.write(\'\u001b[32mhttps://example.com/\'); setTimeout(() => { process.stdout.write(\'login\u001b[0m https://other.example/\\n\'); }, 30)',
             ]),
         });

@@ -114,7 +114,15 @@ const ELEMENT_GONE_MESSAGE = 'That element is gone or hidden. Read the page agai
 // Elements that take a click or text. A focusable element counts too, such as a chat row with a tabindex.
 const CLICKABLE_ROLES = ['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'row', 'gridcell', 'listitem', 'treeitem', 'combobox', 'textbox', 'searchbox', 'slider', 'spinbutton'];
 const CLICKABLE_SELECTOR = [
-    'a[href]', 'button', 'input:not([type="hidden"])', 'select', 'textarea', 'summary', '[tabindex]:not([tabindex="-1"])', '[contenteditable=""]', '[contenteditable="true"]',
+    'a[href]',
+    'button',
+    'input:not([type="hidden"])',
+    'select',
+    'textarea',
+    'summary',
+    '[tabindex]:not([tabindex="-1"])',
+    '[contenteditable=""]',
+    '[contenteditable="true"]',
     ...CLICKABLE_ROLES.map(role => `[role="${role}"]`),
 ].join(',');
 // A user name or a code in a plain field is not as risky as a password, but a search box or a checkbox is still refused.

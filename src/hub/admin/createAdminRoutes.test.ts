@@ -83,12 +83,24 @@ class FakeInstanceManager implements InstanceManager {
 }
 
 const OWNER: PersonRecord = {
-    name: 'owner', role: 'owner', state: 'active', passwordHash: 'scrypt$aa$bb', mustChangePassword: true,
-    instanceSecret: 'owner-instance-secret', createdAt: 1, lastSeenAt: null,
+    name: 'owner',
+    role: 'owner',
+    state: 'active',
+    passwordHash: 'scrypt$aa$bb',
+    mustChangePassword: true,
+    instanceSecret: 'owner-instance-secret',
+    createdAt: 1,
+    lastSeenAt: null,
 };
 const MEMBER: PersonRecord = {
-    name: 'maria', role: 'member', state: 'active', passwordHash: 'scrypt$cc$dd', mustChangePassword: true,
-    instanceSecret: 'maria-instance-secret', createdAt: 2, lastSeenAt: 10,
+    name: 'maria',
+    role: 'member',
+    state: 'active',
+    passwordHash: 'scrypt$cc$dd',
+    mustChangePassword: true,
+    instanceSecret: 'maria-instance-secret',
+    createdAt: 2,
+    lastSeenAt: 10,
 };
 const OWNER_HEADERS: Record<string, string> = {
     [INSTANCE_NAME_HEADER]: OWNER.name,

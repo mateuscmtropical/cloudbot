@@ -111,11 +111,19 @@ const REVIEW_FAILED_REASON = 'CloudBot could not review this call, so it was ref
 
 // Agents that send no kind, or `other`, name the tool in the title, such as Kimi's Bash or Write.
 const KIND_BY_TITLE: Record<string, string> = {
-    bash: 'execute', shell: 'execute', run_shell_command: 'execute',
-    write: 'edit', edit: 'edit', write_file: 'edit',
-    read: 'read', read_file: 'read',
-    grep: 'search', glob: 'search', grep_search: 'search',
-    fetchurl: 'fetch', web_fetch: 'fetch',
+    bash: 'execute',
+    shell: 'execute',
+    run_shell_command: 'execute',
+    write: 'edit',
+    edit: 'edit',
+    write_file: 'edit',
+    read: 'read',
+    read_file: 'read',
+    grep: 'search',
+    glob: 'search',
+    grep_search: 'search',
+    fetchurl: 'fetch',
+    web_fetch: 'fetch',
 };
 
 // Agents name an MCP tool after its server, in a form that differs by agent, such as cloudbot_name, mcp_cloudbot_name or cloudbot-name.

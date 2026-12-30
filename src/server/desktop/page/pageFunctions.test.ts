@@ -25,8 +25,22 @@ function runSource(source: string, globals: Record<string, unknown>): unknown {
 
 describe('page functions', () => {
     it('is sent as source that compiles on its own, with no names from the server', () => {
-        const sources = [pageSnapshot, pageReadyState, pageFocusCheck, pageClickFocus, pageOrigin, pageUrl, pageActiveElement,
-            pageElementAtPoint, pageClickableElements, pageDescribeElements, pageStartMeetingRecording, pageTakeMeetingRecording, pageRecordSteps, pageSelectFocusedText]
+        const sources = [
+            pageSnapshot,
+            pageReadyState,
+            pageFocusCheck,
+            pageClickFocus,
+            pageOrigin,
+            pageUrl,
+            pageActiveElement,
+            pageElementAtPoint,
+            pageClickableElements,
+            pageDescribeElements,
+            pageStartMeetingRecording,
+            pageTakeMeetingRecording,
+            pageRecordSteps,
+            pageSelectFocusedText,
+        ]
             .map(pageFunction => pageFunction.toString());
 
         sources.forEach((source) => {

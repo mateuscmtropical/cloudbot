@@ -89,7 +89,13 @@ describe('createCliSignIn', () => {
     it('marks a link that needs a pasted code and passes the code to the CLI', async () => {
         const logins: FakeLogin[] = [];
         const signIn = createCliSignIn({
-            id: 'gemini', label: 'Gemini', site: 'Google', command: '/usr/bin/sudo', args: ['login'], environment: {}, needsCode: true,
+            id: 'gemini',
+            label: 'Gemini',
+            site: 'Google',
+            command: '/usr/bin/sudo',
+            args: ['login'],
+            environment: {},
+            needsCode: true,
             isSignedIn: () => Promise.resolve(true),
             spawnFunction: () => {
                 const login = new FakeLogin();

@@ -13,9 +13,9 @@ interface BitwardenAccountInput {
     masterPassword?: unknown;
 }
 
-type BitwardenAccountCheck
-    = | { ok: true; account: BitwardenAccount }
-        | { ok: false; error: string };
+type BitwardenAccountCheck =
+    | { ok: true; account: BitwardenAccount }
+    | { ok: false; error: string };
 
 const BITWARDEN_ACCOUNT_SECRET_NAME = 'BITWARDEN_ACCOUNT';
 const CLIENT_ID_PATTERN = /^user\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

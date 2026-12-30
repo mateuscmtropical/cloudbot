@@ -530,7 +530,12 @@ if (codexPath !== undefined && chatgptSignIn !== undefined && openaiKeyProxy !==
     const agentOptions = agentUser ? { agentUser, imageRoot: AGENT_TURN_ROOT } : {};
     const subscriptionEngine = new CodexEngine({ codexPath, codexHomeFor: () => codexHome, loopback, callGates: appProxy, modelCatalogs: providerModelCatalogs, ...agentOptions });
     const keyEngine = new CodexEngine({
-        codexPath, codexHomeFor: () => join(dataDir, 'codex', 'key-home'), loopback, callGates: appProxy, modelCatalogs: providerModelCatalogs, ...agentOptions,
+        codexPath,
+        codexHomeFor: () => join(dataDir, 'codex', 'key-home'),
+        loopback,
+        callGates: appProxy,
+        modelCatalogs: providerModelCatalogs,
+        ...agentOptions,
         apiKeyLogin: PLACEHOLDER_KEY,
         extraConfig: [`openai_base_url="${openaiKeyProxy.url}/v1"`],
         // docker/cloudbot-codex keeps the key sign-in in its own folder, beside the ChatGPT one.
@@ -763,7 +768,28 @@ const chatService: ChatService = new ChatService({
     peopleAdmin,
     telegram: telegramBridge,
     discord: discordBridge,
-    botStore, channelStore, messageStore, settingsStore: settings, runner: providerRunner, dataDir, agentUser, claudeConfigDir, browser, desktopInput, botSecrets, bitwarden: bitwardenVault, emailPasswordStore: emailAccountService, emailAccountService, emailSender, ruleStore, skillStore, routineStore, taskStore, modelStore, limitStore, screen,
+    botStore,
+    channelStore,
+    messageStore,
+    settingsStore: settings,
+    runner: providerRunner,
+    dataDir,
+    agentUser,
+    claudeConfigDir,
+    browser,
+    desktopInput,
+    botSecrets,
+    bitwarden: bitwardenVault,
+    emailPasswordStore: emailAccountService,
+    emailAccountService,
+    emailSender,
+    ruleStore,
+    skillStore,
+    routineStore,
+    taskStore,
+    modelStore,
+    limitStore,
+    screen,
     webhookStore,
     templateGallery,
     providerTools,
@@ -798,7 +824,11 @@ if (firstBot === undefined) {
 }
 
 const setup: SetupConversation = new SetupConversation({
-    botId: firstBot.id, chat: chatService, messages: messageStore, settings, vault,
+    botId: firstBot.id,
+    chat: chatService,
+    messages: messageStore,
+    settings,
+    vault,
     startLogin: () => startClaudeLogin(authOptions),
     authStatus: () => getClaudeAuthStatus(authOptions),
     startLoginFor: accountId => accountManager.startClaudeLoginFor(accountId),
@@ -820,7 +850,10 @@ const setup: SetupConversation = new SetupConversation({
         ...(openaiKeyProxy === undefined
             ? []
             : [{
-                    id: 'chatgpt' as const, label: 'OpenAI', site: 'the OpenAI platform', secretName: OPENAI_KEY_NAME,
+                    id: 'chatgpt' as const,
+                    label: 'OpenAI',
+                    site: 'the OpenAI platform',
+                    secretName: OPENAI_KEY_NAME,
                     checkKey: (key: string) => checkKeyAt('https://api.openai.com/v1/models', BEARER, key),
                 }]),
         ...acpProviders.apiKeys,
