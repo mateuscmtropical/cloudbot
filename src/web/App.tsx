@@ -93,11 +93,11 @@ interface BackgroundWork {
 }
 
 // A pending stop action awaiting explicit owner confirmation in the confirm dialog.
-type PendingStop
-    = | { kind: 'turn'; chatId: string; botName: string; hasBackgroundWork: boolean }
-        | { kind: 'background'; chatId: string; summary: string }
-        | { kind: 'task'; chatId: string; taskId: string; description: string; itemKind: 'subagent' | 'task' }
-        | { kind: 'channel'; channelId: string; channelName: string };
+type PendingStop =
+    | { kind: 'turn'; chatId: string; botName: string; hasBackgroundWork: boolean }
+    | { kind: 'background'; chatId: string; summary: string }
+    | { kind: 'task'; chatId: string; taskId: string; description: string; itemKind: 'subagent' | 'task' }
+    | { kind: 'channel'; channelId: string; channelName: string };
 
 function describeBackgroundSummary(work: BackgroundWork | undefined): string {
     if (work === undefined) {
@@ -1290,8 +1290,11 @@ function App(): ReactElement {
                     const withInput = text.trim() === ''
                         ? previousState.messages
                         : upsertMessage(previousState.messages, {
-                                id: crypto.randomUUID(), botId: chatId, role: 'user',
-                                createdAt: Date.now(), sequence: message.sequence - 0.5,
+                                id: crypto.randomUUID(),
+                                botId: chatId,
+                                role: 'user',
+                                createdAt: Date.now(),
+                                sequence: message.sequence - 0.5,
                                 body: { kind: 'text', text },
                             });
                     const withReminder = upsertMessage(withInput, message);

@@ -25,7 +25,9 @@ describe('buildAgentEnvironment', () => {
     it('leaves credentials out when no key proxy is configured', () => {
         expect(buildAgentEnvironment('bot', { ANTHROPIC_API_KEY: 'secret' }))
             .toEqual({
-                HOME: '/home/bot', PATH: '/usr/local/bin:/usr/bin:/bin', DISABLE_AUTOUPDATER: '1',
+                HOME: '/home/bot',
+                PATH: '/usr/local/bin:/usr/bin:/bin',
+                DISABLE_AUTOUPDATER: '1',
             });
     });
 

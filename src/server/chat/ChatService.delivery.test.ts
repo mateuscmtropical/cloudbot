@@ -115,7 +115,11 @@ describe('ChatService message delivery', () => {
         catalogs.setCommands('claude', [{ name: 'review', description: 'Review the diff' }], 0);
 
         return new ChatService({
-            botStore, messageStore: new MessageStore(opened.db), runner, dataDir, providerModelCatalogs: catalogs,
+            botStore,
+            messageStore: new MessageStore(opened.db),
+            runner,
+            dataDir,
+            providerModelCatalogs: catalogs,
             notifyOwner: (notice) => {
                 notices.push(notice.body);
 

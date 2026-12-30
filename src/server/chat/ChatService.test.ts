@@ -3447,7 +3447,10 @@ describe('ChatService model choices', () => {
             },
         };
         const service = new ChatService({
-            botStore, messageStore, runner, dataDir,
+            botStore,
+            messageStore,
+            runner,
+            dataDir,
             aiMemory: { serverConfig: () => ({ type: 'http', url: 'http://127.0.0.1:9226/mcp' }) },
             openMemoryGate: (review) => {
                 reviewGate = review;
@@ -3483,7 +3486,10 @@ describe('ChatService model choices', () => {
             },
         };
         const service = new ChatService({
-            botStore, messageStore, runner, dataDir,
+            botStore,
+            messageStore,
+            runner,
+            dataDir,
             aiMemory: { serverConfig: () => ({ type: 'http', url: 'http://127.0.0.1:9226/mcp' }) },
             openMemoryGate: (review) => {
                 reviewGate = review;
@@ -3516,7 +3522,10 @@ describe('ChatService model choices', () => {
             { event: { type: 'turn_finished' } },
         ]);
         const service = new ChatService({
-            botStore, messageStore, runner, dataDir,
+            botStore,
+            messageStore,
+            runner,
+            dataDir,
             aiMemory: { serverConfig: () => ({ type: 'http', url: 'http://127.0.0.1:9226/mcp' }), captureTurn },
         });
         const bot = await botStore.create({ name: 'Test', title: 'Assistant', description: '' });

@@ -142,14 +142,16 @@ export default defineConfig(
                 { selector: ['objectLiteralProperty', 'typeProperty'], format: null },
             ],
         },
-    }, {
+    },
+    {
         files: ['src/web/public/sw.js'],
         languageOptions: {
             globals: {
                 ...globals.serviceworker,
             },
         },
-    }, {
+    },
+    {
         files: ['**/*.js'],
         extends: [tseslint.configs.disableTypeChecked],
         rules: {

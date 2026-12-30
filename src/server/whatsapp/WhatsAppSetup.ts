@@ -51,12 +51,12 @@ interface WhatsAppBotLinkedOutcome {
     phoneNumberId: string;
 }
 
-type WhatsAppConnectOutcome
-    = | WhatsAppFormOutcome
-        | WhatsAppLinkedOutcome
-        | WhatsAppInvalidPhoneNumberIdOutcome
-        | WhatsAppPhoneTakenOutcome
-        | WhatsAppBotLinkedOutcome;
+type WhatsAppConnectOutcome =
+    | WhatsAppFormOutcome
+    | WhatsAppLinkedOutcome
+    | WhatsAppInvalidPhoneNumberIdOutcome
+    | WhatsAppPhoneTakenOutcome
+    | WhatsAppBotLinkedOutcome;
 
 const APP_SECRET_PURPOSE = 'Paste the App Secret of your Meta app. It is under App settings, Basic. CloudBot uses it to check that each WhatsApp webhook call comes from Meta.';
 const APP_SECRET_REPLACEMENT_PURPOSE = 'The saved app secret is not valid. Paste the 32-character App Secret of your Meta app again. It is under App settings, Basic.';

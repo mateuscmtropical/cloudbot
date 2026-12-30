@@ -6,13 +6,13 @@ import { evaluateInPage } from './evaluateInPage.ts';
 import { pageRecordSteps } from './page/pageRecordSteps.ts';
 
 // One thing the owner did on the screen while it was recorded.
-type RecordedStep
-    = | { kind: 'open'; url: string }
-        | { kind: 'click'; target: string }
-        | { kind: 'type'; field: string; text: string }
-        // A password or another secret field. Its value is never recorded, only which field it was.
-        | { kind: 'secret'; field: string }
-        | { kind: 'submit'; target: string };
+type RecordedStep =
+    | { kind: 'open'; url: string }
+    | { kind: 'click'; target: string }
+    | { kind: 'type'; field: string; text: string }
+    // A password or another secret field. Its value is never recorded, only which field it was.
+    | { kind: 'secret'; field: string }
+    | { kind: 'submit'; target: string };
 
 const MAX_STEPS = 200;
 const MAX_TEXT_LENGTH = 200;

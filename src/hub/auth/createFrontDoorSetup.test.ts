@@ -97,8 +97,14 @@ function createHarness(): SetupHarness {
 
         created.push(passwordHash);
         people.add({
-            name: OWNER_NAME, role: 'owner', state: 'active', passwordHash, mustChangePassword: false,
-            instanceSecret: 'secret', createdAt: 0, lastSeenAt: null,
+            name: OWNER_NAME,
+            role: 'owner',
+            state: 'active',
+            passwordHash,
+            mustChangePassword: false,
+            instanceSecret: 'secret',
+            createdAt: 0,
+            lastSeenAt: null,
         });
 
         return Promise.resolve();

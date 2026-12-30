@@ -12,7 +12,14 @@ describe('getClaudeAuthStatus', () => {
             await getClaudeAuthStatus({ claudePath: '/home/bot/.local/bin/claude', agentUser: 'bot', runCommand });
             expect(runCommand)
                 .toHaveBeenCalledExactlyOnceWith('/usr/bin/sudo', [
-                    '-n', '-u', 'bot', '--', '/home/bot/.local/bin/claude', 'auth', 'status', '--json',
+                    '-n',
+                    '-u',
+                    'bot',
+                    '--',
+                    '/home/bot/.local/bin/claude',
+                    'auth',
+                    'status',
+                    '--json',
                 ], { HOME: '/home/bot', PATH: '/usr/local/bin:/usr/bin:/bin', DISABLE_AUTOUPDATER: '1' });
         } finally {
             vi.unstubAllEnvs();

@@ -6,7 +6,6 @@ import type { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SetupAccess } from './access/SetupAccess.ts';
-import type { ConnectedApps } from './apps/ConnectedApps.ts';
 import { BitwardenAccountStore } from './bitwarden/bitwardenAccount.ts';
 import { BitwardenVault } from './bitwarden/BitwardenVault.ts';
 import type { BotSecret } from './secrets/BotSecrets.ts';
@@ -231,7 +230,8 @@ describe('createApp', () => {
             .create({ name: 'Ana', title: 'Assistant', description: '' });
         const remove = vi.fn();
         const githubSecrets = { read: () => ({ site: 'https://github.com', value: 'fake-github-token' }), remove };
-        const app = createApp({ version: '1.2.3', access, chatService, connectedApps: {} as ConnectedApps, githubSecrets });
+        const connectedApps = { list: () => Promise.resolve([]), remove: vi.fn(() => Promise.resolve(false)) };
+        const app = createApp({ version: '1.2.3', access, chatService, connectedApps, githubSecrets });
         const sessionToken = await signIn(app, access);
         const cookie = `__Host-cloudbot_session=${sessionToken}`;
         const path = `/api/apps/github/token?bot=${bot.id}`;
@@ -254,6 +254,8 @@ describe('createApp', () => {
             .toBe(204);
         expect(remove)
             .toHaveBeenCalledWith(bot.id, 'GITHUB_TOKEN');
+        expect(connectedApps.remove)
+            .not.toHaveBeenCalled();
     });
 
     it('keeps the Bitwarden account of a bot behind the session and never sends a secret back', async () => {
@@ -274,7 +276,8 @@ describe('createApp', () => {
             baseDir: join(tmpdir(), 'cloudbot-bw-createapp-test'),
         });
         // The app routes are mounted too, so a route of Bitwarden that looks like /api/apps/:id would be taken by them.
-        const app = createApp({ version: '1.2.3', access, chatService, connectedApps: {} as ConnectedApps, bitwardenVault });
+        const connectedApps = { list: () => Promise.resolve([]), remove: vi.fn(() => Promise.resolve(false)) };
+        const app = createApp({ version: '1.2.3', access, chatService, connectedApps, bitwardenVault });
         const sessionToken = await signIn(app, access);
         const cookie = `__Host-cloudbot_session=${sessionToken}`;
         const path = `/api/apps/bitwarden/account?bot=${bot.id}`;
@@ -305,6 +308,8 @@ describe('createApp', () => {
             .toBe(204);
         expect(saved.size)
             .toBe(0);
+        expect(connectedApps.remove)
+            .not.toHaveBeenCalled();
     });
 
     it('lets the owner list and remove a bot\'s routines, and refuses them without the cookie', async () => {

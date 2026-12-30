@@ -644,9 +644,13 @@ describe('ConversationView thinking bubble', () => {
         name: 'CloudBot',
         title: 'Helper',
         mascotColor: 'blue',
-        mascotShape: 'puff', mascotEyes: 'smile', mascotWeather: 'auto', mascotBolt: 'down',
+        mascotShape: 'puff',
+        mascotEyes: 'smile',
+        mascotWeather: 'auto',
+        mascotBolt: 'down',
         lastMessagePreview: '',
-        hasUnread: false, lastMessageSequence: 0,
+        hasUnread: false,
+        lastMessageSequence: 0,
     };
 
     function viewWith(options: { isRunning: boolean; draftText: string; activeToolName?: string; messages?: ChatMessage[] }): ReactElement {

@@ -92,7 +92,10 @@ describe('setup conversation with other providers', () => {
         const startClaudeLogin = vi.fn(() => claudeSession);
         const chat = new ChatService({ botStore: bots, messageStore: messages, runner: new FakeAgentRunner([]), dataDir });
         const setupOptions: SetupConversationOptions = {
-            botId: bot.id, chat, messages, settings,
+            botId: bot.id,
+            chat,
+            messages,
+            settings,
             vault: {
                 delete: (name) => {
                     secrets.delete(name);
@@ -183,8 +186,20 @@ describe('setup conversation with other providers', () => {
         };
 
         return {
-            chat, setup, botId: bot.id, connect, useProvider, startClaudeLogin, submitGeminiCode, signOutGemini, checkGeminiKey,
-            checkOpenCodeZenKey, checkOpenCodeGoKey, secrets, restart, checkedProviders,
+            chat,
+            setup,
+            botId: bot.id,
+            connect,
+            useProvider,
+            startClaudeLogin,
+            submitGeminiCode,
+            signOutGemini,
+            checkGeminiKey,
+            checkOpenCodeZenKey,
+            checkOpenCodeGoKey,
+            secrets,
+            restart,
+            checkedProviders,
             holdOpenCodeCheck: () => {
                 isOpenCodeCheckHeld = true;
             },

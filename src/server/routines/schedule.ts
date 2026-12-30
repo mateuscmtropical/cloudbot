@@ -1,8 +1,8 @@
-type RoutineSchedule
-    = | { kind: 'interval'; everyMinutes: number }
-        | { kind: 'daily'; hour: number; minute: number }
-        | { kind: 'weekly'; weekday: number; hour: number; minute: number }
-        | { kind: 'once'; at: number };
+type RoutineSchedule =
+    | { kind: 'interval'; everyMinutes: number }
+    | { kind: 'daily'; hour: number; minute: number }
+    | { kind: 'weekly'; weekday: number; hour: number; minute: number }
+    | { kind: 'once'; at: number };
 
 const MIN_INTERVAL_MINUTES = 1;
 const MAX_INTERVAL_MINUTES = 7 * 24 * 60;

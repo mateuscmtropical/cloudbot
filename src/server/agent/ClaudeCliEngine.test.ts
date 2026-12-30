@@ -162,7 +162,13 @@ describe('buildCliArguments', () => {
 
         expect(args.slice(0, 7))
             .toEqual([
-                '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+                '-p',
+                '--input-format',
+                'stream-json',
+                '--output-format',
+                'stream-json',
+                '--verbose',
+                '--include-partial-messages',
             ]);
         expect(args)
             .toContain('--strict-mcp-config');

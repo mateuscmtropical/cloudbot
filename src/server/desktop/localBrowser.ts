@@ -533,9 +533,26 @@ function buildLocalBrowserTools(plan: LocalBrowserPlan, profileDir: string, hold
 // Only what Chrome needs to start on each system. The server's own variables, such as the owner's secrets, stay out.
 // Proxy and API variables stay out too, so the browser cannot reach the bot's model keys.
 const BROWSER_ENVIRONMENT_KEYS = [
-    'PATH', 'SystemRoot', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'LOCALAPPDATA', 'APPDATA',
-    'ProgramData', 'windir', 'USERNAME', 'DISPLAY', 'XAUTHORITY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR',
-    'DBUS_SESSION_BUS_ADDRESS', 'XDG_SESSION_TYPE', 'LANG',
+    'PATH',
+    'SystemRoot',
+    'TEMP',
+    'TMP',
+    'HOME',
+    'USERPROFILE',
+    'HOMEDRIVE',
+    'HOMEPATH',
+    'LOCALAPPDATA',
+    'APPDATA',
+    'ProgramData',
+    'windir',
+    'USERNAME',
+    'DISPLAY',
+    'XAUTHORITY',
+    'WAYLAND_DISPLAY',
+    'XDG_RUNTIME_DIR',
+    'DBUS_SESSION_BUS_ADDRESS',
+    'XDG_SESSION_TYPE',
+    'LANG',
 ];
 
 function minimalBrowserEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

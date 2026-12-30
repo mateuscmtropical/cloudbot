@@ -33,11 +33,11 @@ interface ConnectInput {
 }
 
 // What the bot is told. A refusal explains what to fix, and never names an address of this machine.
-type ConnectOutcome
-    = | { outcome: 'connected'; name: string; toolCount: number; accountLabel?: string | undefined }
-        | { outcome: 'needs_token'; name: string; origin: string }
-        | { outcome: 'refused'; problem: string }
-        | { outcome: 'failed'; problem: string };
+type ConnectOutcome =
+    | { outcome: 'connected'; name: string; toolCount: number; accountLabel?: string | undefined }
+    | { outcome: 'needs_token'; name: string; origin: string }
+    | { outcome: 'refused'; problem: string }
+    | { outcome: 'failed'; problem: string };
 
 interface ConnectedAppsDeps {
     store: ConnectedAppStore;

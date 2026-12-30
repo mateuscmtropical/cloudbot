@@ -22,16 +22,28 @@ vi.mock('../apiClient.ts', () => ({
 }));
 
 const CLAUDE_SUMMARY: BotProviderSummary = {
-    provider: 'claude', label: 'Claude', model: 'sonnet', modelOptions: [], selectedModel: null, selectedEffort: null, effortOptions: [], permissionMode: 'auto',
+    provider: 'claude',
+    label: 'Claude',
+    model: 'sonnet',
+    modelOptions: [],
+    selectedModel: null,
+    selectedEffort: null,
+    effortOptions: [],
+    permissionMode: 'auto',
 };
 
 const CHATGPT_SUMMARY: BotProviderSummary = {
-    provider: 'chatgpt', label: 'ChatGPT', model: 'gpt-6-luna',
+    provider: 'chatgpt',
+    label: 'ChatGPT',
+    model: 'gpt-6-luna',
     modelOptions: [
         { id: 'gpt-6-luna', label: 'GPT-6 Luna', efforts: ['low', 'medium'] },
         { id: 'gpt-6-astra', label: 'GPT-6 Astra', efforts: ['high'] },
     ],
-    selectedModel: 'gpt-6-luna', selectedEffort: 'low', effortOptions: ['low', 'medium'], permissionMode: 'auto',
+    selectedModel: 'gpt-6-luna',
+    selectedEffort: 'low',
+    effortOptions: ['low', 'medium'],
+    permissionMode: 'auto',
 };
 
 const PROVIDERS: ProviderChoiceSummary[] = [

@@ -40,16 +40,16 @@ interface CliToolResultBlock {
 
 type CliUserBlock = CliToolResultBlock | CliOtherBlock;
 
-type CliMessage
-    = | CliSystemMessage
-        | CliStreamEventMessage
-        | CliAssistantMessage
-        | CliUserMessage
-        | CliResultMessage
-        | CliRateLimitMessage
-        | CliCommandLifecycleMessage
-        | CliControlResponseMessage
-        | { type: 'other' };
+type CliMessage =
+    | CliSystemMessage
+    | CliStreamEventMessage
+    | CliAssistantMessage
+    | CliUserMessage
+    | CliResultMessage
+    | CliRateLimitMessage
+    | CliCommandLifecycleMessage
+    | CliControlResponseMessage
+    | { type: 'other' };
 
 interface CliControlResponseMessage {
     type: 'control_response';

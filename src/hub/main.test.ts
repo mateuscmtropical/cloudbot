@@ -76,8 +76,14 @@ describe('createOwner', () => {
 
     it('refuses to create a second owner', async () => {
         const owner: PersonRecord = {
-            name: 'owner', role: 'owner', state: 'active', passwordHash: 'scrypt$aa$bb', mustChangePassword: false,
-            instanceSecret: 'secret', createdAt: 1, lastSeenAt: null,
+            name: 'owner',
+            role: 'owner',
+            state: 'active',
+            passwordHash: 'scrypt$aa$bb',
+            mustChangePassword: false,
+            instanceSecret: 'secret',
+            createdAt: 1,
+            lastSeenAt: null,
         };
         const people = new FakePeopleStore([owner]);
         const instances = new FakeInstanceManager();
@@ -92,8 +98,14 @@ describe('createOwner', () => {
 describe('resetPassword', () => {
     it('stores a password hash and requires a change', async () => {
         const person: PersonRecord = {
-            name: 'maria', role: 'member', state: 'active', passwordHash: 'old-hash', mustChangePassword: false,
-            instanceSecret: 'secret', createdAt: 1, lastSeenAt: null,
+            name: 'maria',
+            role: 'member',
+            state: 'active',
+            passwordHash: 'old-hash',
+            mustChangePassword: false,
+            instanceSecret: 'secret',
+            createdAt: 1,
+            lastSeenAt: null,
         };
         const people = new FakePeopleStore([person]);
 

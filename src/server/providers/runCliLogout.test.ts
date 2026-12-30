@@ -1,5 +1,4 @@
-import type { ChildProcess } from 'node:child_process';
-import { EventEmitter } from 'node:events';
+import { ChildProcess } from 'node:child_process';
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -11,13 +10,13 @@ import { runCliLogout } from './runCliLogout.ts';
 
 function fakeSpawn(code: number | null, signal?: NodeJS.Signals): Mock<SpawnFunction> {
     return vi.fn<SpawnFunction>(() => {
-        const child = new EventEmitter();
+        const child = new ChildProcess();
 
         queueMicrotask(() => {
             child.emit('close', code, signal);
         });
 
-        return child as ChildProcess;
+        return child;
     });
 }
 

@@ -2065,13 +2065,19 @@ class ChatService {
         const isProtected = (botId: string, path: string): boolean => this.isBotBusy(botId)
             || (this.pendingUploads.get(botId) ?? []).some(upload => upload.absolutePath === path);
         const removedOldPaths = await removeOldUploads({
-            uploadRoot: this.uploadRoot(), isProtected, maxAgeMs: this.uploadRetentionMs, nowMs,
+            uploadRoot: this.uploadRoot(),
+            isProtected,
+            maxAgeMs: this.uploadRetentionMs,
+            nowMs,
         });
         const expiredPaths = expiredUploads.map(upload => upload.absolutePath);
 
         // Shared copies are not read by the bot, so no turn needs them. Their age counts from the copy.
         const removedSharedPaths = await removeOldUploads({
-            uploadRoot: this.shareRoot(), isProtected: () => false, maxAgeMs: this.uploadRetentionMs, nowMs,
+            uploadRoot: this.shareRoot(),
+            isProtected: () => false,
+            maxAgeMs: this.uploadRetentionMs,
+            nowMs,
         });
 
         return [...expiredPaths, ...removedOldPaths, ...removedSharedPaths];

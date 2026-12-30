@@ -82,7 +82,12 @@ describe('ChatService slash commands', () => {
         catalogs.setCommands('claude', [{ name: 'review', description: 'Review the diff' }, { name: 'report', description: 'Same name' }], 0);
         catalogs.setCommands('copilot', [{ name: 'plan', description: 'Plan' }], 0);
         service = new ChatService({
-            botStore, messageStore: new MessageStore(opened.db), runner, dataDir, skillStore, providerModelCatalogs: catalogs,
+            botStore,
+            messageStore: new MessageStore(opened.db),
+            runner,
+            dataDir,
+            skillStore,
+            providerModelCatalogs: catalogs,
             providerCommands: { load: loadCommands },
             providerTools: {
                 available: ['claude', 'copilot'],

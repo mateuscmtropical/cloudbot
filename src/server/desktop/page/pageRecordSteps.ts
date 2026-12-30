@@ -39,8 +39,13 @@ function pageRecordSteps(bindingName: string, maxLabelLength: number, maxTextLen
     const isSecretField = (element: Element): boolean => {
         const field = element as HTMLInputElement;
         const type = (field.type || '').toLowerCase();
-        const hints = [element.getAttribute('autocomplete'), element.getAttribute('name'), element.getAttribute('id'),
-            element.getAttribute('aria-label'), element.getAttribute('placeholder')].join(' ');
+        const hints = [
+            element.getAttribute('autocomplete'),
+            element.getAttribute('name'),
+            element.getAttribute('id'),
+            element.getAttribute('aria-label'),
+            element.getAttribute('placeholder'),
+        ].join(' ');
 
         return type === 'password' || type === 'hidden' || SECRET_WORDS.test(hints);
     };

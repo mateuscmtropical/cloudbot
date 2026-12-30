@@ -52,8 +52,8 @@ interface VoiceCallConfigResponse {
     settings: VoiceCallSettings;
 }
 
-type VoiceCallClientMessage
-    = | {
+type VoiceCallClientMessage =
+    | {
         type: 'start';
         botId: string;
         voice?: VoiceCallVoiceId;
@@ -72,8 +72,8 @@ type VoiceCallReconnectReason = 'voiceChange' | 'languageChange' | 'sessionRefre
 type VoiceCallBotActivityState = 'idle' | 'working' | 'approvalRequired';
 type VoiceCallErrorCode = 'missingKey' | 'invalidKey' | 'rateLimit' | 'upstreamError' | 'botNotFound' | 'badRequest';
 
-type VoiceCallServerMessage
-    = | {
+type VoiceCallServerMessage =
+    | {
         type: 'ready';
         voice: VoiceCallVoiceId;
         language: VoiceCallLanguageCode;

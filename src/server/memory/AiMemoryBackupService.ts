@@ -107,10 +107,10 @@ interface CreateBackupOptions {
     protectedFileNames?: string[] | undefined;
 }
 
-type RestoreBackupSource
-    = | { kind: 'local'; fileName: string }
-        | { kind: 'drive'; fileId: string }
-        | { kind: 'file'; archivePath: string };
+type RestoreBackupSource =
+    | { kind: 'local'; fileName: string }
+    | { kind: 'drive'; fileId: string }
+    | { kind: 'file'; archivePath: string };
 
 class MemoryBackupBusyError extends Error {
     constructor() {

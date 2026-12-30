@@ -88,11 +88,19 @@ describe('setup conversation', () => {
         const runner = new FakeAgentRunner([]);
         const chat = new ChatService({ botStore: bots, messageStore: messages, runner, dataDir });
         const setup = new SetupConversation({
-            botId: bot.id, chat, messages, settings,
+            botId: bot.id,
+            chat,
+            messages,
+            settings,
             vault: { delete: (name) => {
                 vault.delete(name);
             }, has: name => vault.has(name), set: (name, value) => { vault.set(name, value); } },
-            checkKey, connect, authStatus, startLogin, localMode, noBrowser,
+            checkKey,
+            connect,
+            authStatus,
+            startLogin,
+            localMode,
+            noBrowser,
             ...(canSignOut ? { signOut } : {}),
         });
         const app = createApp({ version: 'test', access, chatService: chat, webRoot: 'missing-web-root' });
@@ -150,7 +158,9 @@ describe('setup conversation', () => {
 
     async function answer(context: Fixture, messageId: string, action: string, payload: unknown, botId = context.botId): Promise<Response> {
         return context.app.request(`/api/bots/${botId}/messages/${messageId}/${action}`, {
-            method: 'POST', headers: { 'Cookie': context.cookie, 'Origin': 'http://localhost', 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+            method: 'POST',
+            headers: { 'Cookie': context.cookie, 'Origin': 'http://localhost', 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
         });
     }
 
@@ -403,11 +413,19 @@ describe('setup conversation', () => {
         context.chat = new ChatService({ botStore: new BotStore(opened.db), messageStore: context.messages, runner: context.runner, dataDir });
 
         const setup = new SetupConversation({
-            botId: context.botId, chat: context.chat, messages: context.messages, settings: new SettingsStore(opened.db),
+            botId: context.botId,
+            chat: context.chat,
+            messages: context.messages,
+            settings: new SettingsStore(opened.db),
             vault: { delete: (name) => {
                 context.vault.delete(name);
             }, has: name => context.vault.has(name), set: (name, value) => { context.vault.set(name, value); } },
-            checkKey: context.checkKey, localMode: false, signOut: context.signOut, startLogin: () => context.session, authStatus: context.authStatus, connect: context.connect,
+            checkKey: context.checkKey,
+            localMode: false,
+            signOut: context.signOut,
+            startLogin: () => context.session,
+            authStatus: context.authStatus,
+            connect: context.connect,
         });
         const access = new SetupAccess(context.settings);
 
