@@ -37,7 +37,7 @@
     "@novnc/novnc": "^1.7.0",
     "@simplewebauthn/server": "14.1.0",
     "drizzle-orm": "0.45.4",
-    "ghost-cursor": "1.4.2",
+    "ghost-cursor": "1.4.4",
     "hono": "^4.13.14",
     "imapflow": "^2.12.2",
     "mailparser": "^3.13.0",
